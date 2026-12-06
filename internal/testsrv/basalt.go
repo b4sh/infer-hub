@@ -25,6 +25,7 @@ import (
 //	               line, /health stays 200 with "loaded": false)
 //	FAKE_DELAY_MS  time from `[server] ready` to the load (default 50)
 //	FAKE_REQUESTS  after the load, print this many done lines and one RAM guard line
+//	FAKE_COLD      1: the first FAKE_REQUESTS line is BasaltColdDoneLine (nothing cached)
 //	FAKE_ARGS_FILE as in ninfer mode ("ini" holds the JSON)
 //	FAKE_CHAT      markup: chat requests get BasaltMarkup as content (JSON or SSE); tools: two
 //	               parsed tool calls (JSON, or SSE with name and arguments in separate deltas), the
@@ -36,6 +37,9 @@ import (
 func BasaltDoneLine(i int) string {
 	return fmt.Sprintf("[server] s1 done  pp=2036/2032c 0.0s  tg=64 %d.3t/s acc=100%% dl=3.0  ttft=0.0s  end=length  hit=98.3%%  pcie=0.0%%", 340+i)
 }
+
+// BasaltColdDoneLine is the done line of an uncached request (21.1 probe): it has a prefill rate.
+const BasaltColdDoneLine = "[server] s1 done  pp=2036/0c 0.8s 2615t/s  tg=64 213.9t/s acc=59% dl=2.1  ttft=0.4s  end=length  hit=98.3%  pcie=0.5%"
 
 // BasaltRAMLine is the RAM guard line the fake prints after its requests (as seen by hand).
 const BasaltRAMLine = "12-05 20:54:20 basalt: warning: RAM low: 3061 MiB free < 3072 MiB guard"
@@ -205,6 +209,10 @@ func mainBasalt(argv []string, out io.Writer) int {
 	}
 	if n := envInt("FAKE_REQUESTS", 0); n > 0 {
 		for i := 1; i <= n; i++ {
+			if i == 1 && os.Getenv("FAKE_COLD") == "1" {
+				say(BasaltColdDoneLine)
+				continue
+			}
 			say(BasaltDoneLine(i))
 		}
 		say(BasaltRAMLine)

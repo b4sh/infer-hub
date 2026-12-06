@@ -663,3 +663,321 @@ test("typedOption types text field values", () => {
   assert.equal(L.typedOption("auto"), "auto")
   assert.equal(L.typedOption("1e5"), "1e5")
 })
+
+test("liveDecode: one request", () => {
+  const l = L.liveDecode()
+  assert.equal(l.value(0), null)
+  l.add({ type: "decode-live", id: 3, chunks: 10, tokS: 41.5 }, 1000)
+  assert.deepEqual(l.value(1000), { tokS: 41.5, n: 1 })
+  l.add({ id: 3, chunks: 30, tokS: 40 }, 1500)
+  assert.deepEqual(l.value(1600), { tokS: 40, n: 1 })
+})
+
+test("liveDecode: two parallel requests are summed", () => {
+  const l = L.liveDecode()
+  l.add({ id: 1, tokS: 30 }, 0)
+  l.add({ id: 2, tokS: 12.5 }, 100)
+  assert.deepEqual(l.value(200), { tokS: 42.5, n: 2 })
+  l.add({ id: 1, tokS: 28 }, 300)
+  assert.deepEqual(l.value(400), { tokS: 40.5, n: 2 })
+})
+
+test("liveDecode: done drops the request", () => {
+  const l = L.liveDecode()
+  l.add({ id: 1, tokS: 30 }, 0)
+  l.add({ id: 2, tokS: 20 }, 0)
+  l.add({ id: 1, chunks: 99, tokS: 31.2, done: true }, 100)
+  assert.deepEqual(l.value(100), { tokS: 20, n: 1 })
+  l.add({ id: 2, tokS: 0, done: true }, 200)
+  assert.equal(l.value(200), null)
+  l.add({ id: 7, done: true }, 300) // unknown id
+  assert.equal(l.value(300), null)
+})
+
+test("liveDecode: stale entries expire after 3 s without an update", () => {
+  const l = L.liveDecode()
+  l.add({ id: 1, tokS: 30 }, 0)
+  l.add({ id: 2, tokS: 10 }, 2000)
+  assert.deepEqual(l.value(L.LIVE_STALE_MS), { tokS: 40, n: 2 })
+  assert.deepEqual(l.value(L.LIVE_STALE_MS + 1), { tokS: 10, n: 1 })
+  assert.equal(l.value(2000 + L.LIVE_STALE_MS + 1), null)
+  l.add({ id: 1, tokS: 25 }, 9000) // a stale id comes back
+  assert.deepEqual(l.value(9000), { tokS: 25, n: 1 })
+})
+
+test("liveDecode: 0 tok/s entries are not counted", () => {
+  const l = L.liveDecode()
+  l.add({ id: 1, tokS: 0 }, 0)
+  l.add({ id: 2 }, 0)
+  l.add({ id: 3, tokS: "x" }, 0)
+  l.add({ id: 4, tokS: -5 }, 0)
+  assert.equal(l.value(0), null)
+  l.add({ id: 5, tokS: 22 }, 0)
+  assert.deepEqual(l.value(0), { tokS: 22, n: 1 })
+  l.add({ id: 5, tokS: 0 }, 100) // dropped to 0: kept, not counted
+  assert.equal(l.value(100), null)
+  l.add(null, 0)
+  l.add({ tokS: 9 }, 0) // no id
+  assert.equal(l.value(100), null)
+})
+
+test("liveDecode: reset clears", () => {
+  const l = L.liveDecode()
+  l.add({ id: 1, tokS: 30 }, 0)
+  l.reset()
+  assert.equal(l.value(0), null)
+})
+
+test("decodeTile: live value, then the last request", () => {
+  assert.deepEqual(L.decodeTile(null, undefined), { value: "–", unit: "" })
+  assert.deepEqual(L.decodeTile(null, 0), { value: "–", unit: "" })
+  assert.deepEqual(L.decodeTile(null, 41.26), { value: "41.3", unit: "tok/s" })
+  assert.deepEqual(L.decodeTile({ tokS: 37.04, n: 1 }, 41.26), { value: "37", unit: "tok/s · live" })
+  assert.deepEqual(L.decodeTile({ tokS: 80.55, n: 2 }, 41.26), { value: "80.6", unit: "tok/s · live ×2" })
+  assert.deepEqual(L.decodeTile({ tokS: 12.3, n: 3 }, undefined), { value: "12.3", unit: "tok/s · live ×3" })
+})
+
+test("liveDecode: final value held until the request list grows", () => {
+  const l = L.liveDecode()
+  assert.equal(l.held(0, 0), null)
+  l.add({ id: 1, tokS: 50 }, 0, 4)
+  assert.equal(l.held(0, 4), null) // still live: nothing held
+  l.add({ id: 1, done: true, tokS: 52.5 }, 100, 4)
+  assert.equal(l.value(100), null)
+  assert.equal(l.held(150, 4), 52.5)
+  assert.equal(l.held(400, 4), 52.5)
+  assert.equal(l.held(450, 5), null) // the "done" line arrived
+  assert.equal(l.held(460, 4), null) // released for good
+})
+
+test("liveDecode: hold expires after 3 s", () => {
+  const l = L.liveDecode()
+  l.add({ id: 1, done: true, tokS: 30 }, 1000, 2)
+  assert.equal(l.held(1000 + L.LIVE_STALE_MS, 2), 30)
+  assert.equal(l.held(1001 + L.LIVE_STALE_MS, 2), null)
+})
+
+test("liveDecode: a new live request replaces the hold", () => {
+  const l = L.liveDecode()
+  l.add({ id: 1, done: true, tokS: 30 }, 0, 2)
+  l.add({ id: 2, tokS: 0 }, 50, 2) // prefill: no value yet, hold stays
+  assert.equal(l.held(60, 2), 30)
+  l.add({ id: 2, tokS: 44 }, 100, 2)
+  assert.equal(l.held(100, 2), null)
+  assert.deepEqual(l.value(100), { tokS: 44, n: 1 })
+  l.add({ id: 2, done: true, tokS: 45 }, 200, 2)
+  assert.equal(l.held(250, 2), 45)
+})
+
+test("liveDecode: done with 0 tok/s holds nothing; reset clears the hold", () => {
+  const l = L.liveDecode()
+  l.add({ id: 1, tokS: 20 }, 0, 0)
+  l.add({ id: 1, done: true, tokS: 0 }, 100, 0)
+  assert.equal(l.held(100, 0), null)
+  l.add({ id: 2, done: true }, 200, 0)
+  assert.equal(l.held(200, 0), null)
+  l.add({ id: 3, done: true, tokS: 33 }, 300, 0)
+  assert.equal(l.held(300, 0), 33)
+  l.reset()
+  assert.equal(l.held(300, 0), null)
+})
+
+test("decodeTile: held final value shown as the last request", () => {
+  const l = L.liveDecode()
+  l.add({ id: 7, tokS: 50 }, 0, 1)
+  l.add({ id: 7, done: true, tokS: 52 }, 100, 1)
+  const last = (now, count, fallback) => l.held(now, count) ?? fallback
+  assert.deepEqual(L.decodeTile(l.value(150), last(150, 1, 40)), { value: "52", unit: "tok/s" }) // previous was 40: no flash
+  assert.deepEqual(L.decodeTile(l.value(300), last(300, 2, 52.1)), { value: "52.1", unit: "tok/s" })
+})
+
+test("decodeTile: from liveDecode, back to the last request when done", () => {
+  const l = L.liveDecode()
+  l.add({ id: 7, tokS: 50 }, 0)
+  assert.deepEqual(L.decodeTile(l.value(0), 40), { value: "50", unit: "tok/s · live" })
+  l.add({ id: 7, done: true, tokS: 52 }, 100)
+  assert.deepEqual(L.decodeTile(l.value(100), 52), { value: "52", unit: "tok/s" })
+})
+
+test("memTile: GiB, free threshold, server part only with a value", () => {
+  assert.deepEqual(L.memTile(), { value: "–", unit: "", sub: "", bad: false })
+  assert.deepEqual(L.memTile(1024, 0), { value: "–", unit: "", sub: "", bad: false })
+  assert.deepEqual(L.memTile(12595, 65459), { value: "12.3", unit: "/ 63.9 GiB", sub: "51.6 GiB free", bad: false })
+  assert.deepEqual(L.memTile(12595, 65459, 8397), { value: "12.3", unit: "/ 63.9 GiB", sub: "51.6 GiB free · server 8.2 GiB", bad: false })
+  assert.equal(L.memTile(1000, 1000, 0).sub, "0.0 GiB free · server 0.0 GiB") // 0 is a value
+  // red below 5 % free: 10000 MiB total -> threshold 500 MiB
+  assert.equal(L.memTile(9500, 10000).bad, false) // exactly 5 % free
+  assert.equal(L.memTile(9501, 10000).bad, true)
+  assert.equal(L.memTile(10200, 10000).sub, "0.0 GiB free") // used over total: no negative free
+  assert.equal(L.MEM_LOW_FRAC, 0.05)
+})
+
+test("hostTiles: the run's samples only while a server runs", () => {
+  const metrics = {
+    vram: [{ usedMiB: 1024, totalMiB: 16384 }, { usedMiB: 14848, totalMiB: 16384 }],
+    mem: [{ usedMiB: 10240, totalMiB: 32768 }, { usedMiB: 20480, totalMiB: 32768, serverMiB: 11264 }],
+  }
+  const host = { totalMiB: 32768, availMiB: 24576 }
+  const run = L.hostTiles(metrics, { busy: true, host, freeMiB: 1500 })
+  assert.deepEqual(run.vram, { value: "14.5", unit: "/ 16.0 GiB", sub: "1,536 MiB free", max: 16384, series: [1024, 14848] })
+  assert.deepEqual(run.mem, { value: "20.0", unit: "/ 32.0 GiB", sub: "12.0 GiB free · server 11.0 GiB", bad: false, max: 32768, series: [10240, 20480] })
+  // stopped / failed: nothing of the last run
+  const off = L.hostTiles(metrics, { busy: false, host, freeMiB: 1500 })
+  assert.deepEqual(off.vram, { value: "–", unit: "", sub: "sampled while a server runs", max: 0, series: [] })
+  assert.deepEqual(off.mem, { value: "8.0", unit: "/ 32.0 GiB", sub: "24.0 GiB free", bad: false, max: 0, series: [] })
+})
+
+test("hostTiles: no samples yet, no data", () => {
+  const none = { vram: [], mem: [] }
+  assert.equal(L.hostTiles(none, { busy: true, freeMiB: 1234.6 }).vram.sub, "1,235 MiB free after start")
+  assert.equal(L.hostTiles(none, { busy: true }).vram.sub, "")
+  assert.equal(L.hostTiles(none, { busy: true, host: { totalMiB: 2048, availMiB: 1024 } }).mem.value, "1.0")
+  assert.equal(L.hostTiles(undefined).mem.value, "–")
+})
+
+test("prefillStats: null without a qualifying request", () => {
+  assert.equal(L.MIN_PREFILL_TOKENS, 512)
+  assert.equal(L.prefillStats(), null)
+  assert.equal(L.prefillStats([]), null)
+  assert.equal(L.prefillStats([{ decodeTokS: 50 }]), null) // no prefill fields
+  assert.equal(L.prefillStats([{ prefillTokS: 900, promptTokens: 511 }]), null)
+  assert.equal(L.prefillStats([{ prefillTokS: 900, promptTokens: 32000, cachedTokens: 31489 }]), null) // 511 uncached
+  assert.equal(L.prefillStats([{ prefillTokS: 0, promptTokens: 4096 }, { promptTokens: 4096 }]), null)
+})
+
+test("prefillStats: at the threshold, no time field", () => {
+  const want = { last: 900, mean: 900, series: [900], firstMs: null, firstLabel: "TTFT" }
+  assert.deepEqual(L.prefillStats([{ prefillTokS: 900, promptTokens: 512 }]), { ...want, promptTokens: 512 })
+  assert.deepEqual(L.prefillStats([{ prefillTokS: 900, promptTokens: 32000, cachedTokens: 31488 }]), { ...want, promptTokens: 32000 })
+})
+
+test("prefillStats: several requests, others skipped", () => {
+  const reqs = [
+    { prefillTokS: 1000, promptTokens: 1000, ttftMs: 1000 },
+    { prefillTokS: 50, promptTokens: 20, ttftMs: 15 },
+    { prefillTokS: 2000, promptTokens: 4000, ttftMs: 2000 },
+    { prefillTokS: 3000, promptTokens: 9000, cachedTokens: 3000, ttftMs: 2100 },
+    { promptTokens: 9000, cachedTokens: 9000, ttftMs: 5 }, // all cached: the previous one stays last
+  ]
+  assert.deepEqual(L.prefillStats(reqs), { last: 3000, mean: 2000, series: [1000, 2000, 3000], promptTokens: 9000, firstMs: 2100, firstLabel: "TTFT" })
+})
+
+test("prefillStats: firstMs is prefill ms (Basalt), else TTFT (ninfer)", () => {
+  const basalt = { prefillTokS: 2615, promptTokens: 2036, ttftMs: 400, prefillMs: 800 }
+  const ninfer = { prefillTokS: 1160, promptTokens: 2040, ttftMs: 1750 }
+  assert.equal(L.prefillStats([basalt]).firstMs, 800)
+  assert.equal(L.prefillStats([ninfer]).firstMs, 1750)
+  assert.equal(L.prefillStats([basalt]).firstLabel, "prefill")
+  assert.equal(L.prefillStats([ninfer]).firstLabel, "TTFT")
+})
+
+test("prefillTile: strings for both engines, parts without data, nothing qualifying", () => {
+  const none = { value: "–", unit: "", sub: "needs a prompt ≥ 512 new tokens", series: [] }
+  assert.deepEqual(L.prefillTile([]), none)
+  assert.deepEqual(L.prefillTile([{ prefillTokS: 900, promptTokens: 30, ttftMs: 20 }]), none)
+  const ninfer = [{ prefillTokS: 1589.6, promptTokens: 2040, ttftMs: 1300 }, { prefillTokS: 1850.4, promptTokens: 32005, ttftMs: 17300 }]
+  assert.deepEqual(L.prefillTile(ninfer), { value: "1,850", unit: "tok/s", sub: "mean 1,720 tok/s · 32K prompt · TTFT 17.3 s", series: [1589.6, 1850.4] })
+  const basalt = [{ prefillTokS: 2615, promptTokens: 2036, ttftMs: 400, prefillMs: 800 }]
+  assert.deepEqual(L.prefillTile(basalt), { value: "2,615", unit: "tok/s", sub: "mean 2,615 tok/s · 2K prompt · prefill 0.8 s", series: [2615] })
+  const sub = (promptTokens) => L.prefillTile([{ prefillTokS: 900, promptTokens }]).sub
+  assert.equal(sub(600), "mean 900 tok/s · 600 prompt") // no time
+  assert.equal(sub(1540), "mean 900 tok/s · 1.5K prompt")
+})
+
+// ---------- Monitor tile groups (Stage 27.1) ----------
+const T0 = Date.parse("2026-12-06T12:00:00Z")
+const groupCtx = {
+  now: T0 + 72 * 60000,
+  gpus: [{ index: 0, name: "NVIDIA GeForce RTX 5070 Ti", totalMiB: 16303 }],
+  profiles: [
+    { id: "q", name: "qwen4-dspark", model: "Qwen4-30B.ninfer", options: { spec: "dspark" } },
+    { id: "plain", name: "plain", model: "Qwen4-30B.ninfer", options: { spec: "none" } },
+    { id: "dflt", name: "dflt", model: "Qwen4-30B.ninfer" },
+    { id: "b", name: "inkling-basalt", model: "inkling-2.basalt", options: { drafter: "dflash2" } },
+    { id: "b0", name: "b0", model: "inkling-2.basalt", options: { spec: 0, drafter: "mtp" } },
+    { id: "b4", name: "b4", model: "inkling-2.basalt", options: { spec: 4 } },
+  ],
+}
+const groupStatus = (state, run, lastError) => ({
+  server: { state, ...(run ? { run: { startedAt: "2026-12-06T11:59:00Z", ...run } } : {}), ...(lastError ? { lastError } : {}) },
+  proxy: { listening: true, url: "http://127.0.0.1:8080/v1" },
+  host: { totalMiB: 65331, availMiB: 40000 },
+})
+const readyRun = (profileId, engine) => groupStatus("ready", { profileId, engine, readyAt: "2026-12-06T12:00:00Z" })
+const noHead = { state: "", bad: false, engine: "", profile: "", model: "", spec: "", status: "", details: "", lastRun: "" }
+
+test("monitorGroups: ninfer with spec, all three groups", () => {
+  assert.deepEqual(L.monitorGroups(readyRun("q", "ninfer"), groupCtx), [
+    {
+      id: "engine",
+      title: "Engine",
+      head: { ...noHead, state: "ready", engine: "ninfer", profile: "qwen4-dspark", model: "Qwen4-30B.ninfer", spec: "DSpark", status: "Ready · up 1h 12m" },
+      tiles: ["t-tok", "t-prefill", "t-acc", "t-ctx"],
+    },
+    { id: "host", title: "Host", head: { details: "RTX 5070 Ti · 63.8 GiB RAM" }, tiles: ["t-vram", "t-mem"] },
+    {
+      id: "clients",
+      title: "Clients",
+      head: { url: "http://127.0.0.1:8080/v1", listening: true, run: "this run" },
+      tiles: ["t-req", "t-tokens", "t-tools", "t-fails", "t-upstream"],
+    },
+  ])
+})
+
+test("monitorGroups: ninfer with spec off drops Draft acceptance, engine default keeps it", () => {
+  const off = L.monitorGroups(readyRun("plain", "ninfer"), groupCtx)[0]
+  assert.equal(off.head.spec, "")
+  assert.deepEqual(off.tiles, ["t-tok", "t-prefill", "t-ctx"])
+  const dflt = L.monitorGroups(readyRun("dflt", "ninfer"), groupCtx)[0]
+  assert.equal(dflt.head.spec, "")
+  assert.deepEqual(dflt.tiles, ["t-tok", "t-prefill", "t-acc", "t-ctx"])
+})
+
+test("monitorGroups: Basalt adds Expert cache hit and RAM warnings", () => {
+  const g = L.monitorGroups(readyRun("b", "basalt"), groupCtx)[0]
+  assert.equal(g.head.engine, "basalt")
+  assert.equal(g.head.spec, "DFlash 2")
+  assert.deepEqual(g.tiles, ["t-tok", "t-prefill", "t-acc", "t-hit", "t-ctx", "t-warn"])
+  const off = L.monitorGroups(readyRun("b0"), groupCtx)[0] // engine from the model file
+  assert.equal(off.head.engine, "basalt")
+  assert.equal(off.head.spec, "")
+  assert.deepEqual(off.tiles, ["t-tok", "t-prefill", "t-hit", "t-ctx", "t-warn"])
+  assert.equal(L.monitorGroups(readyRun("b4", "basalt"), groupCtx)[0].head.spec, "spec 4")
+})
+
+test("monitorGroups: starting and stopping", () => {
+  const head = (state, run, now) => L.monitorGroups(groupStatus(state, { profileId: "b", engine: "basalt", ...run }), { ...groupCtx, now })[0].head
+  assert.equal(head("starting", { step: "preparing Python" }, T0 - 48000).status, "Starting · preparing Python · 12s")
+  assert.equal(head("starting", {}, T0 + 60000).status, "Starting · 2m")
+  assert.equal(head("stopping", {}, T0).status, "Stopping")
+  assert.equal(head("stopping", {}, T0).profile, "inkling-basalt")
+})
+
+test("monitorGroups: stopped, with and without a last run", () => {
+  const [e, , c] = L.monitorGroups(groupStatus("stopped", { profileId: "q", engine: "ninfer" }), groupCtx)
+  assert.deepEqual(e.head, { ...noHead, state: "stopped", details: "not running", lastRun: "qwen4-dspark" })
+  assert.equal(c.head.run, "last run")
+  const gone = L.monitorGroups(groupStatus("stopped", { profileId: "deleted", engine: "ninfer" }), groupCtx)
+  assert.equal(gone[0].head.lastRun, "deleted") // the id when the profile is gone
+  const [e0, , c0] = L.monitorGroups(groupStatus("stopped"), groupCtx)
+  assert.deepEqual(e0.head, { ...noHead, state: "stopped", details: "not running" })
+  assert.equal(c0.head.run, "")
+})
+
+test("monitorGroups: failed shows the failure text", () => {
+  const [e, , c] = L.monitorGroups(groupStatus("failed", { profileId: "q", engine: "ninfer" }, { kind: "oom", message: "out of GPU memory" }), groupCtx)
+  assert.deepEqual(e.head, { ...noHead, state: "failed", bad: true, status: "Failed", details: "oom: out of GPU memory" })
+  assert.equal(c.head.run, "last run")
+})
+
+test("monitorGroups: host head without a GPU name or RAM; no status yet", () => {
+  const st = readyRun("q", "ninfer")
+  const host = (s, gpus) => L.monitorGroups(s, { ...groupCtx, gpus })[1].head.details
+  assert.equal(host(st, []), "63.8 GiB RAM")
+  assert.equal(host(st, null), "63.8 GiB RAM")
+  assert.equal(host({ ...st, host: undefined }, groupCtx.gpus), "RTX 5070 Ti")
+  assert.equal(host({ ...st, host: undefined }, []), "")
+  const none = L.monitorGroups(null)
+  assert.deepEqual(none.map((g) => g.id), ["engine", "host", "clients"])
+  assert.deepEqual(none[0].head, noHead)
+})

@@ -39,13 +39,14 @@
       <button id="copy-url" class="btn ghost icon sm" title="Copy"><svg class="i"><use href="#i-copy"/></svg></button>
       <span id="ninfer-version" class="faint"></span>
     </div>
-    <div class="spacer"></div>
-    <div class="run-actions" id="run-actions">
-      <button id="btn-restart" class="btn sm"><svg class="i"><use href="#i-restart"/></svg>Restart</button>
-      <button id="btn-stop" class="btn sm danger"><svg class="i"><use href="#i-stop"/></svg>Stop</button>
+    <div class="top-actions">
+      <div class="run-actions" id="run-actions">
+        <button id="btn-restart" class="btn sm"><svg class="i"><use href="#i-restart"/></svg>Restart</button>
+        <button id="btn-stop" class="btn sm danger"><svg class="i"><use href="#i-stop"/></svg>Stop</button>
+      </div>
+      <button id="btn-theme" class="btn ghost icon" title="Light / dark"><svg class="i"><use href="#i-moon"/></svg></button>
+      <button id="btn-settings" class="btn ghost icon" title="Settings"><svg class="i"><use href="#i-gear"/></svg></button>
     </div>
-    <button id="btn-theme" class="btn ghost icon" title="Light / dark"><svg class="i"><use href="#i-moon"/></svg></button>
-    <button id="btn-settings" class="btn ghost icon" title="Settings"><svg class="i"><use href="#i-gear"/></svg></button>
   </header>
 
   <nav class="tabs" role="tablist">
@@ -247,7 +248,20 @@
   <!-- ================= MONITOR ================= -->
   <main id="tab-monitor" class="tabpage hidden">
     <div class="monitor">
-      <div class="tiles" id="stats"></div>
+      <div class="groups" id="stats">
+        <section class="group engine" id="g-engine">
+          <div class="group-head"></div>
+          <div class="tiles"></div>
+        </section>
+        <section class="group host" id="g-host">
+          <div class="group-head"></div>
+          <div class="tiles"></div>
+        </section>
+        <section class="group clients" id="g-clients">
+          <div class="group-head"></div>
+          <div class="tiles"></div>
+        </section>
+      </div>
 
       <details class="card fails" id="failures-card">
         <summary class="section-head"><svg class="i chev"><use href="#i-chev"/></svg><h3>Failed tool calls</h3><span class="badge" id="failures-count">0</span><span class="hint" id="failures-dir"></span></summary>

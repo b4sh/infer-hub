@@ -221,3 +221,14 @@ func TestNum(t *testing.T) {
 		t.Fatal("millis")
 	}
 }
+
+// MTP with n-gram rounds (ninfer-serve 2026-12-04.4): the mixed totals count, the ngram field is
+// part of them.
+func TestMixedSpeculation(t *testing.T) {
+	r := parseDone(1, "openai-chat | output limit | prompt 78 | output 900 | cache 0 (0.0%) | TTFT 43.8 ms | total 5.3s | prefill 1.81k tok/s | decode 173.3 tok/s | mixed speculation accepted 506/1,193 (42.4%) | ngram 13/24 accepted, 2 rounds")
+	want := Request{Req: 1, API: "openai-chat", Finish: "output limit", PromptTokens: 78, OutputTokens: 900, TTFTms: 43.8,
+		TotalMs: 5300, PrefillTokS: 1810, DecodeTokS: 173.3, Spec: "mixed speculation", SpecAccepted: 506, SpecDrafted: 1193}
+	if *r != want {
+		t.Fatalf("got %+v\nwant %+v", *r, want)
+	}
+}

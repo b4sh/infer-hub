@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -163,6 +165,9 @@ func TestFirstRunGating(t *testing.T) {
 	e.do(t, "GET", "/api/status", "").json(t, &st)
 	if st.Setup.Ready || st.Version != "test" || st.ConfigDir == "" {
 		t.Fatalf("%+v", st)
+	}
+	if runtime.GOOS == "windows" && (st.Host == nil || st.Host.TotalMiB <= 0 || st.Host.AvailMiB <= 0) {
+		t.Fatalf("host %+v", st.Host) // Stage 25.4: host RAM without a server
 	}
 	r := e.do(t, "POST", "/api/server/start", `{"profileId":"x"}`)
 	want(t, r, 409)
@@ -682,7 +687,7 @@ func TestPageLayout(t *testing.T) {
 	js := string(e.do(t, "GET", "/app.js", "").body)
 	for _, s := range []string{"function showTab", `showTab("monitor")`, "function setAdvanced",
 		"function spark", `"/api/metrics"`, `e.type === "metric"`, // tile charts from /api/metrics + SSE
-		`tile("Server"`, `tile("Context"`, `tile("VRAM"`, `tile("Decode speed"`, `tile("Draft acceptance"`,
+		`tile("Context"`, `tile("VRAM"`, `tile("Decode speed"`, `tile("Draft acceptance"`,
 		`tile("Requests"`, `tile("Tool calls"`, `tile("Failed tool calls"`, `tile("Upstream errors"`,
 	} {
 		if !strings.Contains(js, s) {
@@ -1003,6 +1008,112 @@ func TestBasaltPythonRoutesAndPage(t *testing.T) {
 		`e.type === "python-prepare"`, "function pythonText(", "from the install's .venv", "will be made at the first start"} {
 		if !strings.Contains(strings.ReplaceAll(js, "`", `"`), strings.ReplaceAll(s, "`", `"`)) {
 			t.Fatalf("app.js has no %q", s)
+		}
+	}
+}
+
+// Stage 25.5: the Monitor's Memory tile after VRAM, fed by the mem samples (/api/metrics and
+// the SSE metric event) and by status.host without samples.
+func TestPageHasMemoryTile(t *testing.T) {
+	e := newEnv(t, false)
+	js := string(e.do(t, "GET", "/app.js", "").body)
+	for _, s := range []string{`tile("Memory"`, `id: "t-mem"`, "ChatLib.hostTiles(m, { busy, host: st && st.host", "m.mem || []", "d.mem", "st.host", "MAX_MEM_SAMPLES = 300"} {
+		if !strings.Contains(js, s) {
+			t.Fatalf("app.js has no %q", s)
+		}
+	}
+	if v, m := strings.Index(js, `tile("VRAM"`), strings.Index(js, `tile("Memory"`); v < 0 || m < v {
+		t.Fatal("Memory tile is not after VRAM")
+	}
+	lib := string(e.do(t, "GET", "/chatlib.js", "").body)
+	for _, s := range []string{"GiB free", "· server ", "function memTile"} {
+		if !strings.Contains(lib, s) {
+			t.Fatalf("chatlib.js has no %q", s)
+		}
+	}
+}
+
+// Stage 26.3: the Monitor's Prefill tile right after Decode speed, same for both engines.
+func TestPageHasPrefillTile(t *testing.T) {
+	e := newEnv(t, false)
+	js := string(e.do(t, "GET", "/app.js", "").body)
+	for _, s := range []string{"ChatLib.prefillTile(m.requests)", `id: "t-prefill"`, "spark(pt.series)"} {
+		if !strings.Contains(js, s) {
+			t.Fatalf("app.js has no %q", s)
+		}
+	}
+	d, p, a := strings.Index(js, `tile("Decode speed"`), strings.Index(js, `tile("Prefill"`), strings.Index(js, `tile("Draft acceptance"`)
+	if d < 0 || p < d || a < p {
+		t.Fatal("Prefill tile is not between Decode speed and Draft acceptance")
+	}
+	lib := string(e.do(t, "GET", "/chatlib.js", "").body)
+	for _, s := range []string{"function prefillTile", "needs a prompt ≥ ", " new tokens", " prompt`", `"prefill" : "TTFT"`} {
+		if !strings.Contains(lib, s) {
+			t.Fatalf("chatlib.js has no %q", s)
+		}
+	}
+}
+
+// Stage 27.2: the Monitor's tiles sit in three groups (Engine, Host, Clients) filled from
+// ChatLib.monitorGroups; the Server tile is gone, its content is the Engine head.
+func TestPageHasMonitorGroups(t *testing.T) {
+	e := newEnv(t, false)
+	page := string(e.do(t, "GET", "/", "").body)
+	at := strings.Index(page, `<div class="groups" id="stats">`)
+	for _, g := range []string{"engine", "host", "clients"} {
+		i := strings.Index(page, `<section class="group `+g+`" id="g-`+g+`">`)
+		if at < 0 || i < at {
+			t.Fatalf("index.html: group %s missing or out of order", g)
+		}
+		at = i
+	}
+	js := string(e.do(t, "GET", "/app.js", "").body)
+	for _, s := range []string{"ChatLib.monitorGroups(st, { profiles: S.profiles, gpus: S.gpus, now })", "function groupHead",
+		"engineBadge(h.engine)", "loadUsage() // and the run's token counters", `" · last run "`, `"through the proxy "`, `" (not listening)"`, "S.gpus = gs"} {
+		if !strings.Contains(js, s) {
+			t.Fatalf("app.js has no %q", s)
+		}
+	}
+	if strings.Contains(js, `tile("Server"`) {
+		t.Fatal("app.js still has the Server tile")
+	}
+	lib := string(e.do(t, "GET", "/chatlib.js", "").body)
+	for _, s := range []string{`title: "Engine"`, `title: "Host"`, `title: "Clients"`, `"not running"`, `"this run"`, `"last run"`} {
+		if !strings.Contains(lib, s) {
+			t.Fatalf("chatlib.js has no %q", s)
+		}
+	}
+	// every tile a group can name is rendered with that id
+	for _, id := range regexp.MustCompile(`"t-[a-z]+"`).FindAllString(lib, -1) {
+		if !strings.Contains(js, "id: "+id) {
+			t.Fatalf("app.js has no tile with id %s", id)
+		}
+	}
+	css := string(e.do(t, "GET", "/style.css", "").body)
+	for _, s := range []string{"--tint-engine:", "--tint-host:", "--tint-clients:", ".group.engine", ".group.host", ".group.clients",
+		"(max-width: 1099.98px)", "(max-width: 639.98px)"} {
+		if !strings.Contains(css, s) {
+			t.Fatalf("style.css has no %q", s)
+		}
+	}
+}
+
+// The header's buttons wrap as one group, and from 1100 px not at all: a long profile name is
+// cut instead of pushing the gear to a second row.
+func TestPageHeaderKeepsButtonsTogether(t *testing.T) {
+	e := newEnv(t, false)
+	page := string(e.do(t, "GET", "/", "").body)
+	at := strings.Index(page, `<div class="top-actions">`)
+	end := strings.Index(page, "</header>")
+	for _, id := range []string{"btn-restart", "btn-stop", "btn-theme", "btn-settings"} {
+		if i := strings.Index(page, `id="`+id+`"`); at < 0 || i < at || i > end {
+			t.Fatalf("index.html: %s is not in .top-actions", id)
+		}
+	}
+	css := string(e.do(t, "GET", "/style.css", "").body)
+	for _, s := range []string{"(min-width: 1100px)", ".topbar { flex-wrap: nowrap; }", ".top-actions {"} {
+		if !strings.Contains(css, s) {
+			t.Fatalf("style.css has no %q", s)
 		}
 	}
 }

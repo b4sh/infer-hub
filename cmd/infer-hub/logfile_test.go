@@ -7,6 +7,10 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
+
+	"infer-hub/internal/app"
+	"infer-hub/internal/proxy"
 )
 
 func TestOpenLogAppendsAndTrims(t *testing.T) {
@@ -49,5 +53,18 @@ func TestConsoleDateStamp(t *testing.T) {
 	}
 	if !regexp.MustCompile(`^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d hello 1\n$`).MatchString(dated.String()) {
 		t.Fatalf("dated %q", dated.String())
+	}
+}
+
+// Stage 24.4: decode-live events are not written to the console / log file.
+func TestConsoleIgnoresDecodeLive(t *testing.T) {
+	var buf bytes.Buffer
+	c := &console{w: &buf, date: true}
+	c.onEvent(app.Event{Source: app.SrcProxy, Type: proxy.EventDecodeLive, At: time.Now(),
+		Data: proxy.Event{Type: proxy.EventDecodeLive, ID: 1, Chunks: 10, TokS: 25}})
+	c.onEvent(app.Event{Source: app.SrcProxy, Type: proxy.EventDecodeLive, At: time.Now(),
+		Data: proxy.Event{Type: proxy.EventDecodeLive, ID: 1, Chunks: 12, TokS: 24, Done: true}})
+	if buf.Len() != 0 {
+		t.Fatalf("console wrote %q", buf.String())
 	}
 }

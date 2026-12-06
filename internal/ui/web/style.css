@@ -27,6 +27,13 @@
   color-scheme: dark;
 }
 
+/* Monitor group tints; they follow the theme through the colors they mix */
+:root {
+  --tint-engine: color-mix(in srgb, var(--accent) 9%, var(--bg));
+  --tint-host: color-mix(in srgb, var(--ok) 8%, var(--bg));
+  --tint-clients: color-mix(in srgb, var(--warn) 8%, var(--bg));
+}
+
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
 body { background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, "Segoe UI", sans-serif; display: flex; flex-direction: column; }
@@ -61,15 +68,27 @@ a.btn { color: inherit; text-decoration: none; }
 .brand small { color: var(--faint); font-weight: 400; font-size: 12px; }
 .state { display: flex; align-items: center; gap: 8px; padding: 4px 12px 4px 10px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); font-size: 13px; max-width: 520px; min-width: 0; }
 .state #state-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.state .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
-.state[data-s="ready"] .dot { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
-.state[data-s="starting"] .dot, .state[data-s="stopping"] .dot { background: var(--warn); animation: pulse 1s infinite; }
-.state[data-s="failed"] .dot { background: var(--bad); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
+[data-s="ready"] > .dot { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
+[data-s="starting"] > .dot, [data-s="stopping"] > .dot { background: var(--warn); animation: pulse 1s infinite; }
+[data-s="failed"] > .dot { background: var(--bad); }
 .state[data-s="failed"] b { color: var(--bad); }
 @keyframes pulse { 50% { opacity: .3; } }
 .endpoint { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
 .endpoint code { color: var(--text); padding: 3px 8px; border-radius: 6px; }
 .run-actions { display: flex; gap: 6px; }
+.top-actions { display: flex; align-items: center; gap: 16px; margin-left: auto; flex: none; } /* wraps as one */
+/* one row: the engine version, then the state pill are cut instead of wrapping the buttons */
+@media (min-width: 1100px) {
+  .topbar { flex-wrap: nowrap; }
+  .brand, .endpoint > * { flex: none; white-space: nowrap; }
+  .endpoint { flex: 1 0 auto; }
+  /* contain: the version adds nothing to the row's width, it only gets what is left */
+  .endpoint #ninfer-version { flex: 1 1 0; contain: inline-size; overflow: hidden; text-overflow: ellipsis; }
+}
+@media (max-width: 1099.98px) {
+  .endpoint { order: 5; flex-basis: 100%; }
+}
 
 /* tabs */
 .tabs { display: flex; gap: 4px; padding: 0 20px; background: var(--surface); border-bottom: 1px solid var(--border); }
@@ -253,8 +272,6 @@ td a { color: var(--accent); }
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
 .tiles.small { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
 .tile { position: relative; overflow: hidden; padding: 14px 16px; min-height: 96px; }
-#t-tokens { grid-column: span 2; }
-@media (max-width: 480px) { #t-tokens { grid-column: auto; } }
 .tiles.small .tile { min-height: 0; padding: 10px 12px; box-shadow: none; }
 .tile .k { color: var(--muted); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; position: relative; }
 .tile .v { font-size: 26px; font-weight: 700; letter-spacing: -.02em; margin-top: 6px; position: relative; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -266,6 +283,37 @@ td a { color: var(--accent); }
 .tile svg.bg .line { fill: none; stroke: rgb(var(--chart) / .4); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .tile.bad { border-color: color-mix(in srgb, var(--bad) 45%, var(--border)); background: linear-gradient(var(--bad-soft), var(--surface) 70%); }
 .tile.bad .v { color: var(--bad); }
+
+/* tile groups (§5.2): Engine 2/3 and Host 1/3 side by side, Clients below */
+.groups { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 20px 16px; }
+.group { min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 10px 12px 12px; border: 1px solid var(--border); border-radius: 14px; }
+.group.engine { grid-column: span 8; background: var(--tint-engine); }
+.group.host { grid-column: span 4; background: var(--tint-host); }
+.group.clients { grid-column: span 12; background: var(--tint-clients); }
+.group-head { display: flex; align-items: center; gap: 8px; min-height: 22px; padding: 0 4px; font-size: 13px; color: var(--muted); }
+.group-head h3 { margin: 0; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--text); }
+.group-head .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.group-head .meta b { color: var(--text); }
+.group-head .right { margin-left: auto; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.group-head.bad, .group-head.bad h3 { color: var(--bad); }
+.group .tiles { flex: 1; grid-auto-rows: minmax(96px, 1fr); }
+.group .tile { box-shadow: none; }
+.engine .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+/* flex: none: host tiles keep one row's height when the engine group has two rows (Basalt) */
+.host .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); flex: none; }
+.clients .tiles { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+#t-tokens { grid-column: span 2; }
+.group.stopped .tiles { opacity: .7; }
+.group.stopped .tile .v { color: var(--faint); }
+@media (max-width: 1099.98px) {
+  .group.engine, .group.host { grid-column: span 12; }
+  .clients .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 639.98px) {
+  .group-head { flex-wrap: wrap; }
+  .engine .tiles, .clients .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .group .tile .v { font-size: 22px; }
+}
 
 .section-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
 .section-head h3 { margin: 0; font-size: 14px; }
@@ -398,7 +446,6 @@ dialog.img-view img { display: block; max-width: calc(100vw - 34px); max-height:
   .chat-side .field:first-child { grid-row: span 2; }
 }
 @media (max-width: 1000px) {
-  .endpoint { order: 5; flex-basis: 100%; }
   .form.cols3, .form.cols4 { grid-template-columns: 1fr 1fr; }
   .opt.mem { grid-template-columns: 1fr 1fr 28px; }
   .opt.mem .desc { grid-column: 1 / -1; order: 4; }

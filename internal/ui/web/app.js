@@ -82,6 +82,7 @@ const BUSY = ["starting", "ready", "stopping"]
 const S = {
   status: null,
   profiles: [],
+  gpus: [], // /api/gpu, for the Host group's head
   models: [],
   tables: [], // n-gram tables [{file, size, modTime, models}] (§3.3)
   selectedId: null,
@@ -90,10 +91,13 @@ const S = {
   catalog: { model: null, engine: "ninfer", family: "", entries: [] }, // options of the draft's model and its engine (§3.4)
   dirty: false,
   logLines: [],
-  metrics: { requests: [], vram: [] }, // history of the current run (/api/metrics + SSE)
+  metrics: { requests: [], vram: [], mem: [] }, // history of the current run (/api/metrics + SSE)
   usage: { profiles: {}, run: null }, // token counters (/api/usage + SSE "usage")
   priceError: "", // invalid price field text in the editor
   settingsOpen: false,
+  live: ChatLib.liveDecode(), // streamed requests for the Decode speed tile (SSE "decode-live")
+  liveShown: false, // the tile shows a live value: the 1 s timer re-renders until it expires
+  reqSeen: 0, // request samples received (grows on each server "done" line; releases the held decode value)
 }
 
 async function api(method, path, body) {
@@ -144,9 +148,10 @@ function renderStatus() {
   }
   if (s.state === "failed" && s.lastError) detail = `${s.lastError.kind}: ${s.lastError.message}`.slice(0, 160)
   $("state-detail").textContent = detail
-  $("state").title = s.lastError ? s.lastError.message : ""
+  $("state").title = s.lastError ? s.lastError.message : detail // cut off when narrow
   $("proxy-url").textContent = st.proxy.listening ? st.proxy.url : `${st.proxy.url} (not listening)`
   $("ninfer-version").textContent = engineVersion(st)
+  $("ninfer-version").title = engineVersion(st)
 
   const ready = setupReady()
   const busy = serverBusy()
@@ -248,21 +253,33 @@ function perMinute(samples, runStart, now) {
   return buckets.slice(-30)
 }
 
-function duration(ms) {
-  const t = Math.max(0, Math.floor(ms / 1000))
-  const h = Math.floor(t / 3600)
-  const m = Math.floor((t % 3600) / 60)
-  const s = String(t % 60).padStart(2, "0")
-  return h ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`
-}
-
 // Engine of the run (Run.engine, else the run's profile).
 const runEngine = (r) => r.engine || engineOfItem(r.profileId && S.profiles.find((x) => x.id === r.profileId))
 
-// spec of the run's profile: "none" (ninfer) or 0 (Basalt) hides the draft acceptance tile
-function runSpec(r) {
-  const p = r.profileId && S.profiles.find((x) => x.id === r.profileId)
-  return p && p.options ? p.options.spec : undefined
+// Head of a Monitor tile group from ChatLib.monitorGroups: name, then the group's details.
+function groupHead({ id, title, head: h }) {
+  const meta = (...parts) => {
+    const m = el("span", { class: "meta" }, ...parts)
+    m.title = m.textContent // cut off when narrow
+    return m
+  }
+  const out = [el("h3", { textContent: title })]
+  if (id === "engine") {
+    if (h.engine) out.push(engineBadge(h.engine))
+    if (h.profile) out.push(meta(el("b", { textContent: h.profile }), h.model ? " · " : null, h.model ? el("span", { class: "mono", textContent: h.model }) : null))
+    if (h.spec) out.push(el("span", { class: "badge accent", textContent: h.spec, title: "Speculative decoding" }))
+    if (h.details) out.push(meta(h.details, h.lastRun ? " · last run " : null, h.lastRun ? el("b", { textContent: h.lastRun }) : null))
+    if (h.status) {
+      const right = el("span", { class: "right" }, el("span", { class: "dot" }), h.status)
+      right.dataset.s = h.state
+      out.push(right)
+    }
+  } else if (id === "host") {
+    if (h.details) out.push(meta(h.details))
+  } else if (h.url) {
+    out.push(meta("through the proxy ", el("code", { textContent: h.url }), h.listening ? "" : " (not listening)", h.run ? ` · ${h.run}` : ""))
+  }
+  return out
 }
 
 function renderStats() {
@@ -273,35 +290,31 @@ function renderStats() {
   const m = S.metrics
   const now = Date.now()
   const busy = BUSY.includes(s.state)
-  const tiles = []
-
-  const state = s.state ? s.state.charAt(0).toUpperCase() + s.state.slice(1) : "–"
-  let sub = r.profileId && s.state !== "stopped" ? profileName(r.profileId) : ""
-  const since = r.readyAt || r.startedAt
-  if (busy && since) sub += `${sub ? " · " : ""}up ${duration(now - Date.parse(since))}`
-  if (r.step && busy) sub = `${r.step}${sub ? " · " + sub : ""}`
-  tiles.push(tile("Server", state, "", sub, { bad: s.state === "failed" }))
+  const groups = ChatLib.monitorGroups(st, { profiles: S.profiles, gpus: S.gpus, now })
+  const tiles = [] // every tile; the groups pick theirs by id
 
   const stepped = r.stepDowns && r.stepDowns.length
   const ctxSub = runEngine(r) === "basalt" ? "KV allocated per request" : [r.kvTokens ? `KV ${fmt(r.kvTokens)} tokens` : "", stepped ? `stepped down from ${fmt(r.initialContext)}` : ""].filter(Boolean).join(" · ")
-  tiles.push(tile("Context", r.context ? fmt(r.context) : "–", "", ctxSub))
+  tiles.push(tile("Context", r.context ? fmt(r.context) : "–", "", ctxSub, { id: "t-ctx" }))
 
-  const vr = m.vram.at(-1)
-  if (vr) {
-    tiles.push(tile("VRAM", (vr.usedMiB / 1024).toFixed(1), `/ ${(vr.totalMiB / 1024).toFixed(1)} GiB`, `${fmt(vr.totalMiB - vr.usedMiB)} MiB free`, {
-      id: "t-vram",
-      chart: spark(m.vram.map((x) => x.usedMiB), vr.totalMiB),
-    }))
-  } else {
-    tiles.push(tile("VRAM", "–", "", r.freeMiB == null ? "" : `${fmt(Math.round(r.freeMiB))} MiB free after start`, { id: "t-vram" }))
-  }
+  // host RAM without a run's sample: status.host, read at request time (Stage 25.5)
+  const ht = ChatLib.hostTiles(m, { busy, host: st && st.host, freeMiB: r.freeMiB })
+  tiles.push(tile("VRAM", ht.vram.value, ht.vram.unit, ht.vram.sub, { id: "t-vram", chart: spark(ht.vram.series, ht.vram.max) }))
+  tiles.push(tile("Memory", ht.mem.value, ht.mem.unit, ht.mem.sub, { id: "t-mem", bad: ht.mem.bad, chart: spark(ht.mem.series, ht.mem.max) }))
 
   const tok = m.requests.filter((x) => x.decodeTokS > 0).map((x) => x.decodeTokS)
-  const lastTok = r.lastDecodeTokS || tok.at(-1)
-  tiles.push(tile("Decode speed", lastTok ? String(Math.round(lastTok * 10) / 10) : "–", lastTok ? "tok/s" : "", r.meanDecodeTokS ? `mean ${r.meanDecodeTokS} tok/s` : "", {
+  const live = S.live.value(now)
+  const held = S.live.held(now, S.reqSeen)
+  S.liveShown = !!live || held != null
+  // the newest sample first: /api/status may lag the metric event by a refresh (no flash, 24.8)
+  const dt = ChatLib.decodeTile(live, held ?? (tok.at(-1) || r.lastDecodeTokS))
+  tiles.push(tile("Decode speed", dt.value, dt.unit, r.meanDecodeTokS ? `mean ${r.meanDecodeTokS} tok/s` : "", {
     id: "t-tok",
     chart: spark(tok),
   }))
+
+  const pt = ChatLib.prefillTile(m.requests)
+  tiles.push(tile("Prefill", pt.value, pt.unit, pt.sub, { id: "t-prefill", chart: spark(pt.series) }))
 
   const basalt = runEngine(r) === "basalt"
   if (basalt) {
@@ -311,18 +324,16 @@ function renderStats() {
     const mean = (a) => (a.length ? (a.reduce((x, y) => x + y, 0) / a.length).toFixed(1) : null)
     const lastAcc = r.lastAcceptPct != null ? r.lastAcceptPct : acc.at(-1)
     const lastHit = r.lastExpertHitPct != null ? r.lastExpertHitPct : hit.at(-1)
-    if (runSpec(r) !== 0) {
-      tiles.push(tile("Draft acceptance", lastAcc != null ? String(Math.round(lastAcc)) : "–", lastAcc != null ? "%" : "", mean(acc) ? `mean ${mean(acc)} %` : "", {
-        id: "t-acc",
-        chart: spark(acc, 100),
-      }))
-    }
+    tiles.push(tile("Draft acceptance", lastAcc != null ? String(Math.round(lastAcc)) : "–", lastAcc != null ? "%" : "", mean(acc) ? `mean ${mean(acc)} %` : "", {
+      id: "t-acc",
+      chart: spark(acc, 100),
+    }))
     tiles.push(tile("Expert cache hit", lastHit != null ? String(Math.round(lastHit * 10) / 10) : "–", lastHit != null ? "%" : "", mean(hit) ? `mean ${mean(hit)} %` : "", {
       id: "t-hit",
       chart: spark(hit, 100),
     }))
     tiles.push(tile("RAM warnings", fmt(r.warnings || 0), "", r.lastWarning || "", { id: "t-warn", bad: (r.warnings || 0) > 0 }))
-  } else if (runSpec(r) !== "none") {
+  } else {
     const acc = m.requests.filter((x) => x.specDrafted > 0).map((x) => (100 * (x.specAccepted || 0)) / x.specDrafted)
     const overall = r.specDrafted ? ((100 * r.specAccepted) / r.specDrafted).toFixed(1) : null
     tiles.push(tile("Draft acceptance", acc.length ? String(Math.round(acc.at(-1))) : "–", acc.length ? "%" : "", overall ? `overall ${overall} %` : "", {
@@ -335,10 +346,10 @@ function renderStats() {
   const lastMin = m.requests.filter((x) => now - Date.parse(x.at) < 60000).length
   tiles.push(tile("Requests", fmt(r.requests || 0), "", m.requests.length ? `${lastMin} / min` : "", { id: "t-req", chart: spark(rpm) }))
 
-  tiles.push(tile("Tool calls", fmt(r.toolCalls || 0), "", `strict ${fmt(p.strictMarked || 0)} · retries ${fmt(p.strictRetries || 0)}`))
+  tiles.push(tile("Tool calls", fmt(r.toolCalls || 0), "", `strict ${fmt(p.strictMarked || 0)} · retries ${fmt(p.strictRetries || 0)}`, { id: "t-tools" }))
   const fails = (r.toolMarkup || 0) + (p.toolFailures || 0)
-  tiles.push(tile("Failed tool calls", fmt(fails), "", `server ${fmt(r.toolMarkup || 0)} · proxy ${fmt(p.toolFailures || 0)}`, { bad: fails > 0 }))
-  tiles.push(tile("Upstream errors", fmt(p.upstreamErrors || 0), "", "proxy → server", { bad: p.upstreamErrors > 0 }))
+  tiles.push(tile("Failed tool calls", fmt(fails), "", `server ${fmt(r.toolMarkup || 0)} · proxy ${fmt(p.toolFailures || 0)}`, { id: "t-fails", bad: fails > 0 }))
+  tiles.push(tile("Upstream errors", fmt(p.upstreamErrors || 0), "", "proxy → server", { id: "t-upstream", bad: p.upstreamErrors > 0 }))
 
   // tokens of this run (in / out); the profile's totals and cost estimate below
   const ru = S.usage.run
@@ -346,7 +357,17 @@ function renderStats() {
   const ct = ChatLib.compactTokens
   const totSub = tot ? `total ${ct(tot.promptTokens)} / ${ct(tot.outputTokens)}${tot.cost != null ? ` · ${ChatLib.approxCost(tot.cost)}` : ""}` : ""
   tiles.push(tile("Tokens", ru ? `${ct(ru.promptTokens)} / ${ct(ru.outputTokens)}` : "–", ru ? "in / out" : "", totSub, { id: "t-tokens" }))
-  $("stats").replaceChildren(...tiles)
+
+  const byId = new Map(tiles.map((t) => [t.id, t]))
+  for (const g of groups) {
+    const box = $(`g-${g.id}`)
+    const off = g.id === "engine" && !busy // no server: the last run's figures are not current
+    box.classList.toggle("stopped", off)
+    const [head, body] = box.children
+    head.classList.toggle("bad", !!g.head.bad)
+    head.replaceChildren(...groupHead(g))
+    body.replaceChildren(...g.tiles.map((id) => (off ? tile(byId.get(id).querySelector(".k").textContent, "–", "", "", { id }) : byId.get(id))))
+  }
 }
 let statsTimer = null
 const renderStatsSoon = () => {
@@ -360,11 +381,16 @@ const renderStatsSoon = () => {
 // ---------- metrics (tile charts) ----------
 const MAX_REQUEST_SAMPLES = 200 // = app.MaxRequestSamples
 const MAX_VRAM_SAMPLES = 300 // = app.MaxVRAMSamples
+const MAX_MEM_SAMPLES = 300 // = app.MaxMemSamples
 
 async function loadMetrics() {
   try {
     const m = await api("GET", "/api/metrics")
-    S.metrics = { requests: m.requests || [], vram: m.vram || [] }
+    const req = m.requests || []
+    const prev = S.metrics.requests.at(-1)
+    const next = req.at(-1)
+    if (next && !(prev && prev.at === next.at && prev.req === next.req)) S.reqSeen++
+    S.metrics = { requests: req, vram: m.vram || [], mem: m.mem || [] }
     renderStatsSoon()
   } catch {}
 }
@@ -417,11 +443,13 @@ async function resetUsage() {
 function onMetric(d) {
   const add = (arr, x, max) => {
     if (arr.some((y) => y.at === x.at && y.req === x.req)) return
+    if (arr === S.metrics.requests) S.reqSeen++
     arr.push(x)
     if (arr.length > max) arr.splice(0, arr.length - max)
   }
   if (d.request) add(S.metrics.requests, d.request, MAX_REQUEST_SAMPLES)
   if (d.vram) add(S.metrics.vram, d.vram, MAX_VRAM_SAMPLES)
+  if (d.mem) add(S.metrics.mem, d.mem, MAX_MEM_SAMPLES)
   renderStatsSoon()
 }
 
@@ -1296,7 +1324,11 @@ function onServerEvent(e) {
       onReady()
       break
     case "state":
-      if (d.state === "starting") loadMetrics() // a new run resets the history
+      if (d.state === "starting") {
+        S.live.reset()
+        loadMetrics() // a new run resets the history
+        loadUsage() // and the run's token counters
+      }
       refreshStatusSoon()
       break
     case "server-event": {
@@ -1313,6 +1345,10 @@ function onServerEvent(e) {
 
 function onProxyEvent(e) {
   const d = e.data || {}
+  if (e.type === "decode-live") {
+    S.live.add(d, Date.now(), S.reqSeen)
+    return renderStatsSoon()
+  }
   if (e.type === "tool-failure") banner("warn", `${d.replay ? "Replay: " : ""}Proxy saw a failed tool call in a response:\n${d.snippet}`)
   else if (e.type === "strict-retry") banner("info", `The server rejected strict tool arguments; the request was resent without strict.\n${d.message || ""}`)
   else if (e.type === "listen-error") banner("error", `Proxy cannot listen on port ${d.port}: ${d.message}`, { key: "proxy", sticky: true })
@@ -1589,6 +1625,8 @@ async function saveTuning() {
 async function loadGpuInfo() {
   try {
     const gs = await api("GET", "/api/gpu")
+    S.gpus = gs
+    renderStatsSoon()
     $("gpu-info").textContent = gs.map((g) => `${g.name} · ${fmt(g.freeMiB)} of ${fmt(g.totalMiB)} MiB free`).join("; ")
   } catch {
     $("gpu-info").textContent = "GPU info not available (nvidia-smi)"
@@ -2318,9 +2356,9 @@ async function init() {
     S.logLines = []
     renderLog()
   }
-  // uptime on the Server tile
+  // uptime in the Engine head, expiry of a live decode value
   setInterval(() => {
-    if (serverBusy() && !$("tab-monitor").classList.contains("hidden")) renderStats()
+    if ((serverBusy() || S.liveShown) && !$("tab-monitor").classList.contains("hidden")) renderStats()
   }, 1000)
   for (const id of ["f-name", "f-model-id", "f-max-context", "f-sd-step", "f-sd-min", "f-strict-only", "f-notes"])
     $(id).addEventListener("input", changed)

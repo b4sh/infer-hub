@@ -1,0 +1,16 @@
+data: {"id": "chatcmpl-8f98ad7ae3744f7e9a0f1d04", "object": "chat.completion.chunk", "created": 1796569857, "model": "Qwen4-35B-A3B", "choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": null}]}
+
+data: {"id": "chatcmpl-8f98ad7ae3744f7e9a0f1d04", "object": "chat.completion.chunk", "created": 1796569857, "model": "Qwen4-35B-A3B", "choices": [{"index": 0, "delta": {"reasoning_content": "The user wants the weather"}, "finish_reason": null}]}
+
+data: {"id": "chatcmpl-8f98ad7ae3744f7e9a0f1d04", "object": "chat.completion.chunk", "created": 1796569857, "model": "Qwen4-35B-A3B", "choices": [{"index": 0, "delta": {"reasoning_content": " in Paris."}, "finish_reason": null}]}
+
+data: {"id": "chatcmpl-8f98ad7ae3744f7e9a0f1d04", "object": "chat.completion.chunk", "created": 1796569857, "model": "Qwen4-35B-A3B", "choices": [{"index": 0, "delta": {"content": ""}, "finish_reason": null}]}
+
+data: {"id": "chatcmpl-8f98ad7ae3744f7e9a0f1d04", "object": "chat.completion.chunk", "created": 1796569857, "model": "Qwen4-35B-A3B", "choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "id": "call_0", "type": "function", "function": {"name": "get_weather", "arguments": "{\"city\": \"Paris\"}"}}]}, "finish_reason": null}]}
+
+data: {"id": "chatcmpl-8f98ad7ae3744f7e9a0f1d04", "object": "chat.completion.chunk", "created": 1796569857, "model": "Qwen4-35B-A3B", "choices": [{"index": 0, "delta": {"tool_calls": []}, "finish_reason": null}]}
+
+data: {"id": "chatcmpl-8f98ad7ae3744f7e9a0f1d04", "object": "chat.completion.chunk", "created": 1796569857, "model": "Qwen4-35B-A3B", "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}], "usage": {"prompt_tokens": 188, "completion_tokens": 43, "total_tokens": 231, "prompt_tokens_details": {"cached_tokens": 0}}, "timings": {"cache_n": 0, "prompt_n": 188, "prompt_ms": 774.2, "prompt_per_token_ms": 4.118, "prompt_per_second": 242.8, "predicted_n": 43, "predicted_ms": 137.4, "predicted_per_token_ms": 3.195, "predicted_per_second": 313.0, "draft_n": 41, "draft_n_accepted": 30}}
+
+data: [DONE]
+

@@ -29,6 +29,7 @@ import (
 	"infer-hub/internal/proxy"
 	"infer-hub/internal/pyenv"
 	"infer-hub/internal/supervisor"
+	"infer-hub/internal/sysmem"
 	"infer-hub/internal/tuner"
 	"infer-hub/internal/usage"
 	"infer-hub/internal/winproc"
@@ -102,6 +103,11 @@ type Options struct {
 	GPUs func(ctx context.Context) ([]gpu.GPU, error)
 	// VRAMInterval is the VRAM sampling period while a server runs (default 2 s).
 	VRAMInterval time.Duration
+	// HostMem reads host RAM for the Memory samples (default sysmem.Host).
+	HostMem func() (sysmem.HostMem, error)
+	// TreeMem reads the working set (MiB) of a process and its descendants (default
+	// sysmem.TreeWorkingSet).
+	TreeMem func(pid int) (int64, error)
 	// UsageInterval is the longest a counted request waits before usage.json is written
 	// (default usage.DefaultInterval).
 	UsageInterval time.Duration
@@ -919,6 +925,7 @@ func (a *App) startLocked(id string) *Error {
 	a.mu.Unlock()
 	a.proxy.SetStrict(proxy.Strict{Enabled: p.StrictTools.Enabled, Only: p.StrictTools.Only})
 	a.proxy.SetMarker(eng.ToolMarker())
+	a.proxy.SetLiveMode(liveMode(eng == engine.Basalt, p.Options["spec"]))
 	if st.LastProfileID != id {
 		if next, err := a.store.UpdateSettings(func(s *config.Settings) { s.LastProfileID = id }); err == nil {
 			a.mu.Lock()
@@ -1037,10 +1044,14 @@ type Status struct {
 	NewModels []string          `json:"newModels"`
 	Orphan    *ports.Owner      `json:"orphan,omitempty"`
 	Tuning    bool              `json:"tuning"` // the parameter assistant is running
+	// Host is the host RAM read at request time (Stage 25.4), so the Memory tile has a value
+	// while no server runs; only in the full status (withOrphan), left out when the read fails.
+	Host *sysmem.HostMem `json:"host,omitempty"`
 }
 
-// Status returns the current state; withOrphan also looks for a foreign ninfer-serve on the
-// server port when the server is not running (may run netstat).
+// Status returns the current state; withOrphan (the full status of GET /api/status) also reads
+// host RAM and looks for a foreign ninfer-serve on the server port when the server is not
+// running (may run netstat).
 func (a *App) Status(ctx context.Context, withOrphan bool) Status {
 	srv := a.sup.Status()
 	a.mu.Lock()
@@ -1051,6 +1062,11 @@ func (a *App) Status(ctx context.Context, withOrphan bool) Status {
 	a.mu.Unlock()
 	st.Proxy.Stats = a.proxy.Stats()
 	st.Tuning = a.tunerRunning()
+	if withOrphan {
+		if h, err := a.hostMem(); err == nil {
+			st.Host = &h
+		}
+	}
 	if withOrphan && (srv.State == supervisor.Stopped || srv.State == supervisor.Failed) {
 		if o, err := a.sup.Orphan(ctx, st.Settings.ServerPort); err == nil {
 			st.Orphan = o
@@ -1160,4 +1176,16 @@ func (b *bus) close() {
 		delete(b.subs, ch)
 		close(ch)
 	}
+}
+
+// liveMode returns how the proxy turns the stream chunks of a profile into tokens (Stage 24.10).
+// An unset spec is the server's default, so it may be a drafter.
+func liveMode(basalt bool, spec any) proxy.LiveMode {
+	switch {
+	case basalt || spec == "none":
+		return proxy.LiveExact
+	case spec == "dspark": // drafts only while one request decodes
+		return proxy.LiveLearnSolo
+	}
+	return proxy.LiveLearn
 }

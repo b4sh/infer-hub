@@ -130,8 +130,10 @@ var (
 	fPrefill = regexp.MustCompile(`^prefill ([\d.,]+k?) tok/s$`)
 	fDecode  = regexp.MustCompile(`^decode ([\d.,]+k?) tok/s$`)
 	fTools   = regexp.MustCompile(`^tool calls ([\d,]+)$`)
-	fSpec    = regexp.MustCompile(`^(\w+) accepted ([\d,]+)/([\d,]+)`)
-	fFinish  = regexp.MustCompile(`^[a-z][a-z ]*$`)
+	// "dspark accepted A/D (…)"; "mixed speculation accepted A/D (…)" when n-gram rounds were used
+	// too (their own "ngram a/d accepted" field is part of it)
+	fSpec   = regexp.MustCompile(`^(\w+(?: \w+)*) accepted ([\d,]+)/([\d,]+)`)
+	fFinish = regexp.MustCompile(`^[a-z][a-z ]*$`)
 
 	oomCtxRE    = regexp.MustCompile(`of ([\d,]+) tokens`)
 	oomNeedRE   = regexp.MustCompile(`need ([\d,]+) MiB`)

@@ -7,12 +7,14 @@ import (
 
 	"infer-hub/internal/logparse"
 	"infer-hub/internal/supervisor"
+	"infer-hub/internal/sysmem"
 )
 
 // Metric history kept per run (reset at each start), for the UI's tile charts.
 const (
 	MaxRequestSamples = 200
 	MaxVRAMSamples    = 300
+	MaxMemSamples     = 300
 	// DefaultVRAMInterval is how often VRAM is sampled while a server is starting or ready.
 	DefaultVRAMInterval = 2 * time.Second
 	EvMetric            = "metric" // Data MetricEvent
@@ -26,6 +28,12 @@ type RequestSample struct {
 	OutputTokens int       `json:"outputTokens,omitempty"`
 	SpecDrafted  int       `json:"specDrafted,omitempty"`
 	SpecAccepted int       `json:"specAccepted,omitempty"`
+	// Prefill (Stage 26); 0 when the done line has no such field.
+	PrefillTokS  float64 `json:"prefillTokS,omitempty"`
+	PromptTokens int     `json:"promptTokens,omitempty"`
+	CachedTokens int     `json:"cachedTokens,omitempty"`
+	TTFTms       float64 `json:"ttftMs,omitempty"`
+	PrefillMs    float64 `json:"prefillMs,omitempty"` // Basalt only
 	// Basalt (§3.4): draft acceptance and expert cache hit (%).
 	AcceptPct    *float64 `json:"acceptPct,omitempty"`
 	ExpertHitPct *float64 `json:"expertHitPct,omitempty"`
@@ -38,16 +46,27 @@ type VRAMSample struct {
 	TotalMiB int       `json:"totalMiB"`
 }
 
+// MemSample is one host RAM reading; ServerMiB is the working set of the server process
+// and its descendants (nil when there is no server process or it could not be read).
+type MemSample struct {
+	At        time.Time `json:"at"`
+	UsedMiB   int64     `json:"usedMiB"`
+	TotalMiB  int64     `json:"totalMiB"`
+	ServerMiB *int64    `json:"serverMiB,omitempty"`
+}
+
 // Metrics is the history of the current (or last) run.
 type Metrics struct {
 	Requests []RequestSample `json:"requests"`
 	VRAM     []VRAMSample    `json:"vram"`
+	Mem      []MemSample     `json:"mem"`
 }
 
 // MetricEvent is the payload of an EvMetric event; exactly one field is set.
 type MetricEvent struct {
 	Request *RequestSample `json:"request,omitempty"`
 	VRAM    *VRAMSample    `json:"vram,omitempty"`
+	Mem     *MemSample     `json:"mem,omitempty"`
 }
 
 // pushCapped appends v and drops the oldest entries beyond max.
@@ -63,6 +82,7 @@ type metrics struct {
 	mu       sync.Mutex
 	requests []RequestSample
 	vram     []VRAMSample
+	mem      []MemSample
 	gen      int                // bumped at each reset; a poller only adds samples of its own gen
 	stop     context.CancelFunc // stops the running VRAM poller, nil when none
 	wg       sync.WaitGroup
@@ -71,10 +91,11 @@ type metrics struct {
 func (m *metrics) snapshot() Metrics {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return Metrics{Requests: append([]RequestSample{}, m.requests...), VRAM: append([]VRAMSample{}, m.vram...)}
+	return Metrics{Requests: append([]RequestSample{}, m.requests...), VRAM: append([]VRAMSample{}, m.vram...),
+		Mem: append([]MemSample{}, m.mem...)}
 }
 
-// Metrics returns the request and VRAM history of the current (or last) run.
+// Metrics returns the request, VRAM and memory history of the current (or last) run.
 func (a *App) Metrics() Metrics { return a.metrics.snapshot() }
 
 // onMetricsServerEvent updates the history from a supervisor event (called synchronously).
@@ -87,7 +108,9 @@ func (a *App) onMetricsServerEvent(e supervisor.Event) {
 	case e.Type == supervisor.EvServer && e.Server != nil && e.Server.Kind == logparse.KindRequestDone && e.Server.Request != nil:
 		r := e.Server.Request
 		s := RequestSample{At: e.At, Req: r.Req, DecodeTokS: r.DecodeTokS, OutputTokens: r.OutputTokens,
-			SpecDrafted: r.SpecDrafted, SpecAccepted: r.SpecAccepted, AcceptPct: r.AcceptPct, ExpertHitPct: r.ExpertHitPct}
+			SpecDrafted: r.SpecDrafted, SpecAccepted: r.SpecAccepted, AcceptPct: r.AcceptPct, ExpertHitPct: r.ExpertHitPct,
+			PrefillTokS: r.PrefillTokS, PromptTokens: r.PromptTokens, CachedTokens: r.CachedTokens,
+			TTFTms: r.TTFTms, PrefillMs: r.PrefillMs}
 		if s.At.IsZero() {
 			s.At = time.Now()
 		}
@@ -99,7 +122,7 @@ func (a *App) onMetricsServerEvent(e supervisor.Event) {
 	}
 }
 
-// startVRAMPoller resets the history and starts sampling VRAM (once per start; a Starting
+// startVRAMPoller resets the history and starts sampling VRAM and host memory (once per start; a Starting
 // event while a poller runs, e.g. a step-down retry, keeps it).
 func (a *App) startVRAMPoller() {
 	m := &a.metrics
@@ -110,7 +133,7 @@ func (a *App) startVRAMPoller() {
 	}
 	m.gen++
 	gen := m.gen
-	m.requests, m.vram = nil, nil
+	m.requests, m.vram, m.mem = nil, nil, nil
 	ctx, cancel := context.WithCancel(context.Background())
 	m.stop = cancel
 	m.wg.Add(1)
@@ -126,6 +149,7 @@ func (a *App) startVRAMPoller() {
 		defer t.Stop()
 		for {
 			a.sampleVRAM(ctx, gen)
+			a.sampleMem(ctx, gen)
 			select {
 			case <-ctx.Done():
 				return
@@ -150,6 +174,44 @@ func (a *App) sampleVRAM(ctx context.Context, gen int) {
 	m.vram = pushCapped(m.vram, s, MaxVRAMSamples)
 	m.mu.Unlock()
 	a.emit(SrcApp, EvMetric, MetricEvent{VRAM: &s})
+}
+
+func (a *App) hostMem() (sysmem.HostMem, error) {
+	if a.opt.HostMem != nil {
+		return a.opt.HostMem()
+	}
+	return sysmem.Host()
+}
+
+func (a *App) treeMem(pid int) (int64, error) {
+	if a.opt.TreeMem != nil {
+		return a.opt.TreeMem(pid)
+	}
+	return sysmem.TreeWorkingSet(pid)
+}
+
+// sampleMem adds one host memory sample; a failed host read skips it, a failed tree read
+// (or no server process) only leaves ServerMiB out.
+func (a *App) sampleMem(ctx context.Context, gen int) {
+	h, err := a.hostMem()
+	if err != nil {
+		return
+	}
+	s := MemSample{At: time.Now(), UsedMiB: h.UsedMiB(), TotalMiB: h.TotalMiB}
+	if pid := a.sup.Status().PID; pid > 0 {
+		if n, err := a.treeMem(pid); err == nil {
+			s.ServerMiB = &n
+		}
+	}
+	m := &a.metrics
+	m.mu.Lock()
+	if ctx.Err() != nil || gen != m.gen {
+		m.mu.Unlock()
+		return
+	}
+	m.mem = pushCapped(m.mem, s, MaxMemSamples)
+	m.mu.Unlock()
+	a.emit(SrcApp, EvMetric, MetricEvent{Mem: &s})
 }
 
 // stopVRAMPoller stops sampling; the history stays until the next start.

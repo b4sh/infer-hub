@@ -8,6 +8,8 @@
 //   - Chat responses are scanned for raw tool markup. The body sent upstream and the response
 //     (up to MaxCapture bytes) are kept while the request runs; on markup a tool-failure event
 //     carries them, otherwise they are dropped.
+//   - Streamed chat responses feed a live decode counter (livedecode.go); its value goes out as
+//     decode-live events while the response runs and once at its end.
 package proxy
 
 import (
@@ -46,6 +48,27 @@ const (
 	EventToolFailure   = "tool-failure"
 	EventUpstreamError = "upstream-error"
 	EventToolCalls     = "tool-calls" // a chat response with tool calls (ToolCalls > 0)
+	// EventDecodeLive: live decode speed of a streamed chat response (Stage 24): at most one per
+	// LiveInterval while it runs (once there is a value) and one with Done at its end.
+	EventDecodeLive = "decode-live"
+)
+
+// DefaultLiveInterval is the minimum time between two decode-live events of one request.
+const DefaultLiveInterval = 500 * time.Millisecond
+
+// Tokens per chunk learnt from a finished stream (ninfer DSpark sends ~2 per chunk, Stage 24.1).
+const (
+	liveRatioMinTokens = 64 // shorter answers (tool calls) send many tokens in a few chunks
+	liveRatioMax       = 8
+)
+
+// LiveMode says how many tokens a content chunk of the running server carries.
+type LiveMode int
+
+const (
+	LiveExact     LiveMode = iota // one token: Basalt, ninfer without a drafter
+	LiveLearn                     // a ratio learnt from finished streams; no estimate before that
+	LiveLearnSolo                 // LiveLearn, but one token while several streams decode (DSpark)
 )
 
 // Event is emitted synchronously to Options.OnEvent; the handler must not block for long.
@@ -59,6 +82,11 @@ type Event struct {
 	ToolCalls    int       `json:"toolCalls,omitempty"` // tool-calls: parsed calls in the response
 	Message      string    `json:"message,omitempty"`   // strict-retry: upstream error text; upstream-error: cause
 	Failure      *Capture  `json:"failure,omitempty"`   // tool-failure
+	// decode-live: content chunks so far, tok/s (estimate while running; the server's figure in
+	// the final event when the stream sent timings, 0 when there is no value), end of stream.
+	Chunks int     `json:"chunks,omitempty"`
+	TokS   float64 `json:"tokS,omitempty"`
+	Done   bool    `json:"done,omitempty"`
 }
 
 // Capture is what a tool-failure record is built from.
@@ -102,6 +130,10 @@ type Options struct {
 	Strict     Strict
 	OnEvent    func(Event)
 	MaxCapture int // default 8 MiB
+	// LiveInterval spaces decode-live events (default DefaultLiveInterval); Now is the clock of
+	// the live counters (default time.Now).
+	LiveInterval time.Duration
+	Now          func() time.Time
 }
 
 // Proxy is an http.Handler.
@@ -116,14 +148,30 @@ type Proxy struct {
 	rp         *httputil.ReverseProxy
 	nextID     atomic.Uint64
 
+	liveInterval time.Duration
+	now          func() time.Time
+	// newTicker returns a tick channel and its stop func (tests drive the ticks).
+	newTicker    func(time.Duration) (<-chan time.Time, func())
+	liveTicked   func()   // test hook: called after each tick was handled
+	liveMode     LiveMode // under mu, as the next two
+	liveRatio    float64  // tokens per chunk; 0 = not known yet
+	liveDecoding int      // streams between their first content chunk and their end
+
 	requests, chatRequests, strictMarked, strictRetries, toolFailures, toolCalls, upstreamErrors atomic.Int64
 }
 
 // New creates a proxy. Upstream must be an http URL.
 func New(o Options) (*Proxy, error) {
-	p := &Proxy{strict: o.Strict, onEvent: o.OnEvent, maxCapture: o.MaxCapture}
+	p := &Proxy{strict: o.Strict, onEvent: o.OnEvent, maxCapture: o.MaxCapture,
+		liveInterval: o.LiveInterval, now: o.Now, newTicker: realTicker, liveRatio: 1}
 	if p.maxCapture <= 0 {
 		p.maxCapture = defaultMaxCapture
+	}
+	if p.liveInterval <= 0 {
+		p.liveInterval = DefaultLiveInterval
+	}
+	if p.now == nil {
+		p.now = time.Now
 	}
 	if err := p.SetUpstream(o.Upstream); err != nil {
 		return nil, err
@@ -179,6 +227,36 @@ func (p *Proxy) markerCfg() string {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	return p.marker
+}
+
+// SetLiveMode sets the mode of new live counters and forgets the tokens per chunk learnt so far
+// (called at each server start: the engine or its drafter may differ).
+func (p *Proxy) SetLiveMode(m LiveMode) {
+	p.mu.Lock()
+	p.liveMode, p.liveRatio = m, 0
+	if m == LiveExact {
+		p.liveRatio = 1
+	}
+	p.mu.Unlock()
+}
+
+// LiveMode returns the mode set by SetLiveMode.
+func (p *Proxy) LiveMode() LiveMode {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.liveMode
+}
+
+// LiveRatio returns the tokens per chunk new live counters use (0 = not known yet).
+func (p *Proxy) LiveRatio() float64 {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.liveRatio
+}
+
+func realTicker(d time.Duration) (<-chan time.Time, func()) {
+	t := time.NewTicker(d)
+	return t.C, t.Stop
 }
 
 // SetStrict changes strict marking for later requests.
@@ -383,9 +461,102 @@ func (p *Proxy) modifyResponse(resp *http.Response) error {
 	if st == nil || resp.StatusCode != http.StatusOK {
 		return nil
 	}
-	resp.Body = &scanBody{ReadCloser: resp.Body, p: p, st: st, status: resp.StatusCode,
-		contentType: resp.Header.Get("Content-Type"), scanner: NewScannerFor(resp.Header.Get("Content-Type"), p.markerCfg())}
+	ct := resp.Header.Get("Content-Type")
+	b := &scanBody{ReadCloser: resp.Body, p: p, st: st, status: resp.StatusCode,
+		contentType: ct, scanner: NewScannerFor(ct, p.markerCfg())}
+	if strings.Contains(strings.ToLower(ct), "event-stream") {
+		b.live = p.startLive(st.id)
+	}
+	resp.Body = b
 	return nil
+}
+
+// liveState is the decode-live counter of one streamed response and its ticker goroutine.
+type liveState struct {
+	p    *Proxy
+	id   uint64
+	mode LiveMode
+	mu   sync.Mutex
+	c    *LiveDecode
+	// decoding: counted in p.liveDecoding
+	decoding bool
+	stop     chan struct{}
+	wg       sync.WaitGroup
+	once     sync.Once
+}
+
+func (p *Proxy) startLive(id uint64) *liveState {
+	l := &liveState{p: p, id: id, mode: p.LiveMode(), c: NewLiveDecode(p.now, p.LiveRatio()), stop: make(chan struct{})}
+	tick, stopTick := p.newTicker(p.liveInterval)
+	l.wg.Add(1)
+	go func() {
+		defer l.wg.Done()
+		defer stopTick()
+		for {
+			select {
+			case <-l.stop:
+				return
+			case <-tick:
+				l.mu.Lock()
+				n := l.c.Chunks()
+				v, ok := l.c.TokS()
+				l.mu.Unlock()
+				if ok {
+					p.emit(Event{Type: EventDecodeLive, ID: id, Chunks: n, TokS: v})
+				}
+				if p.liveTicked != nil {
+					p.liveTicked()
+				}
+			}
+		}
+	}()
+	return l
+}
+
+func (l *liveState) write(b []byte) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.mode == LiveLearnSolo {
+		l.p.mu.RLock()
+		others := l.p.liveDecoding
+		l.p.mu.RUnlock()
+		if l.decoding {
+			others--
+		}
+		l.c.Single = others > 0
+	}
+	l.c.Write(b)
+	if !l.decoding && l.c.Chunks() > 0 {
+		l.decoding = true
+		l.p.mu.Lock()
+		l.p.liveDecoding++
+		l.p.mu.Unlock()
+	}
+}
+
+// end stops the ticker, learns the tokens per chunk from a long stream with timings and emits
+// the final event; only the first call does anything (EOF, read error, Close).
+func (l *liveState) end() {
+	l.once.Do(func() {
+		close(l.stop)
+		l.wg.Wait()
+		l.mu.Lock()
+		c := l.c
+		n := c.Chunks()
+		v, _ := c.TokS()
+		scaled, tokens := c.Scaled()
+		decoding := l.decoding
+		l.mu.Unlock()
+		l.p.mu.Lock()
+		if decoding {
+			l.p.liveDecoding--
+		}
+		if l.mode != LiveExact && l.mode == l.p.liveMode && tokens >= liveRatioMinTokens && scaled > 0 {
+			l.p.liveRatio = min(max(float64(tokens)/float64(scaled), 1), liveRatioMax)
+		}
+		l.p.mu.Unlock()
+		l.p.emit(Event{Type: EventDecodeLive, ID: l.id, Chunks: n, TokS: v, Done: true})
+	})
 }
 
 // scanBody scans and captures the response as it is read; reports on EOF.
@@ -396,6 +567,7 @@ type scanBody struct {
 	status      int
 	contentType string
 	scanner     Scanner
+	live        *liveState // streamed responses only
 	kept        []byte
 	total       int64
 	done        bool
@@ -406,6 +578,9 @@ func (b *scanBody) Read(buf []byte) (int, error) {
 	if n > 0 {
 		chunk := buf[:n]
 		b.scanner.Write(chunk)
+		if b.live != nil {
+			b.live.write(chunk)
+		}
 		b.total += int64(n)
 		if room := b.p.maxCapture - len(b.kept); room > 0 {
 			b.kept = append(b.kept, chunk[:min(n, room)]...)
@@ -415,7 +590,18 @@ func (b *scanBody) Read(buf []byte) (int, error) {
 		b.done = true
 		b.finish()
 	}
+	if err != nil && b.live != nil {
+		b.live.end() // EOF, upstream error or cancel
+	}
 	return n, err
+}
+
+// Close ends the live counter too (the client went away before the upstream ended).
+func (b *scanBody) Close() error {
+	if b.live != nil {
+		b.live.end()
+	}
+	return b.ReadCloser.Close()
 }
 
 func (b *scanBody) finish() {

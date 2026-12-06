@@ -791,7 +791,207 @@ const ChatLib = (() => {
     return t
   }
 
-  return { MAX_TEXT_BYTES, COMMON, SERVER_KEYS, BASALT_COMMON, BASALT_KEYS, engineOf, commonKeys, serverKeys, familyLabel, engineLabel, newProfileOptions, fieldKeys, defaultVisionResidency, visionResidencyFix, defaultSpec, defaultDraftTokens, splitOptions, typedOption, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, fenceFor, langFor, attachText, formatText, imageType, checkImage, scaleSize, encodeType, buildContent, imageIds, visionResidency, visionMismatch, kib, parseMarkdown, parseInline, sortProfiles, fmtCount, compactTokens, fmtCost, approxCost, parsePrice, pricingFrom, usageCost }
+  // liveDecode() -> tracker of streamed requests for the Decode speed tile (Stage 24.5). Feed
+  // decode-live event data with add(d, now); value(now) -> null or { tokS, n }: the sum of the
+  // active requests' tok/s and their count. An entry is dropped on done and when it had no
+  // update for LIVE_STALE_MS (lost final event); entries without a positive tok/s are kept but
+  // not counted. now is the page's clock in ms (not the event's time: the server's may differ).
+  // Stage 24.8: a final event (done) with tok/s > 0 is held: held(now, requestCount) returns its
+  // tok/s until the request count grows past the one given to add (the server's "done" line
+  // arrived), LIVE_STALE_MS pass or a new live value comes, so the tile does not flash the
+  // previous request's figure in between.
+  const LIVE_STALE_MS = 3000
+  function liveDecode() {
+    const active = new Map() // id -> { tokS, at }
+    let hold = null // { tokS, at, count } of the last final event
+    const prune = (now) => {
+      for (const [id, r] of active) if (now - r.at > LIVE_STALE_MS) active.delete(id)
+    }
+    return {
+      add(d, now, requestCount) {
+        if (!d || d.id == null) return
+        const v = Number(d.tokS)
+        const tokS = Number.isFinite(v) && v > 0 ? v : 0
+        if (d.done) {
+          active.delete(d.id)
+          if (tokS > 0) hold = { tokS, at: now, count: Number(requestCount) || 0 }
+          return
+        }
+        if (tokS > 0) hold = null
+        active.set(d.id, { tokS, at: now })
+      },
+      held(now, requestCount) {
+        if (hold && (Number(requestCount) || 0) <= hold.count && now - hold.at <= LIVE_STALE_MS) return hold.tokS
+        hold = null
+        return null
+      },
+      value(now) {
+        prune(now)
+        let tokS = 0
+        let n = 0
+        for (const r of active.values()) {
+          if (r.tokS > 0) {
+            tokS += r.tokS
+            n++
+          }
+        }
+        return n ? { tokS, n } : null
+      },
+      reset() {
+        active.clear()
+        hold = null
+      },
+    }
+  }
+
+  // decodeTile(live, lastTok) -> { value, unit } of the Decode speed tile (Stage 24.6): the live
+  // value of liveDecode().value() while it is not null, else the last request's tok/s.
+  function decodeTile(live, lastTok) {
+    const r = (v) => String(Math.round(v * 10) / 10)
+    if (live && live.tokS > 0) return { value: r(live.tokS), unit: live.n > 1 ? `tok/s · live ×${live.n}` : "tok/s · live" }
+    return lastTok > 0 ? { value: r(lastTok), unit: "tok/s" } : { value: "–", unit: "" }
+  }
+
+  // memTile(usedMiB, totalMiB, serverMiB) -> { value, unit, sub, bad } of the Memory tile
+  // (Stage 25.5): used / total GiB with one decimal, free and the server's share below (the
+  // server part only with a value), bad when free < MEM_LOW_FRAC of total. No total -> "–".
+  const MEM_LOW_FRAC = 0.05
+  function memTile(usedMiB, totalMiB, serverMiB) {
+    if (!(totalMiB > 0) || usedMiB == null) return { value: "–", unit: "", sub: "", bad: false }
+    const g = (mib) => (mib / 1024).toFixed(1)
+    const free = Math.max(0, totalMiB - usedMiB)
+    const sub = `${g(free)} GiB free${serverMiB != null ? ` · server ${g(serverMiB)} GiB` : ""}`
+    return { value: g(usedMiB), unit: `/ ${g(totalMiB)} GiB`, sub, bad: free < MEM_LOW_FRAC * totalMiB }
+  }
+
+  // hostTiles(metrics, { busy, host, freeMiB }) -> { vram, mem }, the Host group's tiles (Stage
+  // 27.3): { value, unit, sub, series, max } each, mem also bad. The samples belong to a run, so
+  // they count only while a server runs (busy); otherwise VRAM is "–" and Memory is
+  // status.host. freeMiB = the run's free VRAM after start, shown until the first sample.
+  function hostTiles(metrics, { busy = false, host = null, freeMiB = null } = {}) {
+    const samples = (k) => (busy && metrics && metrics[k]) || []
+    const vs = samples("vram")
+    const v = vs.at(-1)
+    const g = (mib) => (mib / 1024).toFixed(1)
+    const vram = v
+      ? { value: g(v.usedMiB), unit: `/ ${g(v.totalMiB)} GiB`, sub: `${fmtCount(v.totalMiB - v.usedMiB)} MiB free`, max: v.totalMiB }
+      : { value: "–", unit: "", sub: !busy ? "sampled while a server runs" : freeMiB == null ? "" : `${fmtCount(freeMiB)} MiB free after start`, max: 0 }
+    const ms = samples("mem")
+    const m = ms.at(-1)
+    const mem = m ? memTile(m.usedMiB, m.totalMiB, m.serverMiB) : host ? memTile(host.totalMiB - host.availMiB, host.totalMiB) : memTile()
+    return {
+      vram: { ...vram, series: vs.map((x) => x.usedMiB) },
+      mem: { ...mem, max: m ? m.totalMiB : 0, series: ms.map((x) => x.usedMiB) },
+    }
+  }
+
+  // prefillStats(requests) -> null or { last, mean, series, promptTokens, firstMs, firstLabel } for the
+  // Prefill tile (Stage 26.2). Only samples with at least MIN_PREFILL_TOKENS uncached prompt
+  // tokens and a rate > 0 count: on short or mostly cached prompts overhead dominates. series
+  // holds their tok/s, oldest first; promptTokens (cached included) and firstMs belong to the
+  // last one. firstMs is the prefill time, else the TTFT, else null: Basalt logs both and its
+  // ttft can be shorter than the prefill; ninfer logs only the TTFT. firstLabel names the one used.
+  const MIN_PREFILL_TOKENS = 512
+  function prefillStats(requests) {
+    const ok = (requests || []).filter((r) => r.prefillTokS > 0 && (r.promptTokens || 0) - (r.cachedTokens || 0) >= MIN_PREFILL_TOKENS)
+    if (!ok.length) return null
+    const series = ok.map((r) => r.prefillTokS)
+    const r = ok[ok.length - 1]
+    return {
+      last: r.prefillTokS,
+      mean: series.reduce((a, b) => a + b, 0) / series.length,
+      series,
+      promptTokens: r.promptTokens,
+      firstMs: r.prefillMs || r.ttftMs || null,
+      firstLabel: r.prefillMs ? "prefill" : "TTFT",
+    }
+  }
+
+  // prefillTile(requests) -> { value, unit, sub, series } of the Prefill tile (Stage 26.3):
+  // "mean N tok/s · 32K prompt · TTFT 1.2 s" below the last rate, parts without data left out.
+  function prefillTile(requests) {
+    const p = prefillStats(requests)
+    if (!p) return { value: "–", unit: "", sub: `needs a prompt ≥ ${MIN_PREFILL_TOKENS} new tokens`, series: [] }
+    const n = p.promptTokens
+    const size = n < 1000 ? String(n) : `${trim(n / 1000, n < 1e4 ? 1 : 0)}K`
+    const sub = [`mean ${fmtCount(p.mean)} tok/s`, `${size} prompt`, p.firstMs ? `${p.firstLabel} ${(p.firstMs / 1000).toFixed(1)} s` : ""]
+    return { value: fmtCount(p.last), unit: "tok/s", sub: sub.filter(Boolean).join(" · "), series: p.series }
+  }
+
+  // upTime(ms) -> "12s", "38m", "1h 12m" for the Engine group's head.
+  function upTime(ms) {
+    const t = Math.max(0, Math.floor(ms / 1000))
+    const h = Math.floor(t / 3600)
+    const m = Math.floor((t % 3600) / 60)
+    return h ? `${h}h ${m}m` : m ? `${m}m` : `${t}s`
+  }
+
+  // specLabel(engine, options) -> drafter badge text; "" when drafting is off or the profile
+  // leaves it to the engine.
+  const SPEC_LABELS = { mtp: "MTP", dflash: "DFlash", dflash2: "DFlash 2", dspark: "DSpark", dspine: "DSpine" }
+  const specOff = (engine, options) => options.spec === (engine === "basalt" ? 0 : "none")
+  function specLabel(engine, options) {
+    if (specOff(engine, options)) return ""
+    const v = engine === "basalt" ? options.drafter : options.spec
+    if (v) return SPEC_LABELS[v] || String(v)
+    return options.spec != null ? `spec ${options.spec}` : "" // Basalt: drafted tokens only
+  }
+
+  // monitorGroups(status, { profiles, gpus, now }) -> the Monitor's tile groups in page order
+  // (Stage 27.1, §5.2): [{ id, title, head, tiles }], tiles = element ids. status is /api/status;
+  // profiles (/api/profiles) give the run's name, model and spec, gpus (/api/gpu) the GPU name.
+  // Text fields without data are "". Heads:
+  //   engine:  { state, bad, engine, profile, model, spec, status, details, lastRun }; engine ..
+  //            spec only while a server runs, details = "not running" or the failure text,
+  //            lastRun = profile name when stopped
+  //   host:    { details }
+  //   clients: { url, listening, run }
+  function monitorGroups(status, { profiles = [], gpus = [], now = Date.now() } = {}) {
+    const st = status || {}
+    const s = st.server || {}
+    const r = s.run || {}
+    const proxy = st.proxy || {}
+    const prof = (profiles || []).find((x) => x.id === r.profileId) || {}
+    const options = prof.options || {}
+    const engine = r.engine || prof.engine || engineOf(prof.model)
+    const name = prof.name || r.profileId || ""
+    const busy = ["starting", "ready", "stopping"].includes(s.state)
+
+    const head = { state: s.state || "", bad: s.state === "failed", engine: "", profile: "", model: "", spec: "", status: "", details: "", lastRun: "" }
+    if (busy) {
+      const since = r.readyAt || r.startedAt
+      const up = since ? upTime(now - Date.parse(since)) : ""
+      const label = s.state.charAt(0).toUpperCase() + s.state.slice(1)
+      const parts = s.state === "ready" ? [label, up && `up ${up}`] : s.state === "starting" ? [label, r.step, up] : [label]
+      Object.assign(head, { engine, profile: name, model: prof.model || "", spec: specLabel(engine, options), status: parts.filter(Boolean).join(" · ") })
+    } else if (s.state === "failed") {
+      const e = s.lastError
+      Object.assign(head, { status: "Failed", details: e ? [e.kind, e.message].filter(Boolean).join(": ") : "" })
+    } else if (s.state === "stopped") {
+      Object.assign(head, { details: "not running", lastRun: name })
+    }
+
+    const basalt = engine === "basalt"
+    const gpu = gpus && gpus[0] ? String(gpus[0].name || "").replace(/^NVIDIA (GeForce )?/i, "") : ""
+    const ram = st.host && st.host.totalMiB > 0 ? `${(st.host.totalMiB / 1024).toFixed(1)} GiB RAM` : ""
+    return [
+      {
+        id: "engine",
+        title: "Engine",
+        head,
+        tiles: ["t-tok", "t-prefill", !specOff(engine, options) && "t-acc", basalt && "t-hit", "t-ctx", basalt && "t-warn"].filter(Boolean),
+      },
+      { id: "host", title: "Host", head: { details: [gpu, ram].filter(Boolean).join(" · ") }, tiles: ["t-vram", "t-mem"] },
+      {
+        id: "clients",
+        title: "Clients",
+        head: { url: proxy.url || "", listening: !!proxy.listening, run: busy ? "this run" : s.run ? "last run" : "" },
+        tiles: ["t-req", "t-tokens", "t-tools", "t-fails", "t-upstream"],
+      },
+    ]
+  }
+
+  return { MAX_TEXT_BYTES, COMMON, SERVER_KEYS, BASALT_COMMON, BASALT_KEYS, engineOf, commonKeys, serverKeys, familyLabel, engineLabel, newProfileOptions, fieldKeys, defaultVisionResidency, visionResidencyFix, defaultSpec, defaultDraftTokens, splitOptions, typedOption, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, fenceFor, langFor, attachText, formatText, imageType, checkImage, scaleSize, encodeType, buildContent, imageIds, visionResidency, visionMismatch, kib, parseMarkdown, parseInline, sortProfiles, fmtCount, compactTokens, fmtCost, approxCost, parsePrice, pricingFrom, usageCost, LIVE_STALE_MS, liveDecode, decodeTile, MEM_LOW_FRAC, memTile, hostTiles, MIN_PREFILL_TOKENS, prefillStats, prefillTile, monitorGroups }
 })()
 
 if (typeof module !== "undefined") module.exports = ChatLib

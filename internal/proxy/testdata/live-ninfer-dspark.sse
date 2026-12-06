@@ -1,0 +1,16 @@
+data: {"choices":[{"delta":{"content":"","role":"assistant"},"finish_reason":null,"index":0,"logprobs":null}],"created":1796569664,"id":"chatcmpl-a38788e3f21cb9d7","model":"inkling-2-mini","object":"chat.completion.chunk"}
+
+data: {"choices":[{"delta":{"reasoning_content":"The user asks to"},"finish_reason":null,"index":0,"logprobs":null}],"created":1796569664,"id":"chatcmpl-a38788e3f21cb9d7","model":"inkling-2-mini","object":"chat.completion.chunk"}
+
+data: {"choices":[{"delta":{"reasoning_content":" write a Go function that parses an"},"finish_reason":null,"index":0,"logprobs":null}],"created":1796569664,"id":"chatcmpl-a38788e3f21cb9d7","model":"inkling-2-mini","object":"chat.completion.chunk"}
+
+data: {"choices":[{"delta":{"reasoning_content":" INI file into map[string]"},"finish_reason":null,"index":0,"logprobs":null}],"created":1796569664,"id":"chatcmpl-a38788e3f21cb9d7","model":"inkling-2-mini","object":"chat.completion.chunk"}
+
+data: {"choices":[{"delta":{"content":"Here is the „parser”."},"finish_reason":null,"index":0,"logprobs":null}],"created":1796569664,"id":"chatcmpl-a38788e3f21cb9d7","model":"inkling-2-mini","object":"chat.completion.chunk"}
+
+data: {"choices":[{"delta":{"content":"[string]string, error)"},"finish_reason":null,"index":0,"logprobs":null}],"created":1796569664,"id":"chatcmpl-a38788e3f21cb9d7","model":"inkling-2-mini","object":"chat.completion.chunk"}
+
+data: {"choices":[{"delta":{},"finish_reason":"length","index":0,"logprobs":null}],"created":1796569664,"id":"chatcmpl-a38788e3f21cb9d7","id_slot":0,"model":"inkling-2-mini","object":"chat.completion.chunk","session_digest":"c5a0e046aeb2228d","timings":{"cache_n":0,"draft_n":2701,"draft_n_accepted":381,"predicted_ms":7232.1232,"predicted_n":768,"predicted_per_second":106.05460924670089,"predicted_per_token_ms":9.429104563233377,"prompt_ms":79.1226,"prompt_n":45,"prompt_per_second":568.7376299565484,"prompt_per_token_ms":1.75828}}
+
+data: [DONE]
+
