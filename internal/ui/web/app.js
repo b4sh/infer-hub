@@ -114,10 +114,10 @@ async function api(method, path, body) {
 function banner(kind, text, { key, actions = [], sticky = false } = {}) {
   const host = $("banners")
   if (key) clearBanner(key)
-  const b = el("div", { class: `banner ${kind}` }, el("span", { class: "msg", textContent: text }))
+  const b = el("div", { class: `banner ${kind}` }, el("span", { class: "banner-msg", textContent: text }))
   if (key) b.dataset.key = key
   for (const a of actions) b.append(el("button", { class: "btn sm", textContent: a.label, onclick: a.onclick }))
-  b.append(el("button", { class: "btn ghost icon sm", title: "Dismiss", onclick: () => b.remove() }, icon("x")))
+  b.append(el("button", { class: "btn icon sm banner-close", title: "Dismiss", onclick: () => b.remove() }, icon("x")))
   host.append(b)
   if (!sticky && kind === "info") setTimeout(() => b.remove(), 8000)
 }
