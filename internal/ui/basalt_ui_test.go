@@ -84,7 +84,7 @@ func TestBasaltUIPage(t *testing.T) {
 	e := newEnv(t, false)
 	page := string(e.do(t, "GET", "/", "").body)
 	for _, s := range []string{
-		`id="s-basalt"`, `id="s-basalt-python"`, `id="s-basalt-check"`, "Path to basalt.exe",
+		`id="s-basalt"`, `id="s-basalt-python"`, `id="s-basalt-check"`, "basalt.exe, for *.basalt models",
 		`id="editor-engine"`, `id="ctx-hint"`, `id="mem-hint"`, `id="misc-title"`,
 		`id="tuner-basalt"`, `id="tuner-body"`, "works with ninfer profiles only",
 		`<div class="field ninfer-only"><label for="f-model-id">`, `<div class="field ninfer-only"><label for="f-spec">`,

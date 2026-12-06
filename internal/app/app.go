@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"infer-hub/internal/config"
@@ -25,6 +26,7 @@ import (
 	"infer-hub/internal/launch"
 	"infer-hub/internal/logparse"
 	"infer-hub/internal/memopts"
+	"infer-hub/internal/picker"
 	"infer-hub/internal/ports"
 	"infer-hub/internal/proxy"
 	"infer-hub/internal/pyenv"
@@ -111,6 +113,8 @@ type Options struct {
 	// UsageInterval is the longest a counted request waits before usage.json is written
 	// (default usage.DefaultInterval).
 	UsageInterval time.Duration
+	// Pick shows the native folder / file dialog (default picker.Pick).
+	Pick func(ctx context.Context, r picker.Request) (string, error)
 }
 
 // PathCheck is the validation result of one configured path.
@@ -170,6 +174,8 @@ type App struct {
 
 	pyMaker *pyenv.Maker // Basalt's Python environments (§3.5)
 	prepare *prepareRun  // current or last Settings "Prepare Python" run
+
+	picking atomic.Bool // a PickPath dialog is open
 }
 
 // New loads the settings and creates the supervisor and proxy (nothing is started).
@@ -548,10 +554,14 @@ func (a *App) UpdateSettings(ctx context.Context, patch []byte) (*SettingsResult
 	a.mu.Lock()
 	a.settings, a.setup = next, setup
 	a.fails.SetKeep(next.FailuresKeep)
-	if next.ProxyPort != cur.ProxyPort && a.proxySrv != nil {
+	switch { // autostartProxy is the proxy's on/off switch (§5)
+	case !next.AutostartProxy:
+		a.stopProxyLocked()
+		a.proxyErr = ""
+	case next.ProxyPort != cur.ProxyPort:
 		a.stopProxyLocked()
 		a.startProxyLocked()
-	} else if next.AutostartProxy && a.proxySrv == nil {
+	case a.proxySrv == nil:
 		a.startProxyLocked()
 	}
 	a.mu.Unlock()

@@ -33,13 +33,15 @@ The script runs `go vet ./...`, `go test ./...` and builds `dist/infer-hub.exe`
 
 1. Start `dist/infer-hub.exe`. It prints the UI URL (default `http://127.0.0.1:8090`) and
    opens the browser.
-2. In the settings view set the path to `ninfer-serve.exe` (checked by running `--version`) and
-   the models directory. The rest of the UI stays disabled until both are valid. Basalt is
+2. In the settings view choose the models directory and `ninfer-serve.exe` (checked by running
+   `--version`); **Browse…** opens the Windows dialog. The rest of the UI stays disabled until both are valid. Basalt is
    optional and set later in Settings (see below).
 3. Every `*.ninfer` model gets a default profile (16,384 tokens, no speculative decoding;
    Qwen4 models get their own defaults and a matching n-gram table when one is there). Use
    the tuner panel to measure the largest context that fits the GPU and save it as a profile.
-4. Start a profile and point the client at the proxy: `http://127.0.0.1:8080/v1`.
+4. Start a profile and point the client at the proxy: `http://127.0.0.1:8080/v1`. Ports and the
+   proxy's on/off switch are in Settings, Advanced; with the proxy off, clients and the Chat tab
+   cannot connect.
 
 Configuration, profiles, generated launch files and tool-failure records live in
 `%USERPROFILE%\.config\infer-hub\` (`--config-dir DIR` to use another one).
@@ -54,7 +56,7 @@ step-down and no tuner for them).
 `basalt serve` needs a Python 3.10+ with the packages of the install's `requirements.txt`. The
 Python is chosen in this order:
 
-1. **Basalt Python** in Settings, when set.
+1. **Python** in Settings (Python environment), when set.
 2. `.venv\Scripts\python.exe` of the install, when it exists.
 3. An environment infer-hub makes itself in `%USERPROFILE%\.config\infer-hub\basalt-venv\`
    (one per `requirements.txt`). It is made at the first start of a Basalt profile, or with

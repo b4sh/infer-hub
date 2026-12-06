@@ -918,7 +918,7 @@ test("monitorGroups: ninfer with spec, all three groups", () => {
     {
       id: "clients",
       title: "Clients",
-      head: { url: "http://127.0.0.1:8080/v1", listening: true, run: "this run" },
+      head: { url: "http://127.0.0.1:8080/v1", listening: true, off: false, run: "this run" },
       tiles: ["t-req", "t-tokens", "t-tools", "t-fails", "t-upstream"],
     },
   ])
@@ -980,4 +980,24 @@ test("monitorGroups: host head without a GPU name or RAM; no status yet", () => 
   const none = L.monitorGroups(null)
   assert.deepEqual(none.map((g) => g.id), ["engine", "host", "clients"])
   assert.deepEqual(none[0].head, noHead)
+})
+
+test("proxyOff: switched off, not a listen error", () => {
+  const st = (autostartProxy, listening) => ({ settings: { autostartProxy }, proxy: { listening, url: "u" } })
+  assert.equal(L.proxyOff(st(false, false)), true)
+  assert.equal(L.proxyOff(st(true, false)), false)
+  assert.equal(L.proxyOff(st(true, true)), false)
+  assert.equal(L.proxyOff(null), false)
+  assert.equal(L.monitorGroups({ server: { state: "stopped" }, ...st(false, false) })[2].head.off, true)
+})
+
+test("invalidSettings: ranges, duplicates, not a number", () => {
+  const ok = { proxyPort: "8080", serverPort: "8081", uiPort: "8090", startupTimeoutSec: "120", failuresKeep: "0" }
+  const keys = (patch) => L.invalidSettings({ ...ok, ...patch }).map((x) => x.key)
+  assert.deepEqual(keys({}), [])
+  assert.deepEqual(keys({ proxyPort: "0" }), ["proxyPort"])
+  assert.deepEqual(keys({ uiPort: "65536", serverPort: "" }), ["serverPort", "uiPort"])
+  assert.deepEqual(keys({ startupTimeoutSec: "0", failuresKeep: "-1" }), ["startupTimeoutSec", "failuresKeep"])
+  assert.deepEqual(keys({ startupTimeoutSec: "1.5", failuresKeep: "" }), ["startupTimeoutSec", "failuresKeep"])
+  assert.deepEqual(L.invalidSettings({ ...ok, uiPort: "8080" }), [{ key: "uiPort", message: "UI port must differ from Proxy port" }])
 })

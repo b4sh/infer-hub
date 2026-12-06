@@ -25,6 +25,7 @@
     <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
     <symbol id="i-clip" viewBox="0 0 24 24"><path d="m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></symbol>
     <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
     <symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/></symbol>
   </svg>
 
@@ -316,6 +317,7 @@
           </div>
           <div class="hint" id="chat-hint"></div>
           <div class="hint chat-off hidden" id="chat-off">Start a profile to chat. <button class="linklike" id="chat-to-profiles">Open Profiles</button></div>
+          <div class="hint chat-off hidden" id="chat-proxy-off">The proxy is off, so Chat cannot send. <button class="linklike" id="chat-to-settings">Open Settings</button></div>
         </div>
       </section>
 
@@ -343,34 +345,55 @@
       <div class="spacer"></div>
       <button id="btn-settings-close" class="btn ghost icon" title="Close"><svg class="i"><use href="#i-x"/></svg></button>
     </div>
-    <p id="setup-intro" class="hint pad hidden">First run: set the path to <code>ninfer-serve.exe</code> and the
-      directory with your <code>*.ninfer</code> models. Everything else can stay as it is.</p>
-    <div class="form">
-      <div class="field full"><label for="s-serve">Path to ninfer-serve.exe</label>
-        <input id="s-serve" class="input mono" type="text" spellcheck="false" placeholder="C:\ninfer\ninfer-serve.exe">
-        <span id="s-serve-check" class="check-line"></span></div>
-      <div class="field full"><label for="s-models">Models directory</label>
-        <input id="s-models" class="input mono" type="text" spellcheck="false" placeholder="C:\Models">
-        <span id="s-models-check" class="check-line"></span></div>
-      <div class="field full"><label for="s-basalt">Path to basalt.exe <span class="sub">(optional, for *.basalt models)</span></label>
-        <input id="s-basalt" class="input mono" type="text" spellcheck="false" placeholder="C:\basalt\bin\basalt.exe">
-        <span id="s-basalt-check" class="check-line"></span></div>
-      <div class="field full"><label for="s-basalt-python">Basalt Python <span class="sub">(optional)</span></label>
-        <input id="s-basalt-python" class="input mono" type="text" spellcheck="false" placeholder="default: .venv\Scripts\python.exe next to bin">
-        <span class="hint">Passed as <code>--python</code>. Empty = the install's <code>.venv</code> when it exists, else a Python environment the app makes for the install's <code>requirements.txt</code> (needs Python 3.10+ and the network once).</span></div>
-      <div id="s-pyenv" class="field full hidden"><label>Basalt Python environments <span class="sub">(made by the app)</span></label>
-        <div class="row"><button id="btn-py-prepare" class="btn sm" type="button">Prepare Python</button>
-          <span id="s-pyenv-state" class="hint"></span></div>
-        <pre id="s-pyenv-log" class="code hidden"></pre>
-        <div id="s-pyenv-list"></div></div>
-      <div class="field"><label for="s-proxy-port">Proxy port (clients)</label><input id="s-proxy-port" class="input mono" type="number" min="1" max="65535"></div>
-      <div class="field"><label for="s-server-port">Server port (engine)</label><input id="s-server-port" class="input mono" type="number" min="1" max="65535"></div>
-      <div class="field"><label for="s-ui-port">UI port (next start)</label><input id="s-ui-port" class="input mono" type="number" min="1" max="65535"></div>
-      <div class="field"><label for="s-timeout">Startup timeout (s)</label><input id="s-timeout" class="input mono" type="number" min="1"></div>
-      <div class="field"><label for="s-keep">Failed tool calls to keep</label><input id="s-keep" class="input mono" type="number" min="0"></div>
-      <div class="field"><span class="label">Proxy</span><label class="check"><span class="switch"><input id="s-autostart" type="checkbox"><span class="track"></span></span>Start automatically</label></div>
+    <div class="scroll">
+      <p id="setup-intro" class="hint pad hidden">First run: choose the directory with your models and
+        <code>ninfer-serve.exe</code>. Everything else can stay as it is.</p>
+      <section class="set-sec">
+        <h3>Models</h3>
+        <div class="field"><label for="s-models">Models directory</label>
+          <div class="pick"><input id="s-models" class="input mono" type="text" spellcheck="false" placeholder="C:\Models">
+            <button class="btn" type="button" data-pick="models"><svg class="i"><use href="#i-folder"/></svg>Browse…</button></div>
+          <span id="s-models-check" class="check-line"></span></div>
+      </section>
+      <section class="set-sec">
+        <h3>Engines</h3>
+        <div class="field"><label for="s-serve">ninfer <span class="sub">ninfer-serve.exe, for *.ninfer models</span></label>
+          <div class="pick"><input id="s-serve" class="input mono" type="text" spellcheck="false" placeholder="C:\ninfer\ninfer-serve.exe">
+            <button class="btn" type="button" data-pick="ninfer"><svg class="i"><use href="#i-folder"/></svg>Browse…</button></div>
+          <span id="s-serve-check" class="check-line"></span></div>
+        <div class="field"><label for="s-basalt">Basalt <span class="sub">basalt.exe, for *.basalt models (optional)</span></label>
+          <div class="pick"><input id="s-basalt" class="input mono" type="text" spellcheck="false" placeholder="C:\basalt\bin\basalt.exe">
+            <button class="btn" type="button" data-pick="basalt"><svg class="i"><use href="#i-folder"/></svg>Browse…</button></div>
+          <span id="s-basalt-check" class="check-line"></span></div>
+      </section>
+      <section id="s-python" class="set-sec hidden">
+        <h3>Python environment <span class="sub">used by Basalt</span></h3>
+        <div class="field"><label for="s-basalt-python">Python <span class="sub">python.exe (optional)</span></label>
+          <div class="pick"><input id="s-basalt-python" class="input mono" type="text" spellcheck="false" placeholder="Automatic">
+            <button class="btn" type="button" data-pick="python"><svg class="i"><use href="#i-folder"/></svg>Browse…</button></div>
+          <span class="hint">Leave empty to use the install's <code>.venv</code>, or an environment made by the app (needs Python 3.10+ and the network once).</span></div>
+        <div id="s-pyenv" class="field hidden"><span class="label">Environments made by the app</span>
+          <div class="py-row"><div id="s-pyenv-list"></div>
+            <button id="btn-py-prepare" class="btn sm" type="button">Prepare Python</button></div>
+          <span id="s-pyenv-state" class="hint"></span>
+          <pre id="s-pyenv-log" class="code hidden"></pre></div>
+      </section>
+      <details id="s-adv" class="set-adv">
+        <summary><svg class="i chev"><use href="#i-chev"/></svg>Advanced<span class="sub">Proxy, ports, startup timeout, failed tool calls</span></summary>
+        <div class="form cols3">
+          <div class="field full"><span class="label">Proxy</span>
+            <label class="check"><span class="switch"><input id="s-autostart" type="checkbox"><span class="track"></span></span>Enabled</label>
+            <span class="hint">Clients and the Chat tab connect through the proxy.</span></div>
+          <div class="field"><label for="s-proxy-port">Proxy port (clients)</label><input id="s-proxy-port" class="input mono" type="number" min="1" max="65535"></div>
+          <div class="field"><label for="s-server-port">Server port (engine)</label><input id="s-server-port" class="input mono" type="number" min="1" max="65535"></div>
+          <div class="field"><label for="s-ui-port">UI port (next start)</label><input id="s-ui-port" class="input mono" type="number" min="1" max="65535"></div>
+          <div class="field"><label for="s-timeout">Startup timeout (s)</label><input id="s-timeout" class="input mono" type="number" min="1"></div>
+          <div class="field"><label for="s-keep">Failed calls to keep</label><input id="s-keep" class="input mono" type="number" min="0"></div>
+        </div>
+      </details>
     </div>
     <div class="actions">
+      <span id="s-error" class="err hidden" role="alert"></span>
       <span id="config-dir" class="hint"></span>
       <div class="spacer"></div>
       <button id="btn-settings-save" class="btn primary">Save settings</button>

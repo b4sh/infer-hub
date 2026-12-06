@@ -47,7 +47,7 @@ type Settings struct {
 	ServerPort        int    `json:"serverPort"`
 	StartupTimeoutSec int    `json:"startupTimeoutSec"`
 	LastProfileID     string `json:"lastProfileId"`
-	AutostartProxy    bool   `json:"autostartProxy"`
+	AutostartProxy    bool   `json:"autostartProxy"` // the proxy's on/off switch (§5)
 	FailuresKeep      int    `json:"failuresKeep"`
 	BasaltExe         string `json:"basaltExe"`    // basalt.exe (§3.4); "" = .basalt models cannot start
 	BasaltPython      string `json:"basaltPython"` // "" = BasaltDefaultPython when it exists

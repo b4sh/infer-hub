@@ -149,7 +149,9 @@ function renderStatus() {
   if (s.state === "failed" && s.lastError) detail = `${s.lastError.kind}: ${s.lastError.message}`.slice(0, 160)
   $("state-detail").textContent = detail
   $("state").title = s.lastError ? s.lastError.message : detail // cut off when narrow
-  $("proxy-url").textContent = st.proxy.listening ? st.proxy.url : `${st.proxy.url} (not listening)`
+  const off = ChatLib.proxyOff(st)
+  $("proxy-url").textContent = off ? "proxy off" : st.proxy.listening ? st.proxy.url : `${st.proxy.url} (not listening)`
+  $("copy-url").classList.toggle("hidden", off)
   $("ninfer-version").textContent = engineVersion(st)
   $("ninfer-version").title = engineVersion(st)
 
@@ -276,6 +278,8 @@ function groupHead({ id, title, head: h }) {
     }
   } else if (id === "host") {
     if (h.details) out.push(meta(h.details))
+  } else if (h.off) {
+    out.push(meta("proxy off", h.run ? ` · ${h.run}` : ""))
   } else if (h.url) {
     out.push(meta("through the proxy ", el("code", { textContent: h.url }), h.listening ? "" : " (not listening)", h.run ? ` · ${h.run}` : ""))
   }
@@ -478,7 +482,9 @@ function renderSetup() {
   const dlg = $("setup-card")
   if (show && !dlg.open) {
     fillSettingsForm()
+    $("s-adv").open = false
     dlg.showModal()
+    dlg.querySelector(".scroll").scrollTop = 0
   } else if (!show && dlg.open) dlg.close()
   $("setup-intro").classList.toggle("hidden", ready)
   $("setup-title").textContent = ready ? "Settings" : "Setup"
@@ -498,13 +504,17 @@ function renderChecks(setup, settings) {
     n.textContent = c.ok ? okText : c.error || ""
     n.className = `check-line ${c.ok ? "ok" : "bad"}`
   }
-  check("s-serve-check", setup.ninferServe, `✓ ninfer-serve ${setup.ninferServe.version || ""}`)
-  check("s-models-check", setup.modelsDir, `✓ ${setup.modelsDir.models} model file(s)`)
+  const todo = (id, text) => {
+    $(id).textContent = text
+    $(id).className = "check-line hint"
+  }
+  if (!settings.modelsDir) todo("s-models-check", "Choose the folder with your models")
+  else check("s-models-check", setup.modelsDir, `✓ ${setup.modelsDir.models} model file(s)`)
+  if (!settings.ninferServe) todo("s-serve-check", "Choose ninfer-serve.exe")
+  else check("s-serve-check", setup.ninferServe, `✓ ninfer-serve ${setup.ninferServe.version || ""}`)
   const bc = setup.basalt || {}
-  if (!settings.basaltExe) {
-    $("s-basalt-check").textContent = "not set: *.basalt models are listed but cannot start"
-    $("s-basalt-check").className = "check-line"
-  } else check("s-basalt-check", bc, `✓ basalt.exe${bc.version ? ` ${bc.version}` : ""} · ${pythonText(bc)}`)
+  if (!settings.basaltExe) todo("s-basalt-check", "Not set: *.basalt models are listed but cannot start")
+  else check("s-basalt-check", bc, `✓ basalt.exe${bc.version ? ` ${bc.version}` : ""} · ${pythonText(bc)}`)
 }
 
 // Which Python a Basalt start uses and where it comes from (§3.5).
@@ -628,8 +638,40 @@ function checkSettingsSoon() {
   }, 400)
 }
 
+// Python is only used by Basalt: its section follows the basalt.exe field.
+const showPythonSection = () => $("s-python").classList.toggle("hidden", !$("s-basalt").value.trim())
+
+// An error of the Settings form, next to Save (banners are behind the dialog).
+function settingsError(text) {
+  $("s-error").textContent = text
+  $("s-error").classList.toggle("hidden", !text)
+}
+
+// Browse…: the app shows the native dialog; the chosen path only fills the field.
+async function browsePath(btn) {
+  const input = btn.parentElement.querySelector("input")
+  const buttons = document.querySelectorAll("#setup-card [data-pick]")
+  settingsError("")
+  for (const b of buttons) b.disabled = true
+  try {
+    const r = await api("POST", "/api/pick", { kind: btn.dataset.pick, start: input.value })
+    if (r.path && $("setup-card").open) {
+      input.value = r.path
+      showPythonSection()
+      checkSettingsSoon()
+    }
+  } catch (e) {
+    settingsError(`Browse: ${e.message}`)
+  } finally {
+    for (const b of buttons) b.disabled = false
+  }
+}
+
+const ADV_FIELDS = { proxyPort: "s-proxy-port", serverPort: "s-server-port", uiPort: "s-ui-port", startupTimeoutSec: "s-timeout", failuresKeep: "s-keep" }
+
 function fillSettingsForm() {
   S.formCheck = null
+  settingsError("")
   formCheckSeq++
   const s = S.status.settings
   $("s-serve").value = s.ninferServe
@@ -642,32 +684,32 @@ function fillSettingsForm() {
   $("s-timeout").value = s.startupTimeoutSec
   $("s-keep").value = s.failuresKeep
   $("s-autostart").checked = s.autostartProxy
+  showPythonSection()
   loadPyEnvs()
 }
 
 async function saveSettings() {
-  const num = (id) => Number($(id).value)
-  const patch = {
-    ...settingsPaths(),
-    proxyPort: num("s-proxy-port"),
-    serverPort: num("s-server-port"),
-    uiPort: num("s-ui-port"),
-    startupTimeoutSec: num("s-timeout"),
-    failuresKeep: num("s-keep"),
-    autostartProxy: $("s-autostart").checked,
+  const adv = Object.fromEntries(Object.entries(ADV_FIELDS).map(([k, id]) => [k, $(id).value]))
+  const bad = ChatLib.invalidSettings(adv)
+  if (bad.length) {
+    $("s-adv").open = true
+    $(ADV_FIELDS[bad[0].key]).focus()
+    return settingsError(bad.map((b) => b.message).join("\n"))
   }
+  settingsError("")
+  const patch = { ...settingsPaths(), autostartProxy: $("s-autostart").checked }
+  for (const k in adv) patch[k] = Number(adv[k])
   const btn = $("btn-settings-save")
   btn.disabled = true
   try {
     const r = await api("PUT", "/api/settings", patch)
-    clearBanner("settings")
     banner("info", r.created && r.created.length ? `Saved. Default profiles created: ${r.created.join(", ")}` : "Settings saved.")
     if (r.setup.ready) S.settingsOpen = false
     await refreshStatus()
     fillSettingsForm()
     if (setupReady()) await loadAll()
   } catch (e) {
-    banner("error", `Settings: ${e.message}`, { key: "settings", sticky: true })
+    settingsError(e.message)
   } finally {
     btn.disabled = false
   }
@@ -1730,7 +1772,7 @@ function chatModel() {
   const id = p && p.options && p.options["model-id"]
   return { id: id ? String(id) : "", label: id ? String(id) : p ? modelStem(p.model) : "" }
 }
-const chatReady = () => !!(S.status && S.status.server.state === "ready")
+const chatReady = () => !!(S.status && S.status.server.state === "ready" && !ChatLib.proxyOff(S.status))
 // Image input is on in the running profile (§5.5; Basalt: its `vision` entry option is
 // `dynamic`, §3.4).
 function chatVision() {
@@ -1753,8 +1795,10 @@ function renderChatState() {
   $("chat-model").textContent = ready || serverBusy() ? m.label : ""
   const input = $("chat-input")
   input.disabled = !ready
-  input.placeholder = ready ? `Message ${m.label || "the model"}…` : st && st.server.state === "starting" ? "The server is starting…" : "Start a profile to chat"
-  $("chat-off").classList.toggle("hidden", ready || (st && st.server.state === "starting"))
+  const off = ChatLib.proxyOff(st)
+  input.placeholder = off ? "The proxy is off" : ready ? `Message ${m.label || "the model"}…` : st && st.server.state === "starting" ? "The server is starting…" : "Start a profile to chat"
+  $("chat-proxy-off").classList.toggle("hidden", !off)
+  $("chat-off").classList.toggle("hidden", off || ready || (st && st.server.state === "starting"))
   $("chat-send").disabled = !ready || !!C.busy
   $("chat-attach-btn").disabled = !ready
   const vision = chatVision()
@@ -2337,7 +2381,7 @@ async function init() {
   $("btn-tune").onclick = startTuning
   $("btn-tune-cancel").onclick = cancelTuning
   $("btn-tune-save").onclick = saveTuning
-  $("btn-settings").onclick = () => {
+  $("btn-settings").onclick = $("chat-to-settings").onclick = () => {
     S.settingsOpen = true
     renderSetup()
   }
@@ -2347,6 +2391,8 @@ async function init() {
   }
   $("btn-settings-save").onclick = saveSettings
   for (const id of ["s-serve", "s-models", "s-basalt", "s-basalt-python"]) $(id).addEventListener("input", checkSettingsSoon)
+  $("s-basalt").addEventListener("input", showPythonSection)
+  for (const b of document.querySelectorAll("#setup-card [data-pick]")) b.onclick = () => browsePath(b)
   $("btn-py-prepare").addEventListener("click", preparePython)
   $("copy-url").onclick = () => navigator.clipboard.writeText($("proxy-url").textContent.split(" ")[0])
   $("log-filter").onchange = renderLog

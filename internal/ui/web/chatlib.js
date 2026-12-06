@@ -937,6 +937,26 @@ const ChatLib = (() => {
     return options.spec != null ? `spec ${options.spec}` : "" // Basalt: drafted tokens only
   }
 
+  // proxyOff(status): the proxy is switched off in Settings (not: it failed to listen).
+  const proxyOff = (status) => !!(status && status.settings && status.settings.autostartProxy === false && !(status.proxy && status.proxy.listening))
+
+  // invalidSettings(values) -> [{ key, message }] for the number fields of Settings > Advanced
+  // (the texts of the inputs), with the limits of config.Settings.Validate.
+  function invalidSettings(v) {
+    const out = []
+    const int = (key) => (/^\d+$/.test(String(v[key]).trim()) ? Number(v[key]) : NaN)
+    const seen = new Map()
+    for (const [key, label] of [["proxyPort", "Proxy port"], ["serverPort", "Server port"], ["uiPort", "UI port"]]) {
+      const p = int(key)
+      if (!(p >= 1 && p <= 65535)) out.push({ key, message: `${label} must be 1 to 65535` })
+      else if (seen.has(p)) out.push({ key, message: `${label} must differ from ${seen.get(p)}` })
+      else seen.set(p, label)
+    }
+    if (!(int("startupTimeoutSec") >= 1)) out.push({ key: "startupTimeoutSec", message: "Startup timeout must be 1 or more" })
+    if (!(int("failuresKeep") >= 0)) out.push({ key: "failuresKeep", message: "Failed calls to keep must be 0 or more" })
+    return out
+  }
+
   // monitorGroups(status, { profiles, gpus, now }) -> the Monitor's tile groups in page order
   // (Stage 27.1, §5.2): [{ id, title, head, tiles }], tiles = element ids. status is /api/status;
   // profiles (/api/profiles) give the run's name, model and spec, gpus (/api/gpu) the GPU name.
@@ -945,7 +965,7 @@ const ChatLib = (() => {
   //            spec only while a server runs, details = "not running" or the failure text,
   //            lastRun = profile name when stopped
   //   host:    { details }
-  //   clients: { url, listening, run }
+  //   clients: { url, listening, off, run }
   function monitorGroups(status, { profiles = [], gpus = [], now = Date.now() } = {}) {
     const st = status || {}
     const s = st.server || {}
@@ -985,13 +1005,13 @@ const ChatLib = (() => {
       {
         id: "clients",
         title: "Clients",
-        head: { url: proxy.url || "", listening: !!proxy.listening, run: busy ? "this run" : s.run ? "last run" : "" },
+        head: { url: proxy.url || "", listening: !!proxy.listening, off: proxyOff(st), run: busy ? "this run" : s.run ? "last run" : "" },
         tiles: ["t-req", "t-tokens", "t-tools", "t-fails", "t-upstream"],
       },
     ]
   }
 
-  return { MAX_TEXT_BYTES, COMMON, SERVER_KEYS, BASALT_COMMON, BASALT_KEYS, engineOf, commonKeys, serverKeys, familyLabel, engineLabel, newProfileOptions, fieldKeys, defaultVisionResidency, visionResidencyFix, defaultSpec, defaultDraftTokens, splitOptions, typedOption, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, fenceFor, langFor, attachText, formatText, imageType, checkImage, scaleSize, encodeType, buildContent, imageIds, visionResidency, visionMismatch, kib, parseMarkdown, parseInline, sortProfiles, fmtCount, compactTokens, fmtCost, approxCost, parsePrice, pricingFrom, usageCost, LIVE_STALE_MS, liveDecode, decodeTile, MEM_LOW_FRAC, memTile, hostTiles, MIN_PREFILL_TOKENS, prefillStats, prefillTile, monitorGroups }
+  return { MAX_TEXT_BYTES, COMMON, SERVER_KEYS, BASALT_COMMON, BASALT_KEYS, engineOf, commonKeys, serverKeys, familyLabel, engineLabel, newProfileOptions, fieldKeys, defaultVisionResidency, visionResidencyFix, defaultSpec, defaultDraftTokens, splitOptions, typedOption, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, fenceFor, langFor, attachText, formatText, imageType, checkImage, scaleSize, encodeType, buildContent, imageIds, visionResidency, visionMismatch, kib, parseMarkdown, parseInline, sortProfiles, fmtCount, compactTokens, fmtCost, approxCost, parsePrice, pricingFrom, usageCost, LIVE_STALE_MS, liveDecode, decodeTile, MEM_LOW_FRAC, memTile, hostTiles, MIN_PREFILL_TOKENS, prefillStats, prefillTile, proxyOff, invalidSettings, monitorGroups }
 })()
 
 if (typeof module !== "undefined") module.exports = ChatLib

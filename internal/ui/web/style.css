@@ -192,10 +192,32 @@ p.hint { margin: 0 0 10px; }
 .check-line { font-size: 12.5px; min-height: 16px; }
 .check-line.ok { color: var(--ok); }
 .check-line.bad { color: var(--bad); }
+/* Settings dialog: head and Save bar fixed, the sections scroll */
+#setup-card[open] { display: flex; flex-direction: column; max-height: calc(100vh - 32px); overflow: hidden; }
+#setup-card .dh, #setup-card .actions { flex: none; }
+#setup-card .actions { border-radius: 0; }
+#setup-card .actions .err { flex-basis: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+#setup-card .scroll { overflow-y: auto; min-height: 0; }
+#setup-card .sub { color: var(--muted); font-weight: 400; font-size: 12.5px; }
+#setup-card .check-line, #config-dir { min-width: 0; overflow-wrap: anywhere; }
+.set-sec { padding: 18px 20px 20px; border-bottom: 1px solid var(--border); display: grid; gap: 14px; }
+.set-sec h3 { margin: 0; font-size: 14px; }
+.pick { display: flex; gap: 8px; }
+.pick .input { flex: 1; }
+.pick .btn { height: 36px; flex: none; }
+.py-row { display: flex; align-items: flex-start; gap: 10px; }
+.py-row > div { flex: 1; min-width: 0; }
+.py-row > .btn { flex: none; }
+.set-adv > summary { list-style: none; cursor: pointer; padding: 14px 20px; display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.set-adv > summary::-webkit-details-marker { display: none; }
+.set-adv > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.set-adv > summary .sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.set-adv[open] > summary .sub { display: none; }
+.set-adv .form { padding: 4px 20px 20px; }
 #s-pyenv .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
 #s-pyenv .row .hint { min-width: 0; overflow-wrap: anywhere; }
 #s-pyenv pre.code { margin-top: 8px; max-height: 180px; }
-#s-pyenv-list { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+#s-pyenv-list { display: flex; flex-direction: column; gap: 4px; }
 .measured { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); font-size: 13px; }
 .measured b { color: var(--text); font-weight: 600; }
 .usage { grid-column: 1 / -1; display: grid; gap: 10px; padding: 12px; border-radius: 10px; border: 1px solid var(--border); }
@@ -447,12 +469,14 @@ dialog.img-view img { display: block; max-width: calc(100vw - 34px); max-height:
 }
 @media (max-width: 1000px) {
   .form.cols3, .form.cols4 { grid-template-columns: 1fr 1fr; }
+  .set-adv .form.cols3 { grid-template-columns: repeat(3, 1fr); } /* the dialog is 680 px wide */
   .opt.mem { grid-template-columns: 1fr 1fr 28px; }
   .opt.mem .desc { grid-column: 1 / -1; order: 4; }
 }
 @media (max-width: 800px) {
   .profiles { grid-template-columns: 1fr; }
   .form, .form.cols3, .form.cols4 { grid-template-columns: 1fr; }
+  .set-adv .form.cols3 { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
   .opt.free { grid-template-columns: 1fr 1fr 28px; }
   main.tabpage { padding: 16px; }
   .detail-head { flex-wrap: wrap; }

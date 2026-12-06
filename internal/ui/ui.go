@@ -116,6 +116,19 @@ func (s *Server) Handler() http.Handler {
 		res, e := s.app.CheckSettings(r.Context(), body)
 		reply(w, 200, res, e)
 	})
+	mux.HandleFunc("POST /api/pick", func(w http.ResponseWriter, r *http.Request) {
+		body, ok := readBody(w, r)
+		if !ok {
+			return
+		}
+		var q struct{ Kind, Start string }
+		if err := json.Unmarshal(body, &q); err != nil {
+			writeJSON(w, 400, map[string]string{"error": "invalid JSON: " + err.Error()})
+			return
+		}
+		res, e := s.app.PickPath(r.Context(), q.Kind, q.Start)
+		reply(w, 200, res, e)
+	})
 	mux.HandleFunc("GET /api/basalt/python", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, s.app.BasaltPythonState(r.Context()))
 	})
@@ -336,7 +349,12 @@ func (s *Server) guard(next http.Handler) http.Handler {
 // no CORS), so it is seen by the proxy, stats and failure capture like any client. Streams are
 // flushed as they arrive; a client abort cancels the upstream request.
 func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
-	target, err := url.Parse(app.ProxyURL(s.app.Settings().ProxyPort))
+	st := s.app.Settings()
+	if !st.AutostartProxy { // another program may hold the port
+		writeJSON(w, 503, map[string]string{"error": "the proxy is off (Settings, Advanced)"})
+		return
+	}
+	target, err := url.Parse(app.ProxyURL(st.ProxyPort))
 	if err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
