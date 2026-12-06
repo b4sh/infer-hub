@@ -203,7 +203,7 @@ func (c *console) onEvent(e app.Event) {
 	default:
 		if e.Source == app.SrcProxy && e.Type == app.EvProxyListen {
 			c.printf("proxy for clients: %v", e.Data.(map[string]any)["url"])
-		} else if e.Type == app.EvFailureError || e.Type == app.EvUsageError {
+		} else if e.Type == app.EvFailureError || e.Type == app.EvUsageError || e.Type == app.EvCleanup {
 			c.printf("%v", e.Data.(map[string]any)["message"])
 		} else if e.Source == app.SrcProxy && e.Type == app.EvProxyListenErr {
 			m := e.Data.(map[string]any)

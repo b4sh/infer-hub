@@ -152,3 +152,12 @@ func TestBasaltDelegates(t *testing.T) {
 		t.Fatal("basalt engine fields")
 	}
 }
+
+func TestLaunchFiles(t *testing.T) {
+	ps := []config.Profile{config.NewProfile("n", "m.ninfer"), config.NewProfile("b", `sub\m.basalt`),
+		config.NewProfile("legacy", "m.gguf")}
+	got := strings.Join(KeepLaunchFiles(ps), " ")
+	if got != "n.ini b.json b.totals.json legacy.ini" {
+		t.Fatalf("keep %q", got)
+	}
+}

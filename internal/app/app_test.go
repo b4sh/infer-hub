@@ -878,3 +878,58 @@ func TestTunerNeedsCapWithRopeScaling(t *testing.T) {
 	}
 	e.waitTuner(t)
 }
+
+// Init removes launch files no profile uses and tuner folders a crashed run left; delete
+// removes the profile's launch files (Stage 23).
+func TestLaunchCleanup(t *testing.T) {
+	dir := t.TempDir()
+	store, err := config.Open(filepath.Join(dir, "cfg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []config.Profile{config.NewProfile("n", "m.ninfer"), config.NewProfile("b", "m.basalt")} {
+		if err := store.PutProfile(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.MkdirAll(store.LaunchDir(), 0o755)
+	for _, f := range []string{"n.ini", "n.json", "b.json", "b.totals.json", "b.ini", "tuner-16384.ini", "old.ini", "old.totals.json"} {
+		os.WriteFile(filepath.Join(store.LaunchDir(), f), []byte("x"), 0o644)
+	}
+	left := filepath.Join(store.TunerTempBase(), "tuner-123")
+	os.MkdirAll(left, 0o755)
+	os.WriteFile(filepath.Join(left, "tuner-16384.ini"), []byte("x"), 0o644)
+	t.Cleanup(func() { os.RemoveAll(store.TunerTempBase()) })
+
+	rec := &recorder{}
+	a, err := New(Options{Store: store, Version: "test", OnEvent: rec.add})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Init(context.Background())
+	t.Cleanup(a.Shutdown)
+	names := func() string {
+		es, _ := os.ReadDir(store.LaunchDir())
+		var out []string
+		for _, e := range es {
+			out = append(out, e.Name())
+		}
+		return strings.Join(out, " ")
+	}
+	if got := names(); got != "b.json b.totals.json n.ini" {
+		t.Fatalf("launch after Init: %s", got)
+	}
+	if _, err := os.Stat(left); !os.IsNotExist(err) {
+		t.Fatalf("tuner leftover: %v", err)
+	}
+	ev := rec.find(SrcApp, EvCleanup)
+	if len(ev) != 1 || ev[0].Data.(map[string]any)["message"] != "launch folder: removed 5 unused file(s)" {
+		t.Fatalf("cleanup events %+v", ev)
+	}
+	if e := a.DeleteProfile("b"); e != nil {
+		t.Fatal(e.Message)
+	}
+	if got := names(); got != "n.ini" {
+		t.Fatalf("launch after delete: %s", got)
+	}
+}

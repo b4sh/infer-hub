@@ -134,7 +134,7 @@ func (a *App) StartTuner(req TunerRequest) (*TunerState, *Error) {
 	a.tuner = run
 	a.mu.Unlock()
 
-	cfg := tuner.Config{ServeExe: st.NinferServe, ModelsDir: st.ModelsDir, LaunchDir: a.store.LaunchDir(),
+	cfg := tuner.Config{ServeExe: st.NinferServe, ModelsDir: st.ModelsDir, TempBase: a.store.TunerTempBase(),
 		Env: a.opt.ServeEnv, Timeout: time.Duration(st.StartupTimeoutSec) * time.Second, Version: a.opt.Version,
 		KillGrace: a.opt.KillGrace, GPUs: a.gpus, OnEvent: func(e tuner.Event) { a.onTunerEvent(run, e) }}
 	go func() {

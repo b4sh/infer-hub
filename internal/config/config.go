@@ -476,7 +476,7 @@ func (s *Store) SetFavorite(id string, fav bool) (Profile, error) {
 	return Profile{}, fmt.Errorf("%w: %s", ErrNotFound, id)
 }
 
-// DeleteProfile removes a profile; ErrNotFound when it does not exist.
+// DeleteProfile removes a profile and its launch files (§3); ErrNotFound when it does not exist.
 func (s *Store) DeleteProfile(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -486,7 +486,11 @@ func (s *Store) DeleteProfile(id string) error {
 	}
 	for i := range ps {
 		if ps[i].ID == id {
-			return s.writeProfiles(append(ps[:i], ps[i+1:]...))
+			if err := s.writeProfiles(append(ps[:i], ps[i+1:]...)); err != nil {
+				return err
+			}
+			s.removeLaunchFiles(id)
+			return nil
 		}
 	}
 	return fmt.Errorf("%w: %s", ErrNotFound, id)

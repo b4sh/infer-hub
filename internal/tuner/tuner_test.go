@@ -36,6 +36,31 @@ type env struct {
 	argsFile string
 	mu       sync.Mutex
 	events   []Event
+	seen     map[string]bool // probe file names in TempBase\tuner-*\ seen after each probe
+}
+
+// noteProbeFiles records the files in the run's probe folder (called from OnEvent).
+func (e *env) noteProbeFiles() {
+	ms, _ := filepath.Glob(filepath.Join(e.cfg.TempBase, "tuner-*", "*"))
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, m := range ms {
+		e.seen[filepath.Base(m)] = true
+	}
+}
+
+func (e *env) sawProbeFile(name string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.seen[name]
+}
+
+// noProbeFolders fails when a run left its probe folder behind.
+func (e *env) noProbeFolders(t *testing.T) {
+	t.Helper()
+	if ms, _ := filepath.Glob(filepath.Join(e.cfg.TempBase, "tuner-*")); len(ms) != 0 {
+		t.Fatalf("probe folders left: %v", ms)
+	}
 }
 
 func (e *env) types() map[string]bool {
@@ -87,15 +112,18 @@ func setup(t *testing.T, kv ...string) *env {
 	models := filepath.Join(dir, "models")
 	os.MkdirAll(models, 0o755)
 	os.WriteFile(filepath.Join(models, "x.ninfer"), []byte("x"), 0o644)
-	e := &env{argsFile: filepath.Join(dir, "args.jsonl")}
+	e := &env{argsFile: filepath.Join(dir, "args.jsonl"), seen: map[string]bool{}}
 	e.cfg = Config{
-		ServeExe: testsrv.Exe(), ModelsDir: models, LaunchDir: filepath.Join(dir, "launch"),
+		ServeExe: testsrv.Exe(), ModelsDir: models, TempBase: filepath.Join(dir, "tmp"),
 		Env:     testsrv.Env(append([]string{"FAKE_ARGS_FILE=" + e.argsFile, "FAKE_CTX_TRAIN=131072", "FAKE_DELAY_MS=10"}, kv...)...),
 		Timeout: 20 * time.Second, Version: "test", KillGrace: 2 * time.Second,
 		GPUs: func(context.Context) ([]gpu.GPU, error) {
 			return []gpu.GPU{{Index: 0, Name: "Fake GPU", TotalMiB: 16000, FreeMiB: 15000, UsedMiB: 1000, Driver: "1"}}, nil
 		},
 		OnEvent: func(ev Event) {
+			if ev.Type == EvProbe || ev.Type == EvProbeStart {
+				e.noteProbeFiles()
+			}
 			e.mu.Lock()
 			e.events = append(e.events, ev)
 			e.mu.Unlock()
@@ -168,8 +196,12 @@ func TestBinarySearchAndBench(t *testing.T) {
 	if !slices.Equal(ctxs, []int{16384, 131072, 73728, 40960, 57344, 49152, 40960}) {
 		t.Fatalf("launch contexts %v", ctxs)
 	}
-	if _, err := os.Stat(filepath.Join(e.cfg.LaunchDir, "tuner-57344.ini")); err != nil {
-		t.Fatal(err)
+	if !e.sawProbeFile("tuner-57344.ini") {
+		t.Fatal("no probe file tuner-57344.ini in the run's folder during the run")
+	}
+	e.noProbeFolders(t)
+	if _, err := os.Stat(e.cfg.TempBase); !os.IsNotExist(err) {
+		t.Fatalf("empty temp base not removed: %v", err)
 	}
 	ty := e.types()
 	for _, x := range []string{EvStarted, EvProbeStart, EvProbe, EvFound, EvBenchStart, EvBench, EvDone, EvLog} {
@@ -261,6 +293,7 @@ func TestDoesNotFit(t *testing.T) {
 	if !e.types()[EvFailed] {
 		t.Fatal("no failed event")
 	}
+	e.noProbeFolders(t)
 }
 
 func TestProbeFailure(t *testing.T) {
@@ -268,6 +301,33 @@ func TestProbeFailure(t *testing.T) {
 	_, err := Run(context.Background(), e.cfg, base(), Options{})
 	if kindOf(err) != KindProbeFailed || !regexp.MustCompile(`cannot open model`).MatchString(err.Error()) {
 		t.Fatalf("err %v", err)
+	}
+	e.noProbeFolders(t)
+}
+
+// Probe files never go to the config launch folder; leftovers of a crashed run are removed,
+// other entries of the temp base stay.
+func TestRemoveLeftovers(t *testing.T) {
+	base := t.TempDir()
+	for _, d := range []string{"tuner-123", "tuner-abc"} {
+		os.MkdirAll(filepath.Join(base, d), 0o755)
+		os.WriteFile(filepath.Join(base, d, "tuner-16384.ini"), []byte("x"), 0o644)
+	}
+	os.MkdirAll(filepath.Join(base, "other"), 0o755)
+	os.WriteFile(filepath.Join(base, "tuner-file.txt"), []byte("x"), 0o644)
+	if failed := RemoveLeftovers(base); len(failed) != 0 {
+		t.Fatalf("failed %v", failed)
+	}
+	es, _ := os.ReadDir(base)
+	var names []string
+	for _, e := range es {
+		names = append(names, e.Name())
+	}
+	if !slices.Equal(names, []string{"other", "tuner-file.txt"}) {
+		t.Fatalf("left %v", names)
+	}
+	if failed := RemoveLeftovers(filepath.Join(base, "missing")); len(failed) != 0 {
+		t.Fatalf("missing base: %v", failed)
 	}
 }
 
@@ -322,6 +382,9 @@ func TestCancelDuringProbe(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	time.Sleep(200 * time.Millisecond)
+	if ms, _ := filepath.Glob(filepath.Join(e.cfg.TempBase, "tuner-*", "tuner-*.ini")); len(ms) != 1 {
+		t.Fatalf("probe files during the run: %v", ms)
+	}
 	t0 := time.Now()
 	cancel()
 	select {
@@ -335,6 +398,7 @@ func TestCancelDuringProbe(t *testing.T) {
 	if d := time.Since(t0); d > 5*time.Second {
 		t.Fatalf("cancel took %s", d)
 	}
+	e.noProbeFolders(t)
 }
 
 func TestCancelDuringBench(t *testing.T) {
@@ -350,6 +414,7 @@ func TestCancelDuringBench(t *testing.T) {
 	if kindOf(err) != KindCancelled {
 		t.Fatalf("err %v", err)
 	}
+	e.noProbeFolders(t)
 }
 
 func TestInvalidOptions(t *testing.T) {

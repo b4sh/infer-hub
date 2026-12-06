@@ -15,9 +15,11 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -203,8 +205,10 @@ type Event struct {
 type Config struct {
 	ServeExe  string
 	ModelsDir string
-	LaunchDir string        // probe launch files go here (tuner-<ctx>.ini)
-	Env       []string      // ninfer-serve environment (nil = inherit)
+	// TempBase holds the per-run probe folders (tuner-<random>\); "" = DefaultTempBase().
+	// The run's folder is removed when Run returns.
+	TempBase string
+	Env      []string // ninfer-serve environment (nil = inherit)
 	Timeout   time.Duration // per probe; 0 = supervisor.DefaultTimeout
 	Version   string
 	KillGrace time.Duration
@@ -222,6 +226,7 @@ type Tuner struct {
 	res  *Result
 	port int
 	gran int
+	dir  string // this run's probe folder
 	mu   sync.Mutex
 	cur  *supervisor.Supervisor
 }
@@ -328,7 +333,46 @@ func Run(ctx context.Context, cfg Config, p config.Profile, opts Options) (*Resu
 	t.res = &Result{BaseProfileID: p.ID, Spec: spec, MaxConcurrency: o.MaxConcurrency, Granularity: o.Granularity,
 		MinContext: ceilTo(o.MinContext, o.Granularity), MarginSteps: *o.MarginSteps, Probes: []Probe{},
 		StartedAt: time.Now()}
+	baseDir := cfg.TempBase
+	if baseDir == "" {
+		baseDir = DefaultTempBase()
+	}
+	if err := os.MkdirAll(baseDir, 0o755); err != nil {
+		return t.fail(KindProbeFailed, "cannot make the probe folder: "+err.Error())
+	}
+	dir, err := os.MkdirTemp(baseDir, tempPrefix)
+	if err != nil {
+		return t.fail(KindProbeFailed, "cannot make the probe folder: "+err.Error())
+	}
+	defer func() {
+		os.RemoveAll(dir) // a locked leftover is removed by RemoveLeftovers at the next app start
+		os.Remove(baseDir) // only when empty
+	}()
+	t.dir = dir
 	return t.run(ctx)
+}
+
+const tempPrefix = "tuner-"
+
+// DefaultTempBase is %TEMP%\infer-hub.
+func DefaultTempBase() string { return filepath.Join(os.TempDir(), "infer-hub") }
+
+// RemoveLeftovers removes the tuner-* folders in base ("" = DefaultTempBase()) that a crashed
+// run left; other entries stay. Call it only when no tuner runs. It returns the names it could
+// not remove.
+func RemoveLeftovers(base string) (failed []string) {
+	if base == "" {
+		base = DefaultTempBase()
+	}
+	es, _ := os.ReadDir(base)
+	for _, e := range es {
+		if e.IsDir() && strings.HasPrefix(e.Name(), tempPrefix) {
+			if err := os.RemoveAll(filepath.Join(base, e.Name())); err != nil {
+				failed = append(failed, e.Name())
+			}
+		}
+	}
+	return failed
 }
 
 func (t *Tuner) fail(kind, msg string) (*Result, error) {
@@ -534,7 +578,7 @@ func (t *Tuner) clearCur() {
 func (t *Tuner) request(ctxTokens int) supervisor.Request {
 	p := t.variant(ctxTokens)
 	return supervisor.Request{Profile: p, ModelsDir: t.cfg.ModelsDir,
-		IniPath: filepath.Join(t.cfg.LaunchDir, fmt.Sprintf("tuner-%d%s", ctxTokens, engine.ForProfile(&p).LaunchExt())),
+		IniPath: filepath.Join(t.dir, fmt.Sprintf("tuner-%d%s", ctxTokens, engine.ForProfile(&p).LaunchExt())),
 		Port:    t.port, Timeout: t.cfg.Timeout, Version: t.cfg.Version}
 }
 

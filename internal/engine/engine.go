@@ -123,3 +123,23 @@ func ForModel(model string) Engine {
 
 // ForProfile is ForModel for a profile's model.
 func ForProfile(p *config.Profile) Engine { return ForModel(p.Model) }
+
+// LaunchFiles are the names a profile may have in the launch folder (§3): its launch file for
+// its current engine, plus Basalt's counters file.
+func LaunchFiles(p *config.Profile) []string {
+	e := ForProfile(p)
+	out := []string{p.ID + e.LaunchExt()}
+	if e == Basalt {
+		out = append(out, p.ID+config.TotalsSuffix)
+	}
+	return out
+}
+
+// KeepLaunchFiles is LaunchFiles of every profile, for config.Store.SweepLaunch.
+func KeepLaunchFiles(ps []config.Profile) []string {
+	var out []string
+	for i := range ps {
+		out = append(out, LaunchFiles(&ps[i])...)
+	}
+	return out
+}

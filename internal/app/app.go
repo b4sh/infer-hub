@@ -28,6 +28,7 @@ import (
 	"infer-hub/internal/ports"
 	"infer-hub/internal/proxy"
 	"infer-hub/internal/supervisor"
+	"infer-hub/internal/tuner"
 	"infer-hub/internal/usage"
 	"infer-hub/internal/winproc"
 )
@@ -49,6 +50,7 @@ const (
 	EvModels         = "models"        // rescan; Data RescanResult
 	EvFailureSaved   = "failure-saved" // Data failures.Summary
 	EvFailureError   = "failure-error" // a record could not be saved; Data {message}
+	EvCleanup        = "cleanup"       // Init removed stale launch / probe files; Data {message}
 )
 
 // Event is one bus message. Data is the source-specific payload.
@@ -193,6 +195,7 @@ func (a *App) Init(ctx context.Context) {
 		a.usageError(a.usageOpenErr) // counting starts from empty; the file is rewritten
 		a.usageOpenErr = nil
 	}
+	a.cleanup()
 	st := a.Settings()
 	setup := a.checkAll(ctx, st)
 	a.mu.Lock()
@@ -205,6 +208,32 @@ func (a *App) Init(ctx context.Context) {
 		a.mu.Lock()
 		a.startProxyLocked()
 		a.mu.Unlock()
+	}
+}
+
+// cleanup removes launch files no profile uses and probe folders a crashed tuner left (§3,
+// §4). Init runs it before anything can start a server or the tuner.
+func (a *App) cleanup() {
+	var msgs []string
+	if ps, err := a.store.Profiles(); err != nil {
+		msgs = append(msgs, "launch folder not cleaned: "+err.Error())
+	} else {
+		removed, failed, err := a.store.SweepLaunch(engine.KeepLaunchFiles(ps))
+		switch {
+		case err != nil:
+			msgs = append(msgs, "launch folder not cleaned: "+err.Error())
+		case len(removed) > 0:
+			msgs = append(msgs, fmt.Sprintf("launch folder: removed %d unused file(s)", len(removed)))
+		}
+		if len(failed) > 0 {
+			msgs = append(msgs, "launch folder: cannot remove "+strings.Join(failed, ", "))
+		}
+	}
+	if failed := tuner.RemoveLeftovers(a.store.TunerTempBase()); len(failed) > 0 {
+		msgs = append(msgs, "cannot remove old tuner folders: "+strings.Join(failed, ", "))
+	}
+	for _, m := range msgs {
+		a.emit(SrcApp, EvCleanup, map[string]any{"message": m})
 	}
 }
 
