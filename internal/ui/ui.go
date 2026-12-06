@@ -116,6 +116,17 @@ func (s *Server) Handler() http.Handler {
 		res, e := s.app.CheckSettings(r.Context(), body)
 		reply(w, 200, res, e)
 	})
+	mux.HandleFunc("GET /api/basalt/python", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, s.app.BasaltPythonState(r.Context()))
+	})
+	mux.HandleFunc("POST /api/basalt/python/prepare", func(w http.ResponseWriter, r *http.Request) {
+		res, e := s.app.PreparePython()
+		reply(w, 202, res, e)
+	})
+	mux.HandleFunc("DELETE /api/basalt/python/envs/{hash}", func(w http.ResponseWriter, r *http.Request) {
+		h := r.PathValue("hash")
+		reply(w, 200, map[string]string{"deleted": h}, s.app.DeletePythonEnv(h))
+	})
 	mux.HandleFunc("GET /api/models", func(w http.ResponseWriter, r *http.Request) {
 		ms, e := s.app.Models()
 		reply(w, 200, ms, e)

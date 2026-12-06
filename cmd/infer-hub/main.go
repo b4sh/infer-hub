@@ -179,6 +179,10 @@ func (c *console) onEvent(e app.Event) {
 				return // ninfer-serve got the same Ctrl+C and exited first
 			}
 			c.printf("server %s", d.State)
+		case supervisor.EvStep:
+			if d.Line != "" {
+				c.printf("server: %s", d.Line)
+			}
 		case supervisor.EvStepDown:
 			c.printf("not enough GPU memory for %d tokens, retrying with %d", d.StepDown.From, d.StepDown.To)
 		case supervisor.EvReady:

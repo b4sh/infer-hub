@@ -343,7 +343,12 @@
         <span id="s-basalt-check" class="check-line"></span></div>
       <div class="field full"><label for="s-basalt-python">Basalt Python <span class="sub">(optional)</span></label>
         <input id="s-basalt-python" class="input mono" type="text" spellcheck="false" placeholder="default: .venv\Scripts\python.exe next to bin">
-        <span class="hint">Passed as <code>--python</code>. Empty = the install's <code>.venv</code> when it exists, else Basalt finds Python itself.</span></div>
+        <span class="hint">Passed as <code>--python</code>. Empty = the install's <code>.venv</code> when it exists, else a Python environment the app makes for the install's <code>requirements.txt</code> (needs Python 3.10+ and the network once).</span></div>
+      <div id="s-pyenv" class="field full hidden"><label>Basalt Python environments <span class="sub">(made by the app)</span></label>
+        <div class="row"><button id="btn-py-prepare" class="btn sm" type="button">Prepare Python</button>
+          <span id="s-pyenv-state" class="hint"></span></div>
+        <pre id="s-pyenv-log" class="code hidden"></pre>
+        <div id="s-pyenv-list"></div></div>
       <div class="field"><label for="s-proxy-port">Proxy port (clients)</label><input id="s-proxy-port" class="input mono" type="number" min="1" max="65535"></div>
       <div class="field"><label for="s-server-port">Server port (engine)</label><input id="s-server-port" class="input mono" type="number" min="1" max="65535"></div>
       <div class="field"><label for="s-ui-port">UI port (next start)</label><input id="s-ui-port" class="input mono" type="number" min="1" max="65535"></div>

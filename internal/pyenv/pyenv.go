@@ -1,0 +1,378 @@
+// Package pyenv finds a base Python and makes Basalt's Python environments (§3.5): venv, pip
+// install of the install's requirements.txt, marker, rename.
+package pyenv
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"infer-hub/internal/config"
+	"infer-hub/internal/winproc"
+)
+
+// MinMinor is the lowest Python 3 minor version Basalt runs on.
+const MinMinor = 10
+
+// DefaultPipTimeout is pip's own limit.
+const DefaultPipTimeout = 10 * time.Minute
+
+// ErrNoPython is the start failure when no base interpreter is found.
+var ErrNoPython = errors.New("Basalt needs Python 3.10 or newer to make its environment; install it from python.org or set basaltPython in Settings")
+
+// Base is the interpreter an environment is made from.
+type Base struct {
+	Path    string `json:"path"`
+	Version string `json:"version"` // "3.13.14"
+	From    string `json:"from"`    // "py" (the launcher) or "PATH"
+}
+
+// py -0p lines: " -V:3.13 *        C:\…\python.exe" (new launcher), " -3.13-64 *  C:\…" (old).
+var pyListRE = regexp.MustCompile(`^\s*-(?:V:)?3\.(\d+)(?:-(?:32|64|arm64))?\s+(\*\s+)?(\S.*?)\s*$`)
+
+// ParsePyList picks the newest 3.x (x >= MinMinor) from `py -0p` output; the default (*) wins
+// between equal versions.
+func ParsePyList(out string) (path string, minor int, ok bool) {
+	best, bestDef := -1, false
+	for _, l := range strings.Split(out, "\n") {
+		m := pyListRE.FindStringSubmatch(strings.TrimRight(l, "\r"))
+		if m == nil {
+			continue
+		}
+		n, _ := strconv.Atoi(m[1])
+		def := m[2] != ""
+		if n < MinMinor || n < best || (n == best && (bestDef || !def)) {
+			continue
+		}
+		best, bestDef, path = n, def, m[3]
+	}
+	return path, best, best >= 0
+}
+
+var versionRE = regexp.MustCompile(`^Python (3)\.(\d+)(\.\d+)?\S*`)
+
+// ParseVersion reads `python --version` ("Python 3.13.14"): the version and whether it is >= 3.10.
+func ParseVersion(out string) (version string, ok bool) {
+	m := versionRE.FindStringSubmatch(strings.TrimSpace(out))
+	if m == nil {
+		return "", false
+	}
+	n, _ := strconv.Atoi(m[2])
+	return strings.TrimPrefix(m[0], "Python "), n >= MinMinor
+}
+
+// Finder looks for the base interpreter.
+type Finder struct {
+	Env      []string // nil = inherit
+	PyLaunch string   // "" = "py" from PATH
+	Python   string   // "" = "python.exe" from PATH
+}
+
+func (f Finder) output(ctx context.Context, name string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	cmd := winproc.HideWindow(exec.CommandContext(ctx, name, args...))
+	cmd.Env = f.Env
+	out, err := cmd.Output()
+	return string(out), err
+}
+
+// Find returns the newest 3.x >= 3.10 from the py launcher, else python.exe on PATH; ErrNoPython
+// when neither qualifies.
+func (f Finder) Find(ctx context.Context) (Base, error) {
+	py := f.PyLaunch
+	if py == "" {
+		py, _ = exec.LookPath("py")
+	}
+	if py != "" {
+		if out, err := f.output(ctx, py, "-0p"); err == nil {
+			if path, _, ok := ParsePyList(out); ok {
+				if v, err := f.output(ctx, path, "--version"); err == nil {
+					if ver, ok := ParseVersion(v); ok {
+						return Base{Path: path, Version: ver, From: "py"}, nil
+					}
+				}
+			}
+		}
+	}
+	python := f.Python
+	if python == "" {
+		python, _ = exec.LookPath("python.exe")
+	}
+	if python != "" {
+		if v, err := f.output(ctx, python, "--version"); err == nil {
+			if ver, ok := ParseVersion(v); ok {
+				return Base{Path: python, Version: ver, From: "PATH"}, nil
+			}
+		}
+	}
+	return Base{}, ErrNoPython
+}
+
+// Request is one environment to make.
+type Request struct {
+	Dir          string // final folder (<config>\basalt-venv\<hash>)
+	Requirements string // the install's requirements.txt
+	SHA256       string // of Requirements, LF-normalised (config.RequirementsSHA256)
+}
+
+// Maker makes environments one at a time; a caller asking for a folder that is being made
+// waits for that run and gets its result.
+type Maker struct {
+	Finder     Finder
+	Env        []string      // venv / pip environment; nil = inherit
+	PipTimeout time.Duration // 0 = DefaultPipTimeout
+
+	mu     sync.Mutex // one make at a time
+	callMu sync.Mutex
+	calls  map[string]*call
+}
+
+type call struct {
+	done chan struct{}
+	err  error
+	subs []func(string)
+	mu   sync.Mutex
+}
+
+func (c *call) line(l string) {
+	c.mu.Lock()
+	subs := append([]func(string){}, c.subs...)
+	c.mu.Unlock()
+	for _, f := range subs {
+		f(l)
+	}
+}
+
+// Make makes req.Dir unless it is ready. log gets pip's and venv's lines. Cancelling ctx kills
+// the running process tree and removes the .tmp folder (a waiting caller's cancel only stops
+// its own wait). The error text is the failure text for the UI.
+func (m *Maker) Make(ctx context.Context, req Request, log func(string)) error {
+	if config.VenvReady(req.Dir, req.SHA256) {
+		return nil
+	}
+	if log == nil {
+		log = func(string) {}
+	}
+	key := strings.ToLower(req.Dir)
+	m.callMu.Lock()
+	if m.calls == nil {
+		m.calls = map[string]*call{}
+	}
+	if c, ok := m.calls[key]; ok {
+		c.mu.Lock()
+		c.subs = append(c.subs, log)
+		c.mu.Unlock()
+		m.callMu.Unlock()
+		select {
+		case <-c.done:
+			return c.err
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		}
+	}
+	c := &call{done: make(chan struct{}), subs: []func(string){log}}
+	m.calls[key] = c
+	m.callMu.Unlock()
+
+	c.err = m.make(ctx, req, c.line)
+	m.callMu.Lock()
+	delete(m.calls, key)
+	m.callMu.Unlock()
+	close(c.done)
+	return c.err
+}
+
+func (m *Maker) make(ctx context.Context, req Request, log func(string)) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if config.VenvReady(req.Dir, req.SHA256) { // made by an earlier run while we waited
+		return nil
+	}
+	tmp := req.Dir + config.VenvTmpSuffix
+	if err := os.RemoveAll(tmp); err != nil {
+		return fmt.Errorf("cannot remove the leftover %s: %v", tmp, err)
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			os.RemoveAll(tmp)
+		}
+	}()
+	base, err := m.Finder.Find(ctx)
+	if err != nil {
+		return err
+	}
+	log(fmt.Sprintf("Python environment for Basalt: %s (Python %s from %s)", req.Dir, base.Version, base.From))
+	if err := os.MkdirAll(filepath.Dir(req.Dir), 0o755); err != nil {
+		return err
+	}
+	if err := m.run(ctx, 0, log, base.Path, "-m", "venv", tmp); err != nil {
+		return fmt.Errorf("python -m venv failed: %w", err)
+	}
+	limit := m.PipTimeout
+	if limit <= 0 {
+		limit = DefaultPipTimeout
+	}
+	if err := m.run(ctx, limit, log, config.VenvPython(tmp), "-m", "pip", "install", "--disable-pip-version-check",
+		"--no-input", "-r", req.Requirements); err != nil {
+		return fmt.Errorf("pip install failed: %w", err)
+	}
+	mk := config.VenvMarker{RequirementsSHA256: req.SHA256, Python: base.Path, PythonVersion: base.Version, Created: time.Now()}
+	if err := os.WriteFile(filepath.Join(tmp, config.VenvMarkerName), config.MarshalVenvMarker(mk), 0o644); err != nil {
+		return err
+	}
+	os.RemoveAll(req.Dir) // an unfinished or stale folder without a valid marker
+	if err := os.Rename(tmp, req.Dir); err != nil {
+		return fmt.Errorf("cannot rename %s: %v", tmp, err)
+	}
+	ok = true
+	log("Python environment ready")
+	return nil
+}
+
+// errLine is the failure text of a process: its last "ERROR:" line, else its last line.
+type errLine struct {
+	mu        sync.Mutex
+	last, err string
+}
+
+func (e *errLine) add(l string) {
+	t := strings.TrimSpace(l)
+	if t == "" {
+		return
+	}
+	e.mu.Lock()
+	e.last = t
+	if strings.HasPrefix(t, "ERROR:") {
+		e.err = t
+	}
+	e.mu.Unlock()
+}
+
+func (e *errLine) text() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.err != "" {
+		return e.err
+	}
+	return e.last
+}
+
+// run starts name with args, sends its output lines to log and waits. ctx cancel or the limit
+// kills the process tree.
+func (m *Maker) run(ctx context.Context, limit time.Duration, log func(string), name string, args ...string) error {
+	cmd := winproc.HideWindow(exec.Command(name, args...))
+	cmd.Env = m.Env
+	r, w := io.Pipe()
+	cmd.Stdout, cmd.Stderr = w, w
+	if err := cmd.Start(); err != nil {
+		w.Close()
+		return err
+	}
+	var el errLine
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		sc := bufio.NewScanner(r)
+		sc.Buffer(make([]byte, 64<<10), 1<<20)
+		for sc.Scan() {
+			el.add(sc.Text())
+			log(sc.Text())
+		}
+		io.Copy(io.Discard, r)
+	}()
+	waited := make(chan error, 1)
+	go func() { waited <- cmd.Wait(); w.Close() }()
+	var timeout <-chan time.Time
+	if limit > 0 {
+		t := time.NewTimer(limit)
+		defer t.Stop()
+		timeout = t.C
+	}
+	var err error
+	select {
+	case err = <-waited:
+	case <-ctx.Done():
+		killTree(cmd)
+		<-waited
+		<-drained
+		return context.Cause(ctx)
+	case <-timeout:
+		killTree(cmd)
+		<-waited
+		<-drained
+		return fmt.Errorf("no result after %s", limit)
+	}
+	<-drained
+	if err != nil {
+		if t := el.text(); t != "" {
+			return errors.New(t)
+		}
+		return err
+	}
+	return nil
+}
+
+func killTree(cmd *exec.Cmd) {
+	if runtime.GOOS == "windows" {
+		kctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		winproc.HideWindow(exec.CommandContext(kctx, "taskkill", "/PID", strconv.Itoa(cmd.Process.Pid), "/T", "/F")).Run()
+	}
+	cmd.Process.Kill()
+}
+
+// Env is one runner environment on disk.
+type Env struct {
+	Hash    string             `json:"hash"`
+	Dir     string             `json:"dir"`
+	Bytes   int64              `json:"bytes"`
+	Ready   bool               `json:"ready"`
+	Marker  *config.VenvMarker `json:"marker,omitempty"`
+	Pending bool               `json:"pending,omitempty"` // a .tmp folder (being made, or a leftover)
+}
+
+// List returns the environments under root (sorted by name).
+func List(root string) []Env {
+	es, _ := os.ReadDir(root)
+	out := []Env{}
+	for _, e := range es {
+		if !e.IsDir() {
+			continue
+		}
+		dir := filepath.Join(root, e.Name())
+		v := Env{Hash: strings.TrimSuffix(e.Name(), config.VenvTmpSuffix), Dir: dir, Bytes: dirBytes(dir),
+			Pending: strings.HasSuffix(strings.ToLower(e.Name()), config.VenvTmpSuffix)}
+		if mk, err := config.ReadVenvMarker(dir); err == nil && !v.Pending {
+			v.Marker = mk
+			v.Ready = config.VenvReady(dir, mk.RequirementsSHA256)
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+func dirBytes(dir string) int64 {
+	var n int64
+	filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			if info, err := d.Info(); err == nil {
+				n += info.Size()
+			}
+		}
+		return nil
+	})
+	return n
+}

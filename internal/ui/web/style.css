@@ -173,6 +173,10 @@ p.hint { margin: 0 0 10px; }
 .check-line { font-size: 12.5px; min-height: 16px; }
 .check-line.ok { color: var(--ok); }
 .check-line.bad { color: var(--bad); }
+#s-pyenv .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
+#s-pyenv .row .hint { min-width: 0; overflow-wrap: anywhere; }
+#s-pyenv pre.code { margin-top: 8px; max-height: 180px; }
+#s-pyenv-list { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
 .measured { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); font-size: 13px; }
 .measured b { color: var(--text); font-weight: 600; }
 .usage { grid-column: 1 / -1; display: grid; gap: 10px; padding: 12px; border-radius: 10px; border: 1px solid var(--border); }

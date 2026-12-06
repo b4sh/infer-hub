@@ -19,12 +19,14 @@ import (
 	"infer-hub/internal/gpu"
 	"infer-hub/internal/ports"
 	"infer-hub/internal/proxy"
+	"infer-hub/internal/pyenv/fakepy"
 	"infer-hub/internal/supervisor"
 	"infer-hub/internal/testsrv"
 	"infer-hub/internal/tuner"
 )
 
 func TestMain(m *testing.M) {
+	fakepy.MaybeRun()
 	testsrv.MaybeRun()
 	os.Exit(m.Run())
 }

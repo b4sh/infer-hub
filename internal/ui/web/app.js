@@ -279,6 +279,7 @@ function renderStats() {
   let sub = r.profileId && s.state !== "stopped" ? profileName(r.profileId) : ""
   const since = r.readyAt || r.startedAt
   if (busy && since) sub += `${sub ? " · " : ""}up ${duration(now - Date.parse(since))}`
+  if (r.step && busy) sub = `${r.step}${sub ? " · " + sub : ""}`
   tiles.push(tile("Server", state, "", sub, { bad: s.state === "failed" }))
 
   const stepped = r.stepDowns && r.stepDowns.length
@@ -475,7 +476,93 @@ function renderChecks(setup, settings) {
   if (!settings.basaltExe) {
     $("s-basalt-check").textContent = "not set: *.basalt models are listed but cannot start"
     $("s-basalt-check").className = "check-line"
-  } else check("s-basalt-check", bc, `✓ basalt.exe${bc.version ? ` ${bc.version}` : ""}${bc.python ? ` · --python ${bc.python}` : " · Python found by Basalt"}`)
+  } else check("s-basalt-check", bc, `✓ basalt.exe${bc.version ? ` ${bc.version}` : ""} · ${pythonText(bc)}`)
+}
+
+// Which Python a Basalt start uses and where it comes from (§3.5).
+function pythonText(c) {
+  const v = c.pythonVersion ? `Python ${c.pythonVersion}` : "Python"
+  switch (c.pythonSource) {
+    case "setting":
+      return `${v} from Basalt Python: ${c.python}`
+    case "install":
+      return `${v} from the install's .venv: ${c.python}`
+    case "runner":
+      return c.pythonReady ? `${v} from the app's environment: ${c.python}` : "Python environment will be made at the first start (or with Prepare Python below)"
+  }
+  return "Python found by Basalt (no requirements.txt in the install)"
+}
+
+const fmtSize = (b) => (b >= 1 << 30 ? `${(b / (1 << 30)).toFixed(1)} GiB` : `${Math.round(b / (1 << 20))} MiB`)
+
+// The "Basalt Python environments" block of Settings: Prepare, its progress, the list.
+async function loadPyEnvs() {
+  const box = $("s-pyenv")
+  if (!S.status || !S.status.settings.basaltExe) return box.classList.add("hidden")
+  let st
+  try {
+    st = await api("GET", "/api/basalt/python")
+  } catch (e) {
+    return banner("error", `Basalt Python: ${e.message}`, { key: "pyenv" })
+  }
+  box.classList.remove("hidden")
+  // the stored setup check is from the last settings change; this answer is current
+  const bc = S.status.setup.basalt || {}
+  if (!S.formCheck && bc.ok) {
+    const live = { ...bc, python: st.path, pythonSource: st.source, pythonReady: st.ready, pythonVersion: st.version }
+    $("s-basalt-check").textContent = `✓ basalt.exe${bc.version ? ` ${bc.version}` : ""} · ${pythonText(live)}`
+  }
+  const p = st.prepare
+  const running = !!(p && p.running)
+  $("btn-py-prepare").disabled = running || st.source !== "runner" || st.ready || serverBusy()
+  $("btn-py-prepare").title = st.source !== "runner" ? "Basalt Python is set or the install has its own .venv" : st.ready ? "Already made" : ""
+  $("s-pyenv-state").textContent = running
+    ? "preparing…"
+    : p && p.error
+      ? `failed: ${p.error}`
+      : st.error || (st.source === "runner" ? (st.ready ? `ready (Python ${st.version || "?"})` : "not made yet") : "not used by this install")
+  const log = $("s-pyenv-log")
+  log.classList.toggle("hidden", !p || (!running && !p.error))
+  if (p) {
+    log.textContent = p.lines.slice(-40).join("\n")
+    log.scrollTop = log.scrollHeight
+  }
+  const rows = st.envs.map((e) =>
+    el(
+      "div",
+      { class: "row pyenv" },
+      el("span", { class: "mono", textContent: e.hash }),
+      el("span", { class: "hint", textContent: `${fmtSize(e.bytes)}${e.marker ? ` · Python ${e.marker.python_version}` : ""}${e.pending ? " · unfinished" : e.ready ? "" : " · broken"}` }),
+      e.inUse && !e.pending ? el("span", { class: "badge", textContent: "in use" }) : null,
+      el("button", {
+        class: "btn ghost icon sm",
+        type: "button",
+        title: e.inUse && !e.pending ? "Used by the current Basalt install" : "Delete this environment",
+        disabled: (e.inUse && !e.pending) || running || serverBusy(),
+        onclick: () => deletePyEnv(e.hash),
+      }, icon("x")),
+    ),
+  )
+  $("s-pyenv-list").replaceChildren(...(rows.length ? rows : [el("span", { class: "hint", textContent: "No environments yet." })]))
+}
+
+async function preparePython() {
+  try {
+    await api("POST", "/api/basalt/python/prepare", {})
+  } catch (e) {
+    banner("error", `Prepare Python: ${e.message}`, { key: "pyenv" })
+  }
+  loadPyEnvs()
+}
+
+async function deletePyEnv(hash) {
+  if (!confirm(`Delete the Python environment ${hash}? It is made again when an install needs it.`)) return
+  try {
+    await api("DELETE", `/api/basalt/python/envs/${encodeURIComponent(hash)}`)
+  } catch (e) {
+    banner("error", `Delete environment: ${e.message}`, { key: "pyenv" })
+  }
+  loadPyEnvs()
 }
 
 // The header's engine version: Basalt's while a Basalt profile runs, else ninfer-serve's.
@@ -527,6 +614,7 @@ function fillSettingsForm() {
   $("s-timeout").value = s.startupTimeoutSec
   $("s-keep").value = s.failuresKeep
   $("s-autostart").checked = s.autostartProxy
+  loadPyEnvs()
 }
 
 async function saveSettings() {
@@ -1256,6 +1344,12 @@ function connectEvents() {
       else if (e.type === "usage-error") banner("error", e.data.message, { key: "usage" })
       else if (e.type === "failure-saved") loadFailures().then(() => ($("failures-card").open = true)).catch(() => {})
       else if (e.type === "failure-error") banner("error", e.data.message)
+      else if (e.type === "python-prepare") {
+        if ($("setup-card").open) loadPyEnvs()
+        if (!e.data.done) return
+        if (e.data.error) banner("error", `Prepare Python: ${e.data.error}`, { key: "pyenv" })
+        else banner("info", "Basalt's Python environment is ready.", { key: "pyenv" })
+      }
       refreshStatusSoon()
     }
   }
@@ -2215,6 +2309,7 @@ async function init() {
   }
   $("btn-settings-save").onclick = saveSettings
   for (const id of ["s-serve", "s-models", "s-basalt", "s-basalt-python"]) $(id).addEventListener("input", checkSettingsSoon)
+  $("btn-py-prepare").addEventListener("click", preparePython)
   $("copy-url").onclick = () => navigator.clipboard.writeText($("proxy-url").textContent.split(" ")[0])
   $("log-filter").onchange = renderLog
   $("log-follow").onchange = renderLog

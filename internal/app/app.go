@@ -27,6 +27,7 @@ import (
 	"infer-hub/internal/memopts"
 	"infer-hub/internal/ports"
 	"infer-hub/internal/proxy"
+	"infer-hub/internal/pyenv"
 	"infer-hub/internal/supervisor"
 	"infer-hub/internal/tuner"
 	"infer-hub/internal/usage"
@@ -113,6 +114,11 @@ type PathCheck struct {
 	Version string `json:"version,omitempty"` // ninferServe: what --version printed
 	Models  int    `json:"models"`            // modelsDir: number of *.ninfer files
 	Python  string `json:"python,omitempty"`  // basalt: the Python passed as --python ("" = none)
+	// basalt (§3.5): where Python comes from (config.PySource*), its version, and whether a
+	// runner environment is made (false: it will be made at the first start).
+	PythonSource  string `json:"pythonSource,omitempty"`
+	PythonVersion string `json:"pythonVersion,omitempty"`
+	PythonReady   bool   `json:"pythonReady,omitempty"`
 }
 
 // Setup tells whether both paths are valid (the rest of the UI is disabled until then). Basalt
@@ -155,6 +161,9 @@ type App struct {
 	closed    bool
 	tuner     *tunerRun // current or last parameter-assistant run
 	runUsage  *RunUsage // token counters of the current or last server run
+
+	pyMaker *pyenv.Maker // Basalt's Python environments (§3.5)
+	prepare *prepareRun  // current or last Settings "Prepare Python" run
 }
 
 // New loads the settings and creates the supervisor and proxy (nothing is started).
@@ -169,6 +178,7 @@ func New(o Options) (*App, error) {
 	a := &App{opt: o, store: o.Store, settings: st, flushNow: make(chan struct{}),
 		fails: failures.NewStore(o.Store.FailuresDir(), st.FailuresKeep)}
 	a.bus.subs = map[chan Event]struct{}{}
+	a.pyMaker = &pyenv.Maker{}
 	o.Store.SetModelKinds(engine.ModelKinds())
 	a.openUsage()
 	a.sup = supervisor.New(supervisor.Options{ServeExe: st.NinferServe, Env: o.ServeEnv,
@@ -322,6 +332,7 @@ func (a *App) SetupState() Setup {
 func (a *App) checkAll(ctx context.Context, st config.Settings) Setup {
 	s := Setup{NinferServe: checkServe(ctx, st.NinferServe, a.opt.ServeEnv), ModelsDir: checkModelsDir(st.ModelsDir),
 		Basalt: checkBasalt(ctx, st, a.opt.ServeEnv)}
+	a.basaltPyCheck(ctx, st, &s.Basalt)
 	s.Ready = s.NinferServe.OK && s.ModelsDir.OK
 	return s
 }
@@ -843,6 +854,11 @@ func (a *App) Preview(p config.Profile) Preview {
 	if c.Exe == "" {
 		c.Exe = eng.ExeName()
 	}
+	if eng == engine.Basalt {
+		if py, err := a.store.ResolveBasaltPython(st); err == nil {
+			c.Python = py.Path
+		}
+	}
 	ini := a.store.LaunchPathExt(p.ID, eng.LaunchExt())
 	c.LaunchPath, c.Port = ini, st.ServerPort
 	argv := eng.Argv(c)
@@ -914,6 +930,22 @@ func (a *App) startLocked(id string) *Error {
 	req := supervisor.Request{Profile: p, ModelsDir: st.ModelsDir, IniPath: a.store.LaunchPathExt(id, eng.LaunchExt()),
 		Port: st.ServerPort, Timeout: time.Duration(st.StartupTimeoutSec) * time.Second, Version: a.opt.Version,
 		Exe: cmd.Exe, Python: cmd.Python, Engine: eng.Name()}
+	if eng == engine.Basalt {
+		py, err := a.store.ResolveBasaltPython(st)
+		if err != nil {
+			return errf(500, "", "Basalt's requirements.txt: %v", err)
+		}
+		req.Python = py.Path
+		if py.Source == config.PySourceRunner && !py.Ready {
+			req.Prepare = func(ctx context.Context, log func(string)) (string, error) {
+				err := a.pyMaker.Make(ctx, pyenv.Request{Dir: py.EnvDir, Requirements: py.Requirements, SHA256: py.SHA256}, log)
+				if err == nil {
+					a.refreshBasaltPy()
+				}
+				return py.Path, err
+			}
+		}
+	}
 	accepted := make(chan struct{})
 	a.mu.Lock()
 	a.accept = accepted
@@ -1065,6 +1097,7 @@ func (a *App) Shutdown() {
 	a.closed = true
 	a.mu.Unlock()
 	a.CancelTuner()
+	a.cancelPrepare()
 	a.stopVRAMPoller()
 	a.metrics.wg.Wait()
 	a.mu.Lock()

@@ -62,6 +62,7 @@ const (
 	KindStopped        = "stopped"         // start cancelled by Stop
 	KindCrashed        = "crashed"         // a ready server exited unexpectedly
 	KindNoOrphan       = "no-orphan"       // KillOrphan found nothing it may kill
+	KindPrepare        = "prepare"         // Request.Prepare failed (Basalt's Python environment)
 )
 
 // Error is a supervisor failure with a machine-readable kind.
@@ -91,6 +92,7 @@ const (
 	EvStepDown = "step-down"    // StepDown
 	EvReady    = "ready"        // URL, Context
 	EvExit     = "exit"         // PID, Code
+	EvStep     = "step"         // Line = Run.Step ("" when the step ended)
 )
 
 type Event struct {
@@ -129,7 +131,14 @@ type Request struct {
 	Python string
 	// Engine names the engine ("ninfer", "basalt") for Run.Engine (the UI's Monitor).
 	Engine string
+	// Prepare, when set, runs before the first attempt (state starting, Run.Step = PrepareStep)
+	// and returns the Python to use instead of Python. Its lines go to the log like server
+	// output; Stop cancels its context. Its time does not count against Timeout.
+	Prepare func(ctx context.Context, log func(string)) (python string, err error)
 }
+
+// PrepareStep is Run.Step while Request.Prepare runs.
+const PrepareStep = "preparing Python"
 
 // Result of a successful start.
 type Result struct {
@@ -147,6 +156,7 @@ type Run struct {
 	IniPath        string     `json:"iniPath"`
 	Argv           []string   `json:"argv,omitempty"`
 	StartedAt      time.Time  `json:"startedAt"`
+	Step           string     `json:"step,omitempty"` // PrepareStep while Request.Prepare runs
 	ReadyAt        *time.Time `json:"readyAt,omitempty"`
 	URL            string     `json:"url,omitempty"`
 	Context        int        `json:"context"`
@@ -425,6 +435,13 @@ func (s *Supervisor) startAttempts(req Request, quit <-chan struct{}) (*Result, 
 		}
 		return nil, nil, e
 	}
+	if req.Prepare != nil {
+		py, err := s.prepare(req.Prepare, quit)
+		if err != nil {
+			return nil, nil, err
+		}
+		req.Python = py
+	}
 	timeout := req.Timeout
 	if timeout <= 0 {
 		timeout = DefaultTimeout
@@ -490,6 +507,44 @@ func (s *Supervisor) startAttempts(req Request, quit <-chan struct{}) (*Result, 
 		}
 		return nil, nil, err
 	}
+}
+
+// prepare runs Request.Prepare with Run.Step set; quit cancels it (KindStopped).
+func (s *Supervisor) prepare(f func(context.Context, func(string)) (string, error), quit <-chan struct{}) (string, *Error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		select {
+		case <-quit:
+			cancel()
+		case <-stop:
+		}
+	}()
+	s.mu.Lock()
+	s.run.Step = PrepareStep
+	s.mu.Unlock()
+	s.emit(Event{Type: EvStep, Line: PrepareStep})
+	py, err := f(ctx, func(line string) {
+		s.mu.Lock()
+		s.addLog(line)
+		s.mu.Unlock()
+		s.emit(Event{Type: EvLog, Line: line})
+	})
+	s.mu.Lock()
+	s.run.Step = ""
+	s.mu.Unlock()
+	s.emit(Event{Type: EvStep})
+	select {
+	case <-quit:
+		return "", &Error{Kind: KindStopped, Message: "start cancelled"}
+	default:
+	}
+	if err != nil {
+		return "", &Error{Kind: KindPrepare, Message: err.Error()}
+	}
+	return py, nil
 }
 
 // proc is one spawned server process.

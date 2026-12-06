@@ -207,8 +207,8 @@ type Config struct {
 	ModelsDir string
 	// TempBase holds the per-run probe folders (tuner-<random>\); "" = DefaultTempBase().
 	// The run's folder is removed when Run returns.
-	TempBase string
-	Env      []string // ninfer-serve environment (nil = inherit)
+	TempBase  string
+	Env       []string      // ninfer-serve environment (nil = inherit)
 	Timeout   time.Duration // per probe; 0 = supervisor.DefaultTimeout
 	Version   string
 	KillGrace time.Duration
@@ -345,7 +345,7 @@ func Run(ctx context.Context, cfg Config, p config.Profile, opts Options) (*Resu
 		return t.fail(KindProbeFailed, "cannot make the probe folder: "+err.Error())
 	}
 	defer func() {
-		os.RemoveAll(dir) // a locked leftover is removed by RemoveLeftovers at the next app start
+		os.RemoveAll(dir)  // a locked leftover is removed by RemoveLeftovers at the next app start
 		os.Remove(baseDir) // only when empty
 	}()
 	t.dir = dir

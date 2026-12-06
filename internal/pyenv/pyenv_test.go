@@ -1,0 +1,257 @@
+package pyenv
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"infer-hub/internal/config"
+	"infer-hub/internal/pyenv/fakepy"
+)
+
+func TestMain(m *testing.M) {
+	fakepy.MaybeRun()
+	os.Exit(m.Run())
+}
+
+func TestParsePyList(t *testing.T) {
+	for _, c := range []struct {
+		out, path string
+		minor     int
+		ok        bool
+	}{
+		{" -V:3.13 *        C:\\Users\\x\\Python313\\python.exe\r\n", `C:\Users\x\Python313\python.exe`, 13, true},
+		{" -V:3.12 *        C:\\P\\Python312\\python.exe\n -V:3.13          C:\\Program Files\\Python313\\python.exe\n", `C:\Program Files\Python313\python.exe`, 13, true},
+		{" -3.11-64        C:\\Old\\python.exe\n -3.11-64 *      C:\\Def\\python.exe\n", `C:\Def\python.exe`, 11, true},
+		{" -V:3.9 *         C:\\P39\\python.exe\n", "", -1, false},
+		{" -V:3.13 *        C:\\a\\python.exe\n -V:2.7  C:\\p27\\python.exe\n -V:Astral/CPython3.14 C:\\u\\python.exe\n", `C:\a\python.exe`, 13, true},
+		{"No installed Pythons found!\n", "", -1, false},
+	} {
+		path, minor, ok := ParsePyList(c.out)
+		if path != c.path || minor != c.minor || ok != c.ok {
+			t.Errorf("%q: %q %d %v", c.out, path, minor, ok)
+		}
+	}
+}
+
+func TestParseVersion(t *testing.T) {
+	for _, c := range []struct {
+		out, v string
+		ok     bool
+	}{{"Python 3.13.14\r\n", "3.13.14", true}, {"Python 3.10.0", "3.10.0", true}, {"Python 3.9.19", "3.9.19", false},
+		{"Python was not found; run without arguments to install from the Microsoft Store", "", false}, {"", "", false}} {
+		if v, ok := ParseVersion(c.out); v != c.v || ok != c.ok {
+			t.Errorf("%q: %q %v", c.out, v, ok)
+		}
+	}
+}
+
+type fx struct {
+	dir, py, python string
+	pipLog          string
+}
+
+// newFx installs a fake py.exe and python.exe; kv are FAKE_* settings.
+func newFx(t *testing.T) *fx {
+	t.Helper()
+	dir := t.TempDir()
+	f := &fx{dir: dir, pipLog: filepath.Join(dir, "pip.log")}
+	var err error
+	if f.py, err = fakepy.Install(filepath.Join(dir, "launcher", "py.exe")); err != nil {
+		t.Fatal(err)
+	}
+	if f.python, err = fakepy.Install(filepath.Join(dir, "Python 313", "python.exe")); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func (f *fx) env(kv ...string) []string {
+	return fakepy.Env(append([]string{"FAKE_PY_SELF=" + f.python, "FAKE_PIP_LOG=" + f.pipLog}, kv...)...)
+}
+
+func TestFinder(t *testing.T) {
+	f := newFx(t)
+	ctx := context.Background()
+	missing := filepath.Join(f.dir, "missing.exe")
+	b, err := Finder{Env: f.env(), PyLaunch: f.py, Python: missing}.Find(ctx)
+	if err != nil || b.Path != f.python || b.Version != "3.13.1" || b.From != "py" {
+		t.Fatalf("py: %+v %v", b, err)
+	}
+	// no py launcher: python.exe on PATH
+	b, err = Finder{Env: f.env(), PyLaunch: missing, Python: f.python}.Find(ctx)
+	if err != nil || b.From != "PATH" || b.Path != f.python {
+		t.Fatalf("PATH: %+v %v", b, err)
+	}
+	// the launcher lists nothing usable: python.exe
+	b, err = Finder{Env: f.env("FAKE_PY_LIST=none"), PyLaunch: f.py, Python: f.python}.Find(ctx)
+	if err != nil || b.From != "PATH" {
+		t.Fatalf("none listed: %+v %v", b, err)
+	}
+	// too old everywhere, or nothing at all
+	if _, err := (Finder{Env: f.env("FAKE_PY_VERSION=3.9.7"), PyLaunch: f.py, Python: f.python}).Find(ctx); !errors.Is(err, ErrNoPython) {
+		t.Fatalf("too old: %v", err)
+	}
+	if _, err := (Finder{Env: f.env(), PyLaunch: missing, Python: missing}).Find(ctx); !errors.Is(err, ErrNoPython) {
+		t.Fatalf("missing: %v", err)
+	}
+}
+
+func (f *fx) maker(kv ...string) (*Maker, Request) {
+	env := f.env(kv...)
+	req := filepath.Join(f.dir, "requirements.txt")
+	os.WriteFile(req, []byte("jinja2==3.1.6\n"), 0o644)
+	sha, _ := config.RequirementsSHA256(req)
+	return &Maker{Finder: Finder{Env: env, PyLaunch: f.py, Python: filepath.Join(f.dir, "missing.exe")}, Env: env},
+		Request{Dir: filepath.Join(f.dir, "cfg", "basalt-venv", config.VenvHash(sha)), Requirements: req, SHA256: sha}
+}
+
+func (f *fx) pipRuns() int {
+	b, _ := os.ReadFile(f.pipLog)
+	return strings.Count(string(b), "\n")
+}
+
+type lines struct {
+	mu sync.Mutex
+	l  []string
+}
+
+func (l *lines) add(s string) { l.mu.Lock(); l.l = append(l.l, s); l.mu.Unlock() }
+func (l *lines) has(sub string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, x := range l.l {
+		if strings.Contains(x, sub) {
+			return true
+		}
+	}
+	return false
+}
+
+func noTmp(t *testing.T, r Request) {
+	t.Helper()
+	if _, err := os.Stat(r.Dir + config.VenvTmpSuffix); !os.IsNotExist(err) {
+		t.Fatalf(".tmp left: %v", err)
+	}
+}
+
+func TestMakeSuccessAndLeftoverTmp(t *testing.T) {
+	f := newFx(t)
+	m, r := f.maker()
+	os.MkdirAll(r.Dir+config.VenvTmpSuffix, 0o755)
+	os.WriteFile(filepath.Join(r.Dir+config.VenvTmpSuffix, "junk"), []byte("x"), 0o644)
+	var l lines
+	if err := m.Make(context.Background(), r, l.add); err != nil {
+		t.Fatal(err)
+	}
+	if !config.VenvReady(r.Dir, r.SHA256) || !l.has("Successfully installed") || !l.has("Python 3.13.1 from py") {
+		t.Fatalf("ready %v, lines %v", config.VenvReady(r.Dir, r.SHA256), l.l)
+	}
+	mk, _ := config.ReadVenvMarker(r.Dir)
+	if mk.Python != f.python || mk.PythonVersion != "3.13.1" || mk.RequirementsSHA256 != r.SHA256 {
+		t.Fatalf("marker %+v", mk)
+	}
+	noTmp(t, r)
+	b, _ := os.ReadFile(f.pipLog)
+	if !strings.Contains(string(b), "-m pip install --disable-pip-version-check --no-input -r "+r.Requirements) {
+		t.Fatalf("pip args %q", b)
+	}
+	// ready: no second run
+	if err := m.Make(context.Background(), r, nil); err != nil || f.pipRuns() != 1 {
+		t.Fatalf("%v, pip runs %d", err, f.pipRuns())
+	}
+	envs := List(filepath.Dir(r.Dir))
+	if len(envs) != 1 || !envs[0].Ready || envs[0].Hash != config.VenvHash(r.SHA256) || envs[0].Bytes == 0 {
+		t.Fatalf("list %+v", envs)
+	}
+}
+
+func TestMakePipFailure(t *testing.T) {
+	f := newFx(t)
+	m, r := f.maker("FAKE_PIP_EXIT=1")
+	err := m.Make(context.Background(), r, nil)
+	if err == nil || !strings.Contains(err.Error(), "ERROR: No matching distribution found for jinja2==3.1.6") {
+		t.Fatalf("err %v", err)
+	}
+	if _, err := os.Stat(r.Dir); !os.IsNotExist(err) {
+		t.Fatal("environment made")
+	}
+	noTmp(t, r)
+}
+
+func TestMakeNoPython(t *testing.T) {
+	f := newFx(t)
+	m, r := f.maker("FAKE_PY_VERSION=3.8.10")
+	if err := m.Make(context.Background(), r, nil); !errors.Is(err, ErrNoPython) {
+		t.Fatalf("err %v", err)
+	}
+	noTmp(t, r)
+}
+
+func TestMakeCancelMidPip(t *testing.T) {
+	f := newFx(t)
+	m, r := f.maker("FAKE_PIP_SLEEP_MS=20000")
+	ctx, cancel := context.WithCancel(context.Background())
+	var l lines
+	errc := make(chan error, 1)
+	go func() { errc <- m.Make(ctx, r, l.add) }()
+	deadline := time.Now().Add(15 * time.Second)
+	for !l.has("Downloading") {
+		if time.Now().After(deadline) {
+			t.Fatal("pip did not start")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t0 := time.Now()
+	cancel()
+	select {
+	case err := <-errc:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("cancel did not stop pip")
+	}
+	if d := time.Since(t0); d > 5*time.Second {
+		t.Fatalf("cancel took %s", d)
+	}
+	noTmp(t, r)
+}
+
+func TestMakePipTimeout(t *testing.T) {
+	f := newFx(t)
+	m, r := f.maker("FAKE_PIP_SLEEP_MS=20000")
+	m.PipTimeout = 500 * time.Millisecond
+	if err := m.Make(context.Background(), r, nil); err == nil || !strings.Contains(err.Error(), "no result after 500ms") {
+		t.Fatalf("err %v", err)
+	}
+	noTmp(t, r)
+}
+
+func TestMakeTwoCallers(t *testing.T) {
+	f := newFx(t)
+	m, r := f.maker("FAKE_PIP_SLEEP_MS=1500")
+	var l1, l2 lines
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	wg.Add(1)
+	go func() { defer wg.Done(); errs[0] = m.Make(context.Background(), r, l1.add) }()
+	deadline := time.Now().Add(15 * time.Second)
+	for !l1.has("Downloading") {
+		if time.Now().After(deadline) {
+			t.Fatal("pip did not start")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	wg.Add(1)
+	go func() { defer wg.Done(); errs[1] = m.Make(context.Background(), r, l2.add) }()
+	wg.Wait()
+	if errs[0] != nil || errs[1] != nil || f.pipRuns() != 1 || !l2.has("Successfully installed") {
+		t.Fatalf("errs %v, pip runs %d, second caller lines %v", errs, f.pipRuns(), l2.l)
+	}
+}

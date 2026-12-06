@@ -425,3 +425,58 @@ func TestLogRing(t *testing.T) {
 }
 
 var regexpListening = regexp.MustCompile(`listening on`)
+
+// Request.Prepare (Stage 22.5): runs before the first attempt with Run.Step set, its lines go
+// to the log, its time does not count against the timeout, its error fails the start, Stop
+// cancels it.
+func TestPrepare(t *testing.T) {
+	e := setup(t, 16384)
+	e.req.Timeout = 2 * time.Second
+	var sawStep string
+	e.req.Prepare = func(ctx context.Context, log func(string)) (string, error) {
+		sawStep = e.sup.Status().Run.Step
+		log("Collecting jinja2")
+		time.Sleep(2500 * time.Millisecond) // longer than Timeout
+		return `C:\venv\Scripts\python.exe`, nil
+	}
+	if _, err := e.sup.Start(e.req); err != nil {
+		t.Fatal(err)
+	}
+	st := e.sup.Status()
+	if sawStep != PrepareStep || st.Run.Step != "" || !slices.Contains(e.sup.LogTail(-1), "Collecting jinja2") || e.ev.count(EvStep) != 2 {
+		t.Fatalf("step %q, run %+v, steps %d", sawStep, st.Run, e.ev.count(EvStep))
+	}
+	e.sup.Stop()
+
+	e = setup(t, 16384)
+	e.req.Prepare = func(context.Context, func(string)) (string, error) {
+		return "", errors.New("ERROR: No matching distribution found for numpy==2.5.3")
+	}
+	_, err := e.sup.Start(e.req)
+	if kind(t, err) != KindPrepare || !strings.Contains(err.Error(), "No matching distribution") {
+		t.Fatal(err)
+	}
+	if st := e.sup.Status(); st.State != Failed || st.LastError.Kind != KindPrepare || e.ev.count(EvSpawn) != 0 {
+		t.Fatalf("%+v", st)
+	}
+
+	e = setup(t, 16384)
+	started, cancelled := make(chan struct{}), make(chan struct{})
+	e.req.Prepare = func(ctx context.Context, _ func(string)) (string, error) {
+		close(started)
+		<-ctx.Done()
+		close(cancelled)
+		return "", ctx.Err()
+	}
+	errc := make(chan error, 1)
+	go func() { _, err := e.sup.Start(e.req); errc <- err }()
+	<-started
+	e.sup.Stop()
+	if err := <-errc; kind(t, err) != KindStopped {
+		t.Fatal(err)
+	}
+	<-cancelled
+	if st := e.sup.Status(); st.State != Stopped || st.LastError != nil || e.ev.count(EvSpawn) != 0 {
+		t.Fatalf("%+v", st)
+	}
+}
