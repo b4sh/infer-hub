@@ -1,0 +1,125 @@
+// Package engine is the inference engines the runner starts (§3.4). The engine follows from the
+// model file's extension. ninfer is the first implementation; its code stays in its own packages
+// (memopts, launch, logparse) and this package puts it behind the Engine interface.
+package engine
+
+import (
+	"path/filepath"
+	"strings"
+
+	"infer-hub/internal/config"
+	"infer-hub/internal/launch"
+	"infer-hub/internal/logparse"
+	"infer-hub/internal/memopts"
+)
+
+// Engine is what the runner needs from one inference engine.
+type Engine interface {
+	// ModelExt, ScanDir, ApplyDefaults: the model scan and default profiles.
+	config.ModelKind
+
+	// Name is the engine id ("ninfer").
+	Name() string
+	// ExeName is the server executable's file name ("ninfer-serve.exe").
+	ExeName() string
+
+	// Family is the model family of a model file (resolved path); "" when unknown.
+	Family(modelPath string) string
+	// Catalog is the option catalog for a family (§3.1).
+	Catalog(family string) []memopts.Entry
+
+	// Validate checks a profile's own fields and its options for this engine; option problems
+	// come as *launch.Error.
+	Validate(p *config.Profile, modelsDir string) error
+	// LaunchExt is the launch file's extension (".ini").
+	LaunchExt() string
+	// Build renders the launch file (Launch.Ini is its text); Write also writes it atomically.
+	Build(in launch.Input) (*launch.Launch, error)
+	Write(in launch.Input, path string) (*launch.Launch, error)
+	// Command is the server exe and Python from the settings (Exe "" = not set).
+	Command(st config.Settings) Cmd
+	// Argv is the command line for a launch file and port (argv[0] = c.Exe).
+	Argv(c Cmd) []string
+	// Dir is the server's working directory for its exe.
+	Dir(exe string) string
+	// Env is the server's environment from the runner's (nil = inherit).
+	Env(base []string) []string
+
+	// Parse reads one server output line; nil when the line carries nothing.
+	Parse(line string) *logparse.Event
+	// HealthPath is polled while starting; a 200 whose JSON body has no `"loaded": false` means
+	// ready ("" = ready only from the log).
+	HealthPath() string
+	// ToolMarker starts raw tool-call markup returned as text (the proxy looks for it).
+	ToolMarker() string
+	// LogsToolCalls: the "done" line counts tool calls (ninfer); otherwise the proxy counts
+	// them from the responses (Basalt logs `end=stop` for a tool-call answer, §3.4).
+	LogsToolCalls() bool
+}
+
+// Cmd is what the command line is made of.
+type Cmd struct {
+	Exe        string
+	LaunchPath string
+	Port       int
+	Python     string // Basalt's --python ("" = none)
+}
+
+// Ninfer is the ninfer engine (ninfer-serve).
+var Ninfer Engine = ninfer{}
+
+var all = []Engine{Ninfer, Basalt}
+
+// All lists the engines.
+func All() []Engine { return append([]Engine(nil), all...) }
+
+// ModelKinds are the engines' model kinds, for config.Store.SetModelKinds.
+func ModelKinds() []config.ModelKind {
+	out := make([]config.ModelKind, len(all))
+	for i, e := range all {
+		out[i] = e
+	}
+	return out
+}
+
+// ByName returns the engine with that name, or nil.
+func ByName(name string) Engine {
+	for _, e := range all {
+		if e.Name() == name {
+			return e
+		}
+	}
+	return nil
+}
+
+// ByExt returns the engine whose model files have extension ext (".ninfer"), or nil.
+func ByExt(ext string) Engine {
+	for _, e := range all {
+		if strings.EqualFold(ext, e.ModelExt()) {
+			return e
+		}
+	}
+	return nil
+}
+
+// ByLaunchExt returns the engine whose launch files have extension ext (".json"), or nil.
+func ByLaunchExt(ext string) Engine {
+	for _, e := range all {
+		if strings.EqualFold(ext, e.LaunchExt()) {
+			return e
+		}
+	}
+	return nil
+}
+
+// ForModel is the engine of a model file by its extension; ninfer when no engine claims it
+// (a profile always ran on ninfer before Stage 21).
+func ForModel(model string) Engine {
+	if e := ByExt(filepath.Ext(model)); e != nil {
+		return e
+	}
+	return Ninfer
+}
+
+// ForProfile is ForModel for a profile's model.
+func ForProfile(p *config.Profile) Engine { return ForModel(p.Model) }

@@ -1,0 +1,47 @@
+ninfer-serve: CUDA 13 backend
+2026-12-02 09:25:33.799  INFO  build 2026-12-01.4+7c55530 (nvcc 13.4.92, 75 80 86 89 120a)
+2026-12-02 09:25:33.804  INFO  starting engine
+2026-12-02 09:25:34.070  INFO  engine | device profile nvidia-geforce-rtx-5070-ti-sm120: 160 routed keys (built in: RTX 5070 Ti at 300 W, 2026-11-23; MoE vector columns at 300 W, 2026-11-24; ternary small-T 33-64 columns at 300 W, 2026-11-28)
+2026-12-02 09:25:34.566  INFO  loading weights | 11.1 GiB
+2026-12-02 09:25:38.465  INFO  weights ready | 11.1 GiB | 3.9s | 2.85 GiB/s
+2026-12-02 09:25:38.930  INFO  CUDA graphs ready | 322 ms
+2026-12-02 09:25:38.930  INFO  engine | Inkling 2: 1 sequence(s), prompt chunks of 512 tokens, mxfp8 KV 2158 MiB, workspace 407 MiB
+2026-12-02 09:25:38.930  INFO  engine | Inkling 2: DSpark drafter, 3 layers over a block of 8, up to 3 drafts a round for one decoding request; its contexts 0.6 MiB
+2026-12-02 09:25:39.279  INFO  engine ready | Inkling-2-Mini-GSQ-RCO-IQ3_S | total 5.5s | weights 11.1 GiB | CUDA sync auto | driver WDDM, hardware-accelerated GPU scheduling on
+2026-12-02 09:25:39.279  INFO  capacity | KV 86,016 tokens, mxfp8, explicit | pages 0/0 | runtime 2.50 GiB | free 478.8 MiB
+2026-12-02 09:25:39.279  INFO  context cache | host images 8.00 GiB | disk tier off | prefix cache file off | slots 1
+2026-12-02 09:25:39.334  INFO  listening on http://127.0.0.1:8091 | model inkling-2-mini | auth disabled
+2026-12-02 09:25:39.334  INFO  api base http://127.0.0.1:8091/v1
+2026-12-02 09:25:40.101  INFO  req#1 started | openai-chat non-stream | 1 message | max output 2,000 | thinking template default | tools 1
+2026-12-02 09:25:42.880  INFO  req#1 done | openai-chat | tool calls 1 | prompt 204 | output 424 | cache 0 (0.0%) | TTFT 176 ms | total 2.8s | prefill 1.16k tok/s | decode 162.5 tok/s | dspark accepted 112/248 (45.2%)
+2026-12-02 09:25:42.926  INFO  req#2 started | openai-chat non-stream | 1 message | max output 2,000 | thinking template default | tools 1
+2026-12-02 09:25:44.345  INFO  throughput | 5.0s | prefill 40.9 tok/s (205 tok) | decode 126.3 tok/s (633 tok) | running 1 (decode-ready 1) | batch 1.00 | host 0.0% (0 us)
+2026-12-02 09:25:46.102  INFO  req#2 done | openai-chat | tool calls 1 | prompt 204 | output 481 | cache 203 (99.5%, turn closure) | TTFT 15.5 ms | total 3.2s | prefill 70.5 tok/s | decode 151.9 tok/s | dspark accepted 116/345 (33.6%)
+2026-12-02 09:25:46.155  INFO  req#3 started | openai-chat non-stream | 1 message | max output 2,000 | thinking template default | tools 1
+2026-12-02 09:25:49.151  INFO  req#3 done | openai-chat | tool calls 1 | prompt 204 | output 475 | cache 203 (99.5%, turn closure) | TTFT 16.0 ms | total 3.0s | prefill 69.9 tok/s | decode 159.0 tok/s | dspark accepted 161/371 (43.4%)
+2026-12-02 09:25:49.203  INFO  req#4 started | openai-chat non-stream | 1 message | max output 2,000 | thinking template default | tools 1
+2026-12-02 09:25:49.348  INFO  throughput | 5.0s | prefill 0.4 tok/s (2 tok) | decode 153.3 tok/s (767 tok) | running 1 (decode-ready 1) | batch 1.00 | host 0.0% (0 us)
+2026-12-02 09:25:51.574  INFO  req#4 done | openai-chat | tool calls 1 | prompt 204 | output 354 | cache 203 (99.5%, turn closure) | TTFT 15.3 ms | total 2.4s | prefill 71.8 tok/s | decode 149.8 tok/s | dspark accepted 66/165 (40.0%)
+2026-12-02 09:25:51.630  INFO  req#5 started | openai-chat non-stream | 1 message | max output 2,000 | thinking template default | tools 1
+2026-12-02 09:25:54.191  INFO  req#5 done | openai-chat | tool calls 1 | prompt 204 | output 389 | cache 203 (99.5%, turn closure) | TTFT 15.3 ms | total 2.6s | prefill 71.8 tok/s | decode 152.4 tok/s | dspark accepted 87/211 (41.2%)
+2026-12-02 09:25:54.242  INFO  req#6 started | openai-chat non-stream | 1 message | max output 2,000 | thinking template default | tools 1
+2026-12-02 09:25:54.341  INFO  throughput | 5.0s | prefill 0.4 tok/s (2 tok) | decode 147.6 tok/s (737 tok) | running 1 (decode-ready 1) | batch 1.00 | host 0.0% (0 us)
+2026-12-02 09:25:56.909  INFO  req#6 done | openai-chat | stop token | prompt 204 | output 426 | cache 203 (99.5%, turn closure) | TTFT 15.3 ms | total 2.7s | prefill 71.2 tok/s | decode 160.3 tok/s | dspark accepted 112/233 (48.1%)
+2026-12-02 09:25:56.909  WARN  req#6 tool markup returned as text | malformed structure
+2026-12-02 09:25:56.976  INFO  req#7 started | openai-chat stream | 1 message | max output 2,000 | thinking template default | tools 1
+2026-12-02 09:25:59.337  INFO  throughput | 5.0s | prefill 0.2 tok/s (1 tok) | decode 155.9 tok/s (779 tok) | running 1 (decode-ready 1) | batch 1.00 | host 0.0% (0 us)
+2026-12-02 09:25:59.606  INFO  req#7 done | openai-chat | stop token | prompt 204 | output 430 | cache 203 (99.5%, turn closure) | TTFT 15.1 ms | total 2.6s | prefill 71.9 tok/s | decode 164.0 tok/s | dspark accepted 128/253 (50.6%)
+2026-12-02 09:25:59.660  INFO  req#8 started | openai-chat stream | 1 message | max output 2,000 | thinking template default | tools 1
+2026-12-02 09:26:02.105  INFO  req#8 done | openai-chat | tool calls 1 | prompt 204 | output 381 | cache 203 (99.5%, turn closure) | TTFT 15.4 ms | total 2.4s | prefill 68.7 tok/s | decode 156.4 tok/s | dspark accepted 113/248 (45.6%)
+2026-12-02 09:26:02.162  INFO  req#9 started | openai-chat stream | 1 message | max output 2,000 | thinking template default | tools 1
+2026-12-02 09:26:04.351  INFO  throughput | 5.0s | prefill 0.4 tok/s (2 tok) | decode 153.4 tok/s (769 tok) | running 1 (decode-ready 1) | batch 1.00 | host 0.0% (0 us)
+2026-12-02 09:26:06.132  INFO  req#9 done | openai-chat | tool calls 1 | prompt 204 | output 603 | cache 203 (99.5%, turn closure) | TTFT 15.2 ms | total 4.0s | prefill 72.0 tok/s | decode 152.2 tok/s | dspark accepted 93/223 (41.7%)
+2026-12-02 09:26:06.183  INFO  req#10 started | openai-chat stream | 1 message | max output 2,000 | thinking template default | tools 1
+2026-12-02 09:26:09.339  INFO  throughput | 5.0s | prefill 0.2 tok/s (1 tok) | decode 151.4 tok/s (755 tok) | running 1 (decode-ready 1) | batch 1.00 | host 0.0% (0 us)
+2026-12-02 09:26:10.044  INFO  req#10 done | openai-chat | tool calls 1 | prompt 204 | output 598 | cache 203 (99.5%, turn closure) | TTFT 15.5 ms | total 3.9s | prefill 72.6 tok/s | decode 155.2 tok/s | dspark accepted 154/357 (43.1%)
+2026-12-02 09:26:10.097  INFO  req#11 started | openai-chat stream | 1 message | max output 2,000 | thinking template default | tools 1
+2026-12-02 09:26:12.662  INFO  req#11 done | openai-chat | tool calls 1 | prompt 204 | output 419 | cache 203 (99.5%, turn closure) | TTFT 14.8 ms | total 2.6s | prefill 73.3 tok/s | decode 163.9 tok/s | dspark accepted 99/177 (55.9%)
+2026-12-02 09:26:12.708  INFO  req#12 started | openai-chat stream | 1 message | max output 2,000 | thinking template default | tools 1
+2026-12-02 09:26:14.347  INFO  throughput | 5.0s | prefill 0.4 tok/s (2 tok) | decode 159.1 tok/s (797 tok) | running 1 (decode-ready 1) | batch 1.00 | host 0.0% (0 us)
+2026-12-02 09:26:16.430  INFO  req#12 done | openai-chat | tool calls 1 | prompt 204 | output 569 | cache 203 (99.5%, turn closure) | TTFT 15.1 ms | total 3.7s | prefill 71.5 tok/s | decode 153.2 tok/s | dspark accepted 142/319 (44.5%)
+2026-12-02 09:26:19.337  INFO  throughput | 5.0s | decode 62.5 tok/s (312 tok) | running 0 | batch 1.00 | host 0.0% (0 us)

@@ -1,0 +1,48 @@
+package engine
+
+import (
+	"path/filepath"
+
+	"infer-hub/internal/config"
+	"infer-hub/internal/launch"
+	"infer-hub/internal/logparse"
+	"infer-hub/internal/memopts"
+	"infer-hub/internal/proxy"
+)
+
+// ninfer: ini launch file, ninfer-serve --config ini --host --port, its log format (§3).
+type ninfer struct{ config.NinferModels }
+
+func (ninfer) Name() string    { return "ninfer" }
+func (ninfer) ExeName() string { return "ninfer-serve.exe" }
+
+func (ninfer) Family(modelPath string) string        { return memopts.Family(modelPath) }
+func (ninfer) Catalog(family string) []memopts.Entry { return memopts.For(family) }
+
+func (ninfer) Validate(p *config.Profile, modelsDir string) error {
+	return launch.Validate(p, modelsDir)
+}
+
+func (ninfer) LaunchExt() string { return ".ini" }
+
+func (ninfer) Build(in launch.Input) (*launch.Launch, error) { return launch.Build(in) }
+
+func (ninfer) Write(in launch.Input, path string) (*launch.Launch, error) {
+	return launch.Write(in, path)
+}
+
+func (ninfer) Command(st config.Settings) Cmd { return Cmd{Exe: st.NinferServe} }
+
+func (ninfer) Argv(c Cmd) []string { return launch.Argv(c.Exe, c.LaunchPath, c.Port) }
+
+// Dir: ninfer-serve runs in its own directory.
+func (ninfer) Dir(exe string) string { return filepath.Dir(exe) }
+
+func (ninfer) Env(base []string) []string { return base }
+
+func (ninfer) Parse(line string) *logparse.Event { return logparse.Parse(line) }
+
+func (ninfer) HealthPath() string { return "" }
+
+func (ninfer) ToolMarker() string  { return proxy.Marker }
+func (ninfer) LogsToolCalls() bool { return true }

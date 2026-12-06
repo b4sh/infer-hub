@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Infer Hub</title>
+  <link rel="icon" href="favicon.png" type="image/png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <svg class="sprite" aria-hidden="true">
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5v14l11-7z"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
+    <symbol id="i-restart" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 2.8 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.6l-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9z"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="i-gauge" viewBox="0 0 24 24"><path d="m12 14 4-4"/><path d="M3.3 19a10 10 0 1 1 17.4 0"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+    <symbol id="i-clip" viewBox="0 0 24 24"><path d="m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/></symbol>
+  </svg>
+
+  <header class="topbar">
+    <div class="brand">Infer Hub <small id="version"></small></div>
+    <div class="state" id="state" data-s="stopped" title="">
+      <span class="dot"></span><b id="state-pill">…</b><span class="muted" id="state-detail"></span>
+    </div>
+    <div class="endpoint">
+      <span>Client URL</span>
+      <code id="proxy-url">…</code>
+      <button id="copy-url" class="btn ghost icon sm" title="Copy"><svg class="i"><use href="#i-copy"/></svg></button>
+      <span id="ninfer-version" class="faint"></span>
+    </div>
+    <div class="spacer"></div>
+    <div class="run-actions" id="run-actions">
+      <button id="btn-restart" class="btn sm"><svg class="i"><use href="#i-restart"/></svg>Restart</button>
+      <button id="btn-stop" class="btn sm danger"><svg class="i"><use href="#i-stop"/></svg>Stop</button>
+    </div>
+    <button id="btn-theme" class="btn ghost icon" title="Light / dark"><svg class="i"><use href="#i-moon"/></svg></button>
+    <button id="btn-settings" class="btn ghost icon" title="Settings"><svg class="i"><use href="#i-gear"/></svg></button>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab" role="tab" id="tab-btn-profiles" data-tab="profiles" aria-selected="true">Profiles</button>
+    <button class="tab" role="tab" id="tab-btn-monitor" data-tab="monitor" aria-selected="false"><span class="live hidden" id="tab-live"></span>Monitor <span class="count hidden" id="tab-count"></span></button>
+    <button class="tab" role="tab" id="tab-btn-chat" data-tab="chat" aria-selected="false">Chat</button>
+  </nav>
+
+  <div id="banners" class="banners"></div>
+
+  <!-- ================= PROFILES ================= -->
+  <main id="tab-profiles" class="tabpage">
+    <div class="profiles" id="layout">
+      <aside>
+        <div class="list-tools">
+          <label class="search"><svg class="i"><use href="#i-search"/></svg><input id="p-filter" type="text" placeholder="Filter profiles" spellcheck="false"></label>
+          <button id="btn-new" class="btn primary"><svg class="i"><use href="#i-plus"/></svg>New</button>
+        </div>
+        <div id="profile-list" class="plist"></div>
+      </aside>
+
+      <section class="card detail" id="editor-card">
+        <div class="detail-head">
+          <h2 id="editor-title">Profile</h2>
+          <span id="editor-source" class="badge"></span>
+          <span id="editor-engine" class="badge engine"></span>
+          <span id="dirty" class="badge warn hidden">unsaved</span>
+          <div class="spacer"></div>
+          <label class="switch"><input type="checkbox" id="adv-toggle"><span class="track"></span><span>Advanced</span></label>
+          <div class="menu-wrap">
+            <button id="btn-menu" class="btn ghost icon" title="Duplicate, delete"><svg class="i"><use href="#i-more"/></svg></button>
+            <div class="menu hidden" id="profile-menu">
+              <button id="btn-dup">Duplicate</button>
+              <button id="btn-del" class="danger">Delete</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="form">
+          <div class="field">
+            <label for="f-name">Name</label>
+            <input id="f-name" class="input" type="text">
+          </div>
+          <div class="field">
+            <label for="f-model">Model</label>
+            <select id="f-model"></select>
+            <span class="hint">Model file used by this profile.</span>
+          </div>
+          <div class="field">
+            <label for="f-max-context">Context</label>
+            <div class="input-row">
+              <input id="f-max-context" class="input mono narrow" type="text" inputmode="numeric" placeholder="default" spellcheck="false">
+              <div class="chips" id="ctx-chips">
+                <button type="button" class="chip" data-ctx="16384">16k</button>
+                <button type="button" class="chip" data-ctx="32768">32k</button>
+                <button type="button" class="chip" data-ctx="65536">64k</button>
+                <button type="button" class="chip" data-ctx="131072">128k</button>
+              </div>
+            </div>
+            <span class="hint" id="ctx-hint">Max tokens per conversation. More context uses more VRAM.</span>
+          </div>
+          <div class="field ninfer-only">
+            <span class="label">Speculative decoding</span>
+            <div><div class="seg" id="spec-seg"><button type="button" data-on="1">On</button><button type="button" data-on="0">Off</button></div></div>
+            <span class="hint" id="spec-hint">Faster replies, uses some VRAM.</span>
+          </div>
+          <div class="field ninfer-only">
+            <span class="label">Out of memory</span>
+            <label class="check"><span class="switch"><input type="checkbox" id="f-sd-enabled"><span class="track"></span></span>Lower the context and retry</label>
+            <span class="hint">If the GPU runs out of memory, start with a smaller context.</span>
+          </div>
+          <div class="field ninfer-only">
+            <span class="label">Image input</span>
+            <label class="check"><span class="switch"><input type="checkbox" id="f-vision"><span class="track"></span></span>Let the model read images</label>
+            <span class="hint" id="vision-hint">Lets the model read images. Runs on the CPU, so it uses no GPU memory; slower per image.</span>
+            <span class="hint mismatch hidden" id="vision-mismatch"></span>
+          </div>
+          <div class="measured hidden" id="measured-box"><svg class="i"><use href="#i-gauge"/></svg><div><span id="measured"></span><div class="mismatch hidden" id="measured-mismatch"></div></div></div>
+          <div class="usage" id="usage-box">
+            <div class="usage-head">
+              <span class="label">Usage</span>
+              <span class="hint" id="usage-since"></span>
+              <button type="button" class="btn sm" id="btn-usage-reset" title="Set this profile's token counters to zero">Reset counters</button>
+            </div>
+            <div class="usage-nums">
+              <div><span class="k">Requests</span><b id="usage-req">0</b></div>
+              <div><span class="k">Input tokens</span><b id="usage-in">0</b><span class="s" id="usage-cached"></span></div>
+              <div><span class="k">Output tokens</span><b id="usage-out">0</b></div>
+              <div><span class="k">Estimated cost</span><b id="usage-cost"></b><span class="s" id="usage-cost-note"></span></div>
+            </div>
+            <div class="usage-prices">
+              <div class="field"><label for="f-price-in">Input</label><input id="f-price-in" class="input mono" type="text" inputmode="decimal" placeholder="0" spellcheck="false"></div>
+              <div class="field"><label for="f-price-cached">Cached input</label><input id="f-price-cached" class="input mono" type="text" inputmode="decimal" placeholder="= input" spellcheck="false"></div>
+              <div class="field"><label for="f-price-out">Output</label><input id="f-price-out" class="input mono" type="text" inputmode="decimal" placeholder="0" spellcheck="false"></div>
+            </div>
+            <span class="hint">$ per 1M tokens. What a hosted provider would charge; used only for this estimate.</span>
+          </div>
+        </div>
+
+        <div class="adv hidden" id="adv">
+          <details id="server-options-card">
+            <summary><svg class="i chev"><use href="#i-chev"/></svg>Server options <span class="sub" id="mem-family"></span></summary>
+            <div class="body"><div class="form cols3">
+              <div class="field ninfer-only"><label for="f-model-id">Model ID</label><input id="f-model-id" class="input mono" type="text" spellcheck="false" placeholder="server default"><span class="hint">Name clients use in API calls.</span></div>
+              <div class="field ninfer-only"><label for="f-spec">Speculative decoding</label><select id="f-spec"></select><span class="hint">Drafter; On above picks the model's usual one.</span></div>
+              <div class="field ninfer-only"><label for="f-vision-residency">Vision residency</label><select id="f-vision-residency"></select><span class="hint">Where the vision tower runs (cpu / overlay / resident).</span></div>
+              <div class="field"><label for="f-id">Profile ID</label><input id="f-id" class="input mono" type="text" disabled></div>
+            </div>
+              <p class="hint" id="mem-hint">Empty = ninfer default. <span class="badge warn">lossy</span> options change the output. Other ninfer options: Custom options.</p>
+              <div id="mem-options" class="mem-list"></div>
+            </div>
+          </details>
+          <details>
+            <summary><svg class="i chev"><use href="#i-chev"/></svg>Custom options <span class="sub" id="free-count"></span></summary>
+            <div class="body">
+              <p class="hint">Option name without <code>--</code>; <code>true</code>/<code>false</code> and numbers are typed.</p>
+              <div id="free-options"></div>
+              <button id="btn-add-opt" class="btn sm"><svg class="i"><use href="#i-plus"/></svg>Add option</button>
+            </div>
+          </details>
+          <details>
+            <summary><svg class="i chev"><use href="#i-chev"/></svg><span id="misc-title">Step-down, strict tools, notes</span></summary>
+            <div class="body"><div class="form">
+              <div class="field ninfer-only"><label for="f-sd-step">Step-down step (tokens)</label><input id="f-sd-step" class="input mono" type="text" inputmode="numeric"></div>
+              <div class="field ninfer-only"><label for="f-sd-min">Minimum context (tokens)</label><input id="f-sd-min" class="input mono" type="text" inputmode="numeric"></div>
+              <div class="field"><span class="label">Strict tools</span><label class="check"><span class="switch"><input type="checkbox" id="f-strict"><span class="track"></span></span>Mark tools <code>strict</code> in the proxy</label></div>
+              <div class="field"><label for="f-strict-only">Only these tools</label><input id="f-strict-only" class="input mono" type="text" spellcheck="false" placeholder="all (comma-separated names)"></div>
+              <div class="field full"><label for="f-notes">Notes</label><textarea id="f-notes" rows="3"></textarea></div>
+            </div></div>
+          </details>
+          <details>
+            <summary><svg class="i chev"><use href="#i-chev"/></svg>Launch file and command</summary>
+            <div class="body">
+              <div class="subhead">Launch file <span id="preview-path"></span></div>
+              <pre id="preview-ini" class="code"></pre>
+              <div class="subhead">Command</div>
+              <pre id="preview-cmd" class="code"></pre>
+              <ul id="preview-errors" class="errors"></ul>
+            </div>
+          </details>
+          <details id="tuner-card">
+            <summary><svg class="i chev"><use href="#i-chev"/></svg>Parameter assistant <span class="sub" id="gpu-info"></span></summary>
+            <div class="body">
+              <p class="hint hidden" id="tuner-basalt">The parameter assistant works with ninfer profiles only. Basalt allocates the KV cache
+                per request, so there is no largest context to search for: set Context directly; Server options hold Basalt's memory settings.</p>
+              <div id="tuner-body">
+              <p class="hint">Starts the selected profile's model several times on a spare port to find the largest context
+                that fits in GPU memory (each try takes a few seconds), then measures decode speed. The server must be stopped.</p>
+              <div class="form cols4">
+                <div class="field"><label for="t-target">Target</label>
+                  <select id="t-target">
+                    <option value="fast">fast (speculative decoding on)</option>
+                    <option value="max-context">max context (spec none)</option>
+                    <option value="">keep the profile's spec</option>
+                  </select></div>
+                <div class="field"><label for="t-conc">Parallel requests</label><input id="t-conc" class="input mono" type="number" min="1" max="64" placeholder="profile's"></div>
+                <div class="field"><label for="t-gran">Step (tokens)</label><select id="t-gran"><option>4096</option><option selected>8192</option><option>16384</option></select></div>
+                <div class="field"><label for="t-margin">Safety margin</label><select id="t-margin"><option value="0">none</option><option value="1" selected>1 step</option><option value="2">2 steps</option></select></div>
+                <div class="field"><label for="t-min">Minimum context</label><input id="t-min" class="input mono" type="number" value="16384" step="4096" min="128"></div>
+                <div class="field"><label for="t-max">Maximum context</label><input id="t-max" class="input mono" type="number" placeholder="model limit" step="4096" min="128"></div>
+                <div class="field full"><label class="check"><input id="t-bench" type="checkbox" checked> Measure speed (3 requests)</label></div>
+              </div>
+              <div class="button-row">
+                <button id="btn-tune" class="btn primary"><svg class="i"><use href="#i-gauge"/></svg>Find max context</button>
+                <button id="btn-tune-cancel" class="btn danger hidden">Cancel</button>
+              </div>
+              <ul id="tuner-progress" class="tuner-progress"></ul>
+              <div id="tuner-result" class="hidden">
+                <div class="tiles small" id="tuner-stats"></div>
+                <div class="button-row">
+                  <input id="t-save-name" class="input" type="text" placeholder="New profile name">
+                  <button id="btn-tune-save" class="btn primary">Save as profile</button>
+                </div>
+              </div>
+              </div>
+            </div>
+          </details>
+          <details id="models-card">
+            <summary><svg class="i chev"><use href="#i-chev"/></svg>Models <span class="sub" id="models-dir"></span></summary>
+            <div class="body">
+              <div class="table-wrap"><table id="models"></table></div>
+              <p class="hint hidden" id="models-empty">No *.ninfer or *.basalt files in the models directory.</p>
+              <button id="btn-rescan" class="btn sm"><svg class="i"><use href="#i-restart"/></svg>Rescan</button>
+            </div>
+          </details>
+        </div>
+
+        <div class="actions">
+          <button id="btn-save" class="btn primary">Save</button>
+          <button id="btn-start" class="btn"><svg class="i"><use href="#i-play"/></svg>Start</button>
+          <button id="btn-open-tuner" class="btn ghost"><svg class="i"><use href="#i-gauge"/></svg>Find max context</button>
+          <div class="spacer"></div>
+          <span id="basic-errors" class="err"></span>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- ================= MONITOR ================= -->
+  <main id="tab-monitor" class="tabpage hidden">
+    <div class="monitor">
+      <div class="tiles" id="stats"></div>
+
+      <details class="card fails" id="failures-card">
+        <summary class="section-head"><svg class="i chev"><use href="#i-chev"/></svg><h3>Failed tool calls</h3><span class="badge" id="failures-count">0</span><span class="hint" id="failures-dir"></span></summary>
+        <div class="table-wrap"><table id="failures"></table></div>
+        <p class="hint pad hidden" id="failures-empty">None recorded.</p>
+        <p class="hint pad">Copy replay copies a command that sends the request 20 times through the proxy to see whether it fails again.</p>
+      </details>
+
+      <section class="card logcard">
+        <div class="section-head">
+          <h3>Log</h3>
+          <div class="spacer"></div>
+          <select id="log-filter">
+            <option value="all">All lines</option>
+            <option value="warn">Warnings and errors</option>
+            <option value="req">Requests</option>
+          </select>
+          <label class="search"><svg class="i"><use href="#i-search"/></svg><input id="log-search" type="text" placeholder="Search log" spellcheck="false"></label>
+          <label class="switch"><input id="log-follow" type="checkbox" checked><span class="track"></span><span>Follow</span></label>
+          <button id="log-clear" class="btn sm ghost" title="Clear the view (the server log is kept)">Clear</button>
+        </div>
+        <div id="log" class="log"></div>
+      </section>
+    </div>
+  </main>
+
+  <!-- ================= CHAT ================= -->
+  <main id="tab-chat" class="tabpage hidden">
+    <div class="chat" id="chat">
+      <aside class="card chat-list">
+        <div class="chat-list-head"><button id="chat-new" class="btn primary"><svg class="i"><use href="#i-plus"/></svg>New chat</button></div>
+        <div class="convs" id="chat-convs"></div>
+      </aside>
+
+      <section class="card chat-main">
+        <div class="section-head">
+          <h3 id="chat-title">New chat</h3>
+          <span class="badge" id="chat-model"></span>
+          <div class="spacer"></div>
+          <button id="chat-side-toggle" class="btn sm ghost" title="System prompt, temperature, max tokens"><svg class="i"><use href="#i-gear"/></svg>Settings</button>
+        </div>
+        <div class="msgs" id="chat-msgs"></div>
+        <div class="composer">
+          <div class="attach-list hidden" id="chat-attach"></div>
+          <div class="err hidden" id="chat-attach-err"></div>
+          <div class="box">
+            <button id="chat-attach-btn" class="btn ghost icon" title="Attach text files (or drop / paste them here)"><svg class="i"><use href="#i-clip"/></svg></button>
+            <input id="chat-file" type="file" multiple hidden>
+            <textarea id="chat-input" rows="1" spellcheck="true"></textarea>
+            <button id="chat-send" class="btn primary"><svg class="i"><use href="#i-send"/></svg>Send</button>
+            <button id="chat-stop" class="btn danger hidden"><svg class="i"><use href="#i-stop"/></svg>Stop</button>
+          </div>
+          <div class="hint" id="chat-hint"></div>
+          <div class="hint chat-off hidden" id="chat-off">Start a profile to chat. <button class="linklike" id="chat-to-profiles">Open Profiles</button></div>
+        </div>
+      </section>
+
+      <aside class="card chat-side" id="chat-side">
+        <div class="section-head"><h3>Chat settings</h3></div>
+        <div class="form">
+          <div class="field"><label for="chat-system">System prompt</label><textarea id="chat-system" rows="6" placeholder="none"></textarea><span class="hint">Sent first in every request of this chat page.</span></div>
+          <div class="field"><label for="chat-temp">Temperature</label>
+            <div class="range-row"><input id="chat-temp" type="range" min="0" max="2" step="0.05"><output id="chat-temp-out"></output>
+              <button id="chat-temp-reset" class="btn ghost sm" title="Use the server default">default</button></div>
+            <span class="hint" id="chat-temp-hint"></span></div>
+          <div class="field"><label for="chat-max-tokens">Max tokens</label><input id="chat-max-tokens" class="input mono" type="text" inputmode="numeric" placeholder="server default" spellcheck="false"><span class="hint">Longest reply.</span></div>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <!-- chat image, full size (click closes) -->
+  <dialog id="img-view" class="img-view" title="Click to close"><img alt=""></dialog>
+
+  <!-- ================= SETTINGS ================= -->
+  <dialog id="setup-card">
+    <div class="dh">
+      <h2 id="setup-title">Settings</h2>
+      <div class="spacer"></div>
+      <button id="btn-settings-close" class="btn ghost icon" title="Close"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <p id="setup-intro" class="hint pad hidden">First run: set the path to <code>ninfer-serve.exe</code> and the
+      directory with your <code>*.ninfer</code> models. Everything else can stay as it is.</p>
+    <div class="form">
+      <div class="field full"><label for="s-serve">Path to ninfer-serve.exe</label>
+        <input id="s-serve" class="input mono" type="text" spellcheck="false" placeholder="C:\ninfer\ninfer-serve.exe">
+        <span id="s-serve-check" class="check-line"></span></div>
+      <div class="field full"><label for="s-models">Models directory</label>
+        <input id="s-models" class="input mono" type="text" spellcheck="false" placeholder="C:\Models">
+        <span id="s-models-check" class="check-line"></span></div>
+      <div class="field full"><label for="s-basalt">Path to basalt.exe <span class="sub">(optional, for *.basalt models)</span></label>
+        <input id="s-basalt" class="input mono" type="text" spellcheck="false" placeholder="C:\basalt\bin\basalt.exe">
+        <span id="s-basalt-check" class="check-line"></span></div>
+      <div class="field full"><label for="s-basalt-python">Basalt Python <span class="sub">(optional)</span></label>
+        <input id="s-basalt-python" class="input mono" type="text" spellcheck="false" placeholder="default: .venv\Scripts\python.exe next to bin">
+        <span class="hint">Passed as <code>--python</code>. Empty = the install's <code>.venv</code> when it exists, else Basalt finds Python itself.</span></div>
+      <div class="field"><label for="s-proxy-port">Proxy port (clients)</label><input id="s-proxy-port" class="input mono" type="number" min="1" max="65535"></div>
+      <div class="field"><label for="s-server-port">Server port (engine)</label><input id="s-server-port" class="input mono" type="number" min="1" max="65535"></div>
+      <div class="field"><label for="s-ui-port">UI port (next start)</label><input id="s-ui-port" class="input mono" type="number" min="1" max="65535"></div>
+      <div class="field"><label for="s-timeout">Startup timeout (s)</label><input id="s-timeout" class="input mono" type="number" min="1"></div>
+      <div class="field"><label for="s-keep">Failed tool calls to keep</label><input id="s-keep" class="input mono" type="number" min="0"></div>
+      <div class="field"><span class="label">Proxy</span><label class="check"><span class="switch"><input id="s-autostart" type="checkbox"><span class="track"></span></span>Start automatically</label></div>
+    </div>
+    <div class="actions">
+      <span id="config-dir" class="hint"></span>
+      <div class="spacer"></div>
+      <button id="btn-settings-save" class="btn primary">Save settings</button>
+    </div>
+  </dialog>
+
+  <script src="chatlib.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,508 @@
+// Package proxy is the strict-tools proxy in front of ninfer-serve (OpenAI-compatible).
+//
+//   - POST …/chat/completions: function tools without a `strict` field are marked `strict: true`
+//     (grammar-constrained arguments; needs structured-output). An explicit `false` (OpenCode
+//     sends it on every tool) is respected: grammar sampling roughly halves the generation speed.
+//     A request with NoStrictHeader is not marked. On an HTTP 400 mentioning "strict" the original body is sent once more, unchanged.
+//   - Everything else is passed through unchanged; responses are flushed per chunk (SSE).
+//   - Chat responses are scanned for raw tool markup. The body sent upstream and the response
+//     (up to MaxCapture bytes) are kept while the request runs; on markup a tool-failure event
+//     carries them, otherwise they are dropped.
+package proxy
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// ReplayHeader marks requests sent by the replay tool; their failures are flagged as replays.
+const ReplayHeader = "X-Infer-Hub-Replay"
+
+// NoStrictHeader turns strict marking off for one request (replay --no-strict).
+const NoStrictHeader = "X-Infer-Hub-No-Strict"
+
+const (
+	maxBody           = 64 << 20 // chat request body
+	defaultMaxCapture = 8 << 20  // response bytes kept for a failure record
+	maxStrictErrBody  = 64 << 10 // 400 body read to look for "strict"
+)
+
+// Event types.
+const (
+	EventChatRequest   = "chat-request"
+	EventStrictRetry   = "strict-retry"
+	EventToolFailure   = "tool-failure"
+	EventUpstreamError = "upstream-error"
+	EventToolCalls     = "tool-calls" // a chat response with tool calls (ToolCalls > 0)
+)
+
+// Event is emitted synchronously to Options.OnEvent; the handler must not block for long.
+type Event struct {
+	Type         string    `json:"type"`
+	At           time.Time `json:"at"`
+	ID           uint64    `json:"id"` // request number in this proxy
+	Stream       bool      `json:"stream,omitempty"`
+	Tools        int       `json:"tools,omitempty"`
+	StrictMarked int       `json:"strictMarked,omitempty"`
+	ToolCalls    int       `json:"toolCalls,omitempty"` // tool-calls: parsed calls in the response
+	Message      string    `json:"message,omitempty"`   // strict-retry: upstream error text; upstream-error: cause
+	Failure      *Capture  `json:"failure,omitempty"`   // tool-failure
+}
+
+// Capture is what a tool-failure record is built from.
+type Capture struct {
+	StartedAt         time.Time `json:"startedAt"`
+	EndedAt           time.Time `json:"endedAt"`
+	URL               string    `json:"url"`
+	SentBody          []byte    `json:"sentBody"` // the body of the attempt that produced the response
+	Status            int       `json:"status"`
+	ContentType       string    `json:"contentType"`
+	Response          []byte    `json:"response"`
+	ResponseBytes     int64     `json:"responseBytes"`
+	ResponseTruncated bool      `json:"responseTruncated"`
+	Snippet           string    `json:"snippet"`
+	StrictMarked      int       `json:"strictMarked"`
+	StrictRetry       bool      `json:"strictRetry"`
+	StrictError       string    `json:"strictError,omitempty"`
+	Replay            bool      `json:"replay"`
+}
+
+// Strict selects which function tools get `strict: true`.
+type Strict struct {
+	Enabled bool     `json:"enabled"`
+	Only    []string `json:"only"` // empty = all
+}
+
+// Stats are counters since the proxy was created.
+type Stats struct {
+	Requests       int64 `json:"requests"`
+	ChatRequests   int64 `json:"chatRequests"`
+	StrictMarked   int64 `json:"strictMarked"`
+	StrictRetries  int64 `json:"strictRetries"`
+	ToolFailures   int64 `json:"toolFailures"`
+	ToolCalls      int64 `json:"toolCalls"` // parsed tool calls in chat responses
+	UpstreamErrors int64 `json:"upstreamErrors"`
+}
+
+// Options configure New.
+type Options struct {
+	Upstream   string // e.g. http://127.0.0.1:8081
+	Strict     Strict
+	OnEvent    func(Event)
+	MaxCapture int // default 8 MiB
+}
+
+// Proxy is an http.Handler.
+type Proxy struct {
+	mu         sync.RWMutex
+	upstream   *url.URL
+	strict     Strict
+	marker     string // tool markup the scanners look for ("" = Marker)
+	onEvent    func(Event)
+	maxCapture int
+	transport  *http.Transport
+	rp         *httputil.ReverseProxy
+	nextID     atomic.Uint64
+
+	requests, chatRequests, strictMarked, strictRetries, toolFailures, toolCalls, upstreamErrors atomic.Int64
+}
+
+// New creates a proxy. Upstream must be an http URL.
+func New(o Options) (*Proxy, error) {
+	p := &Proxy{strict: o.Strict, onEvent: o.OnEvent, maxCapture: o.MaxCapture}
+	if p.maxCapture <= 0 {
+		p.maxCapture = defaultMaxCapture
+	}
+	if err := p.SetUpstream(o.Upstream); err != nil {
+		return nil, err
+	}
+	p.transport = &http.Transport{
+		Proxy:               nil, // never an environment proxy for 127.0.0.1
+		DialContext:         (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
+		MaxIdleConnsPerHost: 16,
+		IdleConnTimeout:     90 * time.Second,
+		DisableCompression:  true,
+	}
+	p.rp = &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.SetURL(p.Upstream())
+			pr.Out.Header.Del(ReplayHeader)
+		},
+		Transport:      roundTripper{p},
+		FlushInterval:  -1,
+		ModifyResponse: p.modifyResponse,
+		ErrorHandler:   p.errorHandler,
+		ErrorLog:       log.New(io.Discard, "", 0),
+	}
+	return p, nil
+}
+
+// SetUpstream changes the upstream base URL.
+func (p *Proxy) SetUpstream(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "http" || u.Host == "" {
+		return errors.New("upstream must be an http://host:port URL")
+	}
+	p.mu.Lock()
+	p.upstream = u
+	p.mu.Unlock()
+	return nil
+}
+
+// Upstream returns the upstream base URL.
+func (p *Proxy) Upstream() *url.URL {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.upstream
+}
+
+// SetMarker sets the tool markup to look for (the running engine's; "" = Marker).
+func (p *Proxy) SetMarker(m string) {
+	p.mu.Lock()
+	p.marker = m
+	p.mu.Unlock()
+}
+
+func (p *Proxy) markerCfg() string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.marker
+}
+
+// SetStrict changes strict marking for later requests.
+func (p *Proxy) SetStrict(s Strict) {
+	p.mu.Lock()
+	p.strict = Strict{Enabled: s.Enabled, Only: append([]string(nil), s.Only...)}
+	p.mu.Unlock()
+}
+
+func (p *Proxy) strictCfg() Strict {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.strict
+}
+
+// Stats returns the counters.
+func (p *Proxy) Stats() Stats {
+	return Stats{
+		Requests: p.requests.Load(), ChatRequests: p.chatRequests.Load(), StrictMarked: p.strictMarked.Load(),
+		StrictRetries: p.strictRetries.Load(), ToolFailures: p.toolFailures.Load(), ToolCalls: p.toolCalls.Load(), UpstreamErrors: p.upstreamErrors.Load(),
+	}
+}
+
+func (p *Proxy) emit(e Event) {
+	if p.onEvent == nil {
+		return
+	}
+	e.At = time.Now()
+	defer func() { recover() }() // a listener must not break the proxy
+	p.onEvent(e)
+}
+
+// chatState follows one chat request through retry, response and scan.
+type chatState struct {
+	id           uint64
+	startedAt    time.Time
+	url          string
+	raw          []byte // body as received
+	sent         []byte // body of the current attempt
+	strictMarked int
+	retry        bool
+	strictError  string
+	replay       bool
+}
+
+type ctxKey struct{}
+
+func isChat(r *http.Request) bool {
+	return r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/chat/completions")
+}
+
+func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	id := p.nextID.Add(1)
+	p.requests.Add(1)
+	if !isChat(r) {
+		p.rp.ServeHTTP(w, r)
+		return
+	}
+	p.chatRequests.Add(1)
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
+	if err != nil {
+		return // client went away
+	}
+	if len(raw) > maxBody {
+		writeJSONError(w, http.StatusRequestEntityTooLarge, "request body too large", "invalid_request_error")
+		return
+	}
+	st := &chatState{id: id, startedAt: time.Now(), url: r.URL.RequestURI(), raw: raw, sent: raw,
+		replay: r.Header.Get(ReplayHeader) != ""}
+	cfg := p.strictCfg()
+	if r.Header.Get(NoStrictHeader) != "" {
+		cfg = Strict{}
+	}
+	r.Header.Del(NoStrictHeader)
+	if body, n, stream, tools, ok := MarkStrict(raw, cfg); ok {
+		p.emit(Event{Type: EventChatRequest, ID: id, Stream: stream, Tools: tools, StrictMarked: n})
+		if n > 0 {
+			st.sent, st.strictMarked = body, n
+			p.strictMarked.Add(int64(n))
+		}
+	}
+	r = r.WithContext(context.WithValue(r.Context(), ctxKey{}, st))
+	setBody(r, st.sent)
+	r.Header.Del("Accept-Encoding") // keep the response scannable
+	p.rp.ServeHTTP(w, r)
+}
+
+func setBody(r *http.Request, b []byte) {
+	r.Body = io.NopCloser(bytes.NewReader(b))
+	r.ContentLength = int64(len(b))
+	r.TransferEncoding = nil
+	r.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(b)), nil }
+}
+
+// MarkStrict sets `strict: true` on function tools without a strict field (all, or those named
+// in s.Only). Only the tools are re-encoded; other top-level values are kept as sent. ok is
+// false when the body is not a JSON object; body is nil when nothing was marked.
+func MarkStrict(raw []byte, s Strict) (body []byte, marked int, stream bool, tools int, ok bool) {
+	var top map[string]json.RawMessage
+	if json.Unmarshal(raw, &top) != nil || top == nil {
+		return nil, 0, false, 0, false
+	}
+	json.Unmarshal(top["stream"], &stream)
+	var list []json.RawMessage
+	if json.Unmarshal(top["tools"], &list) != nil {
+		return nil, 0, stream, 0, true
+	}
+	tools = len(list)
+	if !s.Enabled {
+		return nil, 0, stream, tools, true
+	}
+	for i, t := range list {
+		var tool map[string]json.RawMessage
+		if json.Unmarshal(t, &tool) != nil {
+			continue
+		}
+		var typ string
+		if json.Unmarshal(tool["type"], &typ) != nil || typ != "function" {
+			continue
+		}
+		var fn map[string]json.RawMessage
+		if json.Unmarshal(tool["function"], &fn) != nil || fn == nil {
+			continue
+		}
+		if _, has := fn["strict"]; has {
+			continue
+		}
+		if len(s.Only) > 0 {
+			var name string
+			json.Unmarshal(fn["name"], &name)
+			if !contains(s.Only, name) {
+				continue
+			}
+		}
+		fn["strict"] = json.RawMessage("true")
+		tool["function"] = mustEncode(fn)
+		list[i] = mustEncode(tool)
+		marked++
+	}
+	if marked == 0 {
+		return nil, 0, stream, tools, true
+	}
+	top["tools"] = mustEncode(list)
+	return mustEncode(top), marked, stream, tools, true
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// mustEncode encodes without HTML escaping; the values come from valid JSON, so it cannot fail.
+func mustEncode(v any) json.RawMessage {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		panic(err)
+	}
+	return bytes.TrimRight(b.Bytes(), "\n")
+}
+
+// roundTripper retries once without strict on a strict-related 400.
+type roundTripper struct{ p *Proxy }
+
+func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	p := rt.p
+	resp, err := p.transport.RoundTrip(req)
+	st, _ := req.Context().Value(ctxKey{}).(*chatState)
+	if err != nil || st == nil || st.strictMarked == 0 || st.retry || resp.StatusCode != http.StatusBadRequest {
+		return resp, err
+	}
+	head, rerr := io.ReadAll(io.LimitReader(resp.Body, maxStrictErrBody))
+	if rerr != nil {
+		resp.Body.Close()
+		return nil, rerr
+	}
+	if !strings.Contains(strings.ToLower(string(head)), "strict") {
+		resp.Body = readCloser{io.MultiReader(bytes.NewReader(head), resp.Body), resp.Body}
+		return resp, nil
+	}
+	resp.Body.Close()
+	st.retry, st.strictError, st.sent = true, truncRunes(string(head), 2000), st.raw
+	p.strictRetries.Add(1)
+	p.emit(Event{Type: EventStrictRetry, ID: st.id, Message: truncRunes(string(head), 500)})
+	req2 := req.Clone(req.Context())
+	setBody(req2, st.raw)
+	return p.transport.RoundTrip(req2)
+}
+
+type readCloser struct {
+	io.Reader
+	io.Closer
+}
+
+func (p *Proxy) modifyResponse(resp *http.Response) error {
+	st, _ := resp.Request.Context().Value(ctxKey{}).(*chatState)
+	if st == nil || resp.StatusCode != http.StatusOK {
+		return nil
+	}
+	resp.Body = &scanBody{ReadCloser: resp.Body, p: p, st: st, status: resp.StatusCode,
+		contentType: resp.Header.Get("Content-Type"), scanner: NewScannerFor(resp.Header.Get("Content-Type"), p.markerCfg())}
+	return nil
+}
+
+// scanBody scans and captures the response as it is read; reports on EOF.
+type scanBody struct {
+	io.ReadCloser
+	p           *Proxy
+	st          *chatState
+	status      int
+	contentType string
+	scanner     Scanner
+	kept        []byte
+	total       int64
+	done        bool
+}
+
+func (b *scanBody) Read(buf []byte) (int, error) {
+	n, err := b.ReadCloser.Read(buf)
+	if n > 0 {
+		chunk := buf[:n]
+		b.scanner.Write(chunk)
+		b.total += int64(n)
+		if room := b.p.maxCapture - len(b.kept); room > 0 {
+			b.kept = append(b.kept, chunk[:min(n, room)]...)
+		}
+	}
+	if err == io.EOF && !b.done {
+		b.done = true
+		b.finish()
+	}
+	return n, err
+}
+
+func (b *scanBody) finish() {
+	p, st := b.p, b.st
+	if n := CountToolCalls(b.kept, b.contentType); n > 0 {
+		p.toolCalls.Add(int64(n))
+		p.emit(Event{Type: EventToolCalls, ID: st.id, ToolCalls: n})
+	}
+	found, snippet := b.scanner.End()
+	if !found {
+		return
+	}
+	p.toolFailures.Add(1)
+	p.emit(Event{Type: EventToolFailure, ID: st.id, Failure: &Capture{
+		StartedAt: st.startedAt, EndedAt: time.Now(), URL: st.url, SentBody: st.sent,
+		Status: b.status, ContentType: b.contentType, Response: b.kept, ResponseBytes: b.total,
+		ResponseTruncated: b.total > int64(len(b.kept)), Snippet: snippet,
+		StrictMarked: st.strictMarked, StrictRetry: st.retry, StrictError: st.strictError, Replay: st.replay,
+	}})
+}
+
+func (p *Proxy) errorHandler(w http.ResponseWriter, r *http.Request, err error) {
+	if r.Context().Err() != nil {
+		return // the client went away; nothing to answer
+	}
+	p.upstreamErrors.Add(1)
+	id := uint64(0)
+	if st, ok := r.Context().Value(ctxKey{}).(*chatState); ok {
+		id = st.id
+	}
+	p.emit(Event{Type: EventUpstreamError, ID: id, Message: err.Error()})
+	writeJSONError(w, http.StatusBadGateway, "ninfer upstream unavailable: "+err.Error(), "upstream_error")
+}
+
+func writeJSONError(w http.ResponseWriter, status int, msg, typ string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"message": msg, "type": typ}})
+}
+
+// CountToolCalls counts the parsed tool calls of choice 0 in a chat response (JSON, or SSE
+// where each call's first delta carries its name). A body that does not parse counts 0.
+func CountToolCalls(body []byte, contentType string) int {
+	if strings.Contains(strings.ToLower(contentType), "event-stream") {
+		n := 0
+		for _, line := range bytes.Split(body, []byte{'\n'}) {
+			line = bytes.TrimSpace(line)
+			if !bytes.HasPrefix(line, []byte("data:")) || !bytes.Contains(line, []byte(`"tool_calls"`)) {
+				continue
+			}
+			var chunk struct {
+				Choices []struct {
+					Index int `json:"index"`
+					Delta struct {
+						ToolCalls []struct {
+							Function struct {
+								Name string `json:"name"`
+							} `json:"function"`
+						} `json:"tool_calls"`
+					} `json:"delta"`
+				} `json:"choices"`
+			}
+			if json.Unmarshal(bytes.TrimSpace(line[5:]), &chunk) != nil {
+				continue
+			}
+			for _, ch := range chunk.Choices {
+				if ch.Index != 0 {
+					continue
+				}
+				for _, tc := range ch.Delta.ToolCalls {
+					if tc.Function.Name != "" {
+						n++
+					}
+				}
+			}
+		}
+		return n
+	}
+	var resp struct {
+		Choices []struct {
+			Message struct {
+				ToolCalls []json.RawMessage `json:"tool_calls"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if json.Unmarshal(body, &resp) != nil || len(resp.Choices) == 0 {
+		return 0
+	}
+	return len(resp.Choices[0].Message.ToolCalls)
+}

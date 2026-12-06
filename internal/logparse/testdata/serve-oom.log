@@ -1,0 +1,8 @@
+ninfer-serve: CUDA 13 backend
+2026-12-02 09:25:12.859  INFO  build 2026-12-01.4+7c55530 (nvcc 13.4.92, 75 80 86 89 120a)
+2026-12-02 09:25:12.863  INFO  starting engine
+2026-12-02 09:25:13.101  INFO  engine | device profile nvidia-geforce-rtx-5070-ti-sm120: 160 routed keys (built in: RTX 5070 Ti at 300 W, 2026-11-23; MoE vector columns at 300 W, 2026-11-24; ternary small-T 33-64 columns at 300 W, 2026-11-28)
+2026-12-02 09:25:13.602  INFO  loading weights | 11.1 GiB
+2026-12-02 09:25:17.495  INFO  weights ready | 11.1 GiB | 3.9s | 2.85 GiB/s
+2026-12-02 09:25:17.497  ERROR startup failed | initializing runtime | 130 us
+2026-12-02 09:25:17.548  ERROR Inkling 2: the KV caches, histories, checkpoints and drafter state of 1 sequence(s) of 131072 tokens need 3060 MiB beside 512 MiB for the workspace and CUDA graphs, and 3546 MiB are free after the weights; lower --max-concurrency or --max-context

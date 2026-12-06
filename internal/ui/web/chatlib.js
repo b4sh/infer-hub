@@ -1,0 +1,797 @@
+"use strict"
+// Pure helpers for the Chat tab (no DOM). Loaded by the page before app.js and by the node tests
+// (chatlib.test.js) through module.exports.
+
+const ChatLib = (() => {
+  const MAX_TEXT_BYTES = 512 * 1024 // one text attachment
+  const MAX_IMAGE_BYTES = 20 * 1024 * 1024 // one image, before scaling
+  const MAX_IMAGE_SIDE = 2048 // longer side after scaling in the browser
+  const IMAGE_TYPES = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif" }
+
+  // A fence longer than any backtick run in text (at least 3), so the file cannot close it.
+  function fenceFor(text) {
+    let longest = 0
+    for (const m of text.matchAll(/`+/g)) longest = Math.max(longest, m[0].length)
+    return "`".repeat(Math.max(3, longest + 1))
+  }
+
+  // Info string for the fence from the file extension ("main.go" -> "go"), "" when unsure.
+  function langFor(name) {
+    const m = /\.([A-Za-z0-9+]{1,10})$/.exec(name)
+    return m ? m[1].toLowerCase() : ""
+  }
+
+  // attachText(name, bytes) -> {attachment} or {error}. Text = UTF-8 without NUL bytes, at most
+  // MAX_TEXT_BYTES; a UTF-8 BOM is dropped.
+  function attachText(name, bytes, type = "") {
+    if (bytes.length > MAX_TEXT_BYTES) return { error: `${name}: too large (${kib(bytes.length)}; text files up to ${kib(MAX_TEXT_BYTES)})` }
+    const notText = { error: `${name}: not a text file` }
+    if (bytes.includes(0)) return notText
+    let text
+    try {
+      text = new TextDecoder("utf-8", { fatal: true }).decode(bytes)
+    } catch {
+      return notText
+    }
+    if (text.charCodeAt(0) === 0xfeff) text = text.slice(1)
+    return { attachment: { kind: "text", name, size: bytes.length, text } }
+  }
+
+  // The text a text attachment adds to the message.
+  function formatText(a) {
+    const fence = fenceFor(a.text)
+    const body = a.text.endsWith("\n") ? a.text : a.text + "\n"
+    return `File: ${a.name}\n${fence}${langFor(a.name)}\n${body}${fence}`
+  }
+
+  // Image MIME type of a file from its type, else its extension; "" when it is not an image.
+  // Unsupported image types (BMP, SVG, ...) give "image/other".
+  function imageType(name, type = "") {
+    const t = type.toLowerCase()
+    if (Object.values(IMAGE_TYPES).includes(t)) return t
+    if (t.startsWith("image/")) return "image/other"
+    const m = /\.([A-Za-z]+)$/.exec(name)
+    return (!t && m && IMAGE_TYPES[m[1].toLowerCase()]) || ""
+  }
+
+  // checkImage(name, size, type) -> "" when the image can be attached, else the error text.
+  function checkImage(name, size, type) {
+    if (imageType(name, type) === "image/other") return `${name}: unsupported image type (PNG, JPEG, WebP, GIF)`
+    if (size > MAX_IMAGE_BYTES) return `${name}: too large (${kib(size)}; images up to ${kib(MAX_IMAGE_BYTES)})`
+    return ""
+  }
+
+  // Size an image is sent at: the longer side at most max, aspect kept, whole pixels (>= 1).
+  function scaleSize(width, height, max = MAX_IMAGE_SIDE) {
+    const long = Math.max(width, height)
+    if (long <= max) return { width, height, scaled: false }
+    const f = max / long
+    return { width: Math.max(1, Math.round(width * f)), height: Math.max(1, Math.round(height * f)), scaled: true }
+  }
+
+  // Type to re-encode the image to with a canvas, or "" to send the file as it is. PNG and JPEG
+  // are kept (re-encoded only when scaled); WebP and GIF (first frame) always become PNG.
+  function encodeType(type, scaled) {
+    if (type === "image/png" || type === "image/jpeg") return scaled ? type : ""
+    return "image/png"
+  }
+
+  // Message content from the typed text and attachments: a string when there are no images,
+  // else OpenAI content parts (text first, then one image_url part per image). urlOf gives an
+  // image's data: URL; an image without one (lost store, image input off) is sent as a note.
+  function buildContent(text, attachments = [], urlOf = (a) => a.dataUrl) {
+    const notes = []
+    const images = []
+    for (const a of attachments.filter((a) => a.kind === "image")) {
+      const url = urlOf(a)
+      if (url) images.push(url)
+      else notes.push(`[image ${a.name} not available]`)
+    }
+    const texts = [text, ...attachments.filter((a) => a.kind === "text").map(formatText), ...notes].filter((t) => t && t.trim())
+    const joined = texts.join("\n\n")
+    if (!images.length) return joined
+    const parts = joined ? [{ type: "text", text: joined }] : []
+    for (const url of images) parts.push({ type: "image_url", image_url: { url } })
+    return parts
+  }
+
+  // Ids of the stored images the conversations still use (the rest can be deleted).
+  function imageIds(convs) {
+    const ids = new Set()
+    for (const c of convs || []) for (const m of c.msgs || []) for (const a of m.attachments || []) if (a.kind === "image" && a.id) ids.add(a.id)
+    return ids
+  }
+
+  // Vision residency profile options run with: "" when vision is off, else vision-residency or
+  // ninfer's default "cpu" (SPEC §5.5).
+  function visionResidency(options) {
+    const o = options || {}
+    if (String(o.vision) !== "true") return ""
+    const r = o["vision-residency"]
+    return r == null || r === "" ? "cpu" : String(r)
+  }
+
+  // Hint when the measured result was taken with other vision options than the profile has now
+  // ("" = no mismatch). cpu uses no GPU memory, so cpu and off count as the same (§5.5).
+  function visionMismatch(options, measured) {
+    if (!measured) return ""
+    const gpu = (r) => (r === "cpu" ? "" : r || "")
+    const now = gpu(visionResidency(options))
+    const then = gpu(measured.vision)
+    if (now === then) return ""
+    const tail = "; run Find max context again for the context that fits."
+    if (then === "") return `Measured without image input${tail}`
+    if (now === "") return `Measured with image input (${then})${tail}`
+    return `Measured with image input (${then}), not ${now}${tail}`
+  }
+
+  function kib(n) {
+    if (n < 1024) return `${n} B`
+    if (n < 1024 * 1024) return `${Math.round(n / 1024)} KiB`
+    return `${Math.round((n / 1024 / 1024) * 10) / 10} MiB`
+  }
+
+  // ---- Markdown block parser (SPEC §5.6) ----
+  // parseMarkdown(text) -> array of blocks. Inline text is left raw (strings) for the inline
+  // parser. Blocks:
+  //   {type:"heading", level:1..6, text}
+  //   {type:"paragraph", text}                       single newlines kept in text
+  //   {type:"code", lang, text, closed}             closed=false: fence not closed (yet)
+  //   {type:"list", ordered, start, loose, items:[{task:null|true|false, children:[blocks]}]}
+  //   {type:"blockquote", children:[blocks]}
+  //   {type:"table", align:["left"|"center"|"right"|""], header:[text], rows:[[text]]}
+  //   {type:"hr"}
+  // Lenient where models are sloppy: any indentation starts a block (there are no indented
+  // code blocks), a list marker indented past its parent's marker nests under it. Never throws
+  // on a prefix of a reply (streaming).
+  const TAB = 4
+  const HEADING = /^[ \t]*(#{1,6})(?:[ \t]+(.*))?$/
+  const HR = /^[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*$/
+  const QUOTE = /^[ \t]*>/
+  const ITEM = /^([ \t]*)([-*+]|\d{1,9}[.)])(?:([ \t]+)(.*))?$/
+  const TABLE_SEP = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/
+  const TASK = /^\[([ xX])\](?:[ \t]+(.*))?$/
+
+  const isBlank = (l) => /^[ \t]*$/.test(l)
+
+  // Column width of the leading whitespace (tabs to the next multiple of 4).
+  function indentOf(line, col = 0) {
+    const start = col
+    for (const ch of line) {
+      if (ch === " ") col++
+      else if (ch === "\t") col += TAB - (col % TAB)
+      else break
+    }
+    return col - start
+  }
+
+  // line without n columns of leading whitespace; a tab removed only in part leaves spaces.
+  function dropIndent(line, n) {
+    let col = 0
+    let i = 0
+    while (i < line.length && col < n) {
+      if (line[i] === " ") col++
+      else if (line[i] === "\t") {
+        const w = TAB - (col % TAB)
+        if (col + w > n) return " ".repeat(col + w - n) + line.slice(i + 1)
+        col += w
+      } else break
+      i++
+    }
+    return line.slice(i)
+  }
+
+  function fenceOpen(line) {
+    const m = /^([ \t]*)(`{3,}|~{3,})(.*)$/.exec(line)
+    if (!m || (m[2][0] === "`" && m[3].includes("`"))) return null
+    return { indent: indentOf(m[1]), ch: m[2][0], len: m[2].length, info: m[3].trim() }
+  }
+
+  function listItem(line) {
+    const m = ITEM.exec(line)
+    if (!m) return null
+    const indent = indentOf(m[1])
+    const marker = m[2]
+    const ordered = /\d/.test(marker[0])
+    const text = m[4] || ""
+    let content = indent + marker.length
+    const gap = m[3] ? indentOf(m[3], content) : 0
+    content += text && gap <= 4 ? gap : 1
+    return { indent, content, ordered, bullet: marker.at(-1), start: ordered ? parseInt(marker, 10) : null, text, empty: !text }
+  }
+
+  // Cells of a table row; outer pipes dropped, "\|" is a literal pipe.
+  function splitRow(line) {
+    let s = line.trim()
+    if (s.startsWith("|")) s = s.slice(1)
+    if (s.endsWith("|") && !s.endsWith("\\|")) s = s.slice(0, -1)
+    const cells = []
+    let cur = ""
+    for (let i = 0; i < s.length; i++) {
+      if (s[i] === "\\" && s[i + 1] === "|") {
+        cur += "|"
+        i++
+      } else if (s[i] === "|") {
+        cells.push(cur.trim())
+        cur = ""
+      } else cur += s[i]
+    }
+    cells.push(cur.trim())
+    return cells
+  }
+
+  // Table starting at lines[i] (header + separator row), or null.
+  function tableAt(lines, i) {
+    const head = lines[i]
+    const sep = lines[i + 1]
+    if (sep === undefined || !head.includes("|") || !sep.includes("|") || !TABLE_SEP.test(sep)) return null
+    const header = splitRow(head)
+    const align = splitRow(sep).map((c) => (c.startsWith(":") ? (c.endsWith(":") ? "center" : "left") : c.endsWith(":") ? "right" : ""))
+    return header.length === align.length ? { header, align } : null
+  }
+
+  // Does lines[i] start a block (so it ends a paragraph / table)? In a paragraph an ordered
+  // list must start at 1 and an empty list item does not count (CommonMark).
+  function startsBlock(lines, i, inPara) {
+    const l = lines[i]
+    if (isBlank(l) || fenceOpen(l) || HEADING.test(l) || HR.test(l) || QUOTE.test(l)) return true
+    const it = listItem(l)
+    if (it && (!inPara || (!it.empty && (!it.ordered || it.start === 1)))) return true
+    return inPara && !!tableAt(lines, i)
+  }
+
+  function headingText(s) {
+    s = s.replace(/[ \t]+#+[ \t]*$/, "")
+    return /^#+[ \t]*$/.test(s) ? "" : s.trim()
+  }
+
+  function parseFence(lines, i, f, out) {
+    const body = []
+    let j = i + 1
+    let closed = false
+    for (; j < lines.length; j++) {
+      const t = lines[j].trim()
+      if (t.length >= f.len && [...t].every((c) => c === f.ch)) {
+        closed = true
+        j++
+        break
+      }
+      body.push(dropIndent(lines[j], f.indent))
+    }
+    out.push({ type: "code", lang: f.info.split(/\s+/)[0], text: body.join("\n"), closed })
+    return j
+  }
+
+  function parseQuote(lines, i, out) {
+    const inner = []
+    let j = i
+    for (; j < lines.length; j++) {
+      const l = lines[j]
+      if (QUOTE.test(l)) {
+        inner.push(l.replace(/^[ \t]*> ?/, ""))
+        continue
+      }
+      // Lazy continuation of a paragraph inside the quote.
+      const prev = inner[inner.length - 1]
+      if (!isBlank(l) && !isBlank(prev) && !HEADING.test(prev) && !HR.test(prev) && !fenceOpen(prev) && !startsBlock(lines, j, true)) {
+        inner.push(l)
+        continue
+      }
+      break
+    }
+    out.push({ type: "blockquote", children: parseBlocks(inner) })
+    return j
+  }
+
+  function parseList(lines, i, first, out) {
+    const list = { type: "list", ordered: first.ordered, start: first.start, loose: false, items: [] }
+    let j = i
+    let it = first
+    while (it) {
+      const body = [it.text]
+      let blanks = 0
+      for (j++; j < lines.length; j++) {
+        const l = lines[j]
+        if (isBlank(l)) {
+          body.push("")
+          blanks++
+          continue
+        }
+        const ind = indentOf(l)
+        const sub = listItem(l)
+        if (ind >= it.content || (sub && ind > it.indent)) {
+          body.push(dropIndent(l, Math.min(ind, it.content)))
+          blanks = 0
+          continue
+        }
+        if (sub || blanks || startsBlock(lines, j, true)) break
+        body.push(l) // lazy paragraph continuation
+      }
+      body.length -= blanks
+      const item = { task: null, children: [] }
+      const t = TASK.exec(body[0])
+      if (t) {
+        item.task = t[1] !== " "
+        body[0] = t[2] || ""
+      }
+      item.children = parseBlocks(body)
+      if (body.includes("") && item.children.length > 1) list.loose = true
+      list.items.push(item)
+      const next = j < lines.length ? listItem(lines[j]) : null
+      it = next && next.ordered === first.ordered && next.bullet === first.bullet ? next : null
+      if (it && blanks) list.loose = true
+    }
+    out.push(list)
+    return j
+  }
+
+  function parseTable(lines, i, t, out) {
+    const n = t.header.length
+    const rows = []
+    let j = i + 2
+    for (; j < lines.length && !startsBlock(lines, j, false); j++) {
+      const cells = splitRow(lines[j]).slice(0, n)
+      while (cells.length < n) cells.push("")
+      rows.push(cells)
+    }
+    out.push({ type: "table", align: t.align, header: t.header, rows })
+    return j
+  }
+
+  function parsePara(lines, i, out) {
+    const text = [lines[i].trim()]
+    let j = i + 1
+    for (; j < lines.length && !startsBlock(lines, j, true); j++) text.push(lines[j].trim())
+    out.push({ type: "paragraph", text: text.join("\n") })
+    return j
+  }
+
+  function parseBlocks(lines) {
+    const out = []
+    let i = 0
+    while (i < lines.length) {
+      const line = lines[i]
+      let m, f, it, t
+      if (isBlank(line)) i++
+      else if ((f = fenceOpen(line))) i = parseFence(lines, i, f, out)
+      else if ((m = HEADING.exec(line))) {
+        out.push({ type: "heading", level: m[1].length, text: headingText(m[2] || "") })
+        i++
+      } else if (HR.test(line)) {
+        out.push({ type: "hr" })
+        i++
+      } else if (QUOTE.test(line)) i = parseQuote(lines, i, out)
+      else if ((it = listItem(line))) i = parseList(lines, i, it, out)
+      else if ((t = tableAt(lines, i))) i = parseTable(lines, i, t, out)
+      else i = parsePara(lines, i, out)
+    }
+    return out
+  }
+
+  function parseMarkdown(text) {
+    return parseBlocks(String(text ?? "").replace(/\r\n?/g, "\n").split("\n"))
+  }
+
+  // ---- Markdown inline parser (SPEC §5.6) ----
+  // parseInline(text) -> array of nodes:
+  //   {type:"text", text}  {type:"code", text}  {type:"br"}
+  //   {type:"strong"|"em"|"del", children}
+  //   {type:"link", href, image?:true, children}   href is always http(s): or mailto:
+  // Raw HTML stays text (the renderer only uses textContent). A link or image whose URL has
+  // another scheme keeps only its text. Emphasis follows CommonMark's delimiter-run rules
+  // (so no "_" emphasis inside words); strikethrough needs exactly "~~".
+  const PUNCT = /[\p{P}\p{S}]/u
+  const ASCII_PUNCT = /[!-\/:-@[-`{-~]/
+  const SAFE_URL = /^(?:https?:\/\/|mailto:)/i
+  const BARE_URL = /^https?:\/\/[^\s<>]+/i
+
+  const safeHref = (url) => (SAFE_URL.test(url) && !/[\s\x00-\x1f]/.test(url) ? url : "")
+  const unescape = (s) => s.replace(/\\([!-\/:-@[-`{-~])/g, "$1")
+
+  // End index of the code span whose opening run of n backticks starts at i, or -1.
+  function codeEnd(s, i, n) {
+    for (let j = i + n; j < s.length; ) {
+      if (s[j] !== "`") {
+        j++
+        continue
+      }
+      let k = j
+      while (s[k] === "`") k++
+      if (k - j === n) return j
+      j = k
+    }
+    return -1
+  }
+
+  // Index of the "]" closing the "[" at i (escapes and code spans skipped), or -1.
+  function labelEnd(s, i) {
+    let depth = 0
+    for (let j = i; j < s.length; j++) {
+      const ch = s[j]
+      if (ch === "\\") j++
+      else if (ch === "`") {
+        let k = j
+        while (s[k] === "`") k++
+        const e = codeEnd(s, j, k - j)
+        j = e < 0 ? k - 1 : e + (k - j) - 1
+      } else if (ch === "[") depth++
+      else if (ch === "]" && --depth === 0) return j
+    }
+    return -1
+  }
+
+  // "[label](dest "title")" starting at i -> {label, href, end} (end = index after ")"), or null.
+  function linkAt(s, i) {
+    const close = labelEnd(s, i)
+    if (close < 0 || s[close + 1] !== "(") return null
+    let j = close + 2
+    while (s[j] === " " || s[j] === "\t" || s[j] === "\n") j++
+    let dest = ""
+    if (s[j] === "<") {
+      const e = s.indexOf(">", j)
+      if (e < 0 || s.slice(j, e).includes("\n")) return null
+      dest = s.slice(j + 1, e)
+      j = e + 1
+    } else {
+      let depth = 0
+      const start = j
+      for (; j < s.length && !/\s/.test(s[j]); j++) {
+        if (s[j] === "\\") j++
+        else if (s[j] === "(") depth++
+        else if (s[j] === ")" && depth-- === 0) break
+      }
+      dest = s.slice(start, j)
+    }
+    while (s[j] === " " || s[j] === "\t" || s[j] === "\n") j++
+    const q = { '"': '"', "'": "'", "(": ")" }[s[j]]
+    if (q && j > close + 2) {
+      const e = s.indexOf(q, j + 1)
+      if (e < 0) return null
+      j = e + 1
+      while (s[j] === " " || s[j] === "\t" || s[j] === "\n") j++
+    }
+    if (s[j] !== ")") return null
+    return { label: s.slice(i + 1, close), href: unescape(dest), end: j + 1 }
+  }
+
+  // Bare URL starting at i, with GFM's trailing punctuation / unbalanced ")" trimmed.
+  function bareUrlAt(s, i) {
+    const m = BARE_URL.exec(s.slice(i))
+    if (!m) return ""
+    let url = m[0]
+    for (;;) {
+      const last = url.at(-1)
+      if (/[?!.,:*_~'";]/.test(last)) url = url.slice(0, -1)
+      else if (last === ")" && (url.match(/\(/g) || []).length < (url.match(/\)/g) || []).length) url = url.slice(0, -1)
+      else break
+    }
+    return /^https?:\/\/[^/?#]/i.test(url) ? url : ""
+  }
+
+  const plain = (nodes) => nodes.map((n) => (n.type === "text" || n.type === "code" ? n.text : n.type === "br" ? " " : plain(n.children || []))).join("")
+
+  function delimRun(s, i) {
+    const ch = s[i]
+    let j = i
+    while (s[j] === ch) j++
+    const before = s[i - 1] ?? " "
+    const after = s[j] ?? " "
+    const ws = (c) => /\s/.test(c)
+    const left = !ws(after) && (!PUNCT.test(after) || ws(before) || PUNCT.test(before))
+    const right = !ws(before) && (!PUNCT.test(before) || ws(after) || PUNCT.test(after))
+    let canOpen = left
+    let canClose = right
+    if (ch === "_") {
+      canOpen = left && (!right || PUNCT.test(before))
+      canClose = right && (!left || PUNCT.test(after))
+    }
+    if (ch === "~" && j - i !== 2) canOpen = canClose = false
+    return { delim: true, ch, n: j - i, orig: j - i, canOpen, canClose }
+  }
+
+  const toNode = (it) => (it.delim ? { type: "text", text: it.ch.repeat(it.n) } : it)
+
+  function mergeText(nodes) {
+    const out = []
+    for (const n of nodes) {
+      const last = out[out.length - 1]
+      if (n.type === "text" && last && last.type === "text") last.text += n.text
+      else if (n.type !== "text" || n.text) out.push(n)
+    }
+    return out
+  }
+
+  // CommonMark "process emphasis" over a flat list of nodes and delimiter runs.
+  function processEmphasis(items) {
+    let c = 0
+    while (c < items.length) {
+      const cl = items[c]
+      if (!cl.delim || !cl.canClose || !cl.n) {
+        c++
+        continue
+      }
+      let o = c - 1
+      for (; o >= 0; o--) {
+        const op = items[o]
+        if (!op.delim || op.ch !== cl.ch || !op.canOpen || !op.n) continue
+        if (cl.ch === "~") {
+          if (op.n === cl.n) break
+          continue
+        }
+        if ((op.canClose || cl.canOpen) && (op.orig + cl.orig) % 3 === 0 && !(op.orig % 3 === 0 && cl.orig % 3 === 0)) continue
+        break
+      }
+      if (o < 0) {
+        c++
+        continue
+      }
+      const op = items[o]
+      const use = cl.ch === "~" ? 2 : op.n >= 2 && cl.n >= 2 ? 2 : 1
+      const node = { type: cl.ch === "~" ? "del" : use === 2 ? "strong" : "em", children: mergeText(items.slice(o + 1, c).map(toNode)) }
+      op.n -= use
+      cl.n -= use
+      const repl = [...(op.n ? [op] : []), node, ...(cl.n ? [cl] : [])]
+      items.splice(o, c - o + 1, ...repl)
+      c = o + repl.length - (cl.n ? 1 : 0)
+    }
+    return mergeText(items.map(toNode))
+  }
+
+  function parseInline(text, noLinks = false) {
+    const s = String(text ?? "")
+    const items = []
+    let buf = ""
+    const flush = () => {
+      if (buf) items.push({ type: "text", text: buf })
+      buf = ""
+    }
+    const push = (n) => {
+      flush()
+      items.push(n)
+    }
+    let i = 0
+    while (i < s.length) {
+      const ch = s[i]
+      if (ch === "\\") {
+        const next = s[i + 1]
+        if (next === "\n") {
+          push({ type: "br" })
+          i += 2
+        } else if (next && ASCII_PUNCT.test(next)) {
+          buf += next
+          i += 2
+        } else {
+          buf += ch
+          i++
+        }
+      } else if (ch === "\n") {
+        buf = buf.replace(/[ \t]+$/, "")
+        push({ type: "br" })
+        i++
+        while (s[i] === " " || s[i] === "\t") i++
+      } else if (ch === "`") {
+        let k = i
+        while (s[k] === "`") k++
+        const n = k - i
+        const e = codeEnd(s, i, n)
+        if (e < 0) {
+          buf += s.slice(i, k)
+          i = k
+          continue
+        }
+        let code = s.slice(k, e).replace(/\n/g, " ")
+        if (code.length > 2 && code[0] === " " && code.at(-1) === " " && code.trim()) code = code.slice(1, -1)
+        push({ type: "code", text: code })
+        i = e + n
+      } else if (!noLinks && (ch === "[" || (ch === "!" && s[i + 1] === "["))) {
+        const image = ch === "!"
+        const l = linkAt(s, image ? i + 1 : i)
+        if (!l) {
+          buf += image ? "![" : "["
+          i += image ? 2 : 1
+          continue
+        }
+        const href = safeHref(l.href)
+        const label = parseInline(l.label, true)
+        if (image) {
+          const alt = plain(label)
+          push(href ? { type: "link", href, image: true, children: [{ type: "text", text: alt || href }] } : { type: "text", text: alt })
+        } else if (href) push({ type: "link", href, children: label })
+        else {
+          flush()
+          items.push(...label.map((n) => (n.type === "text" ? { ...n } : n)))
+        }
+        i = l.end
+      } else if (!noLinks && ch === "<" && /^<(?:https?:\/\/|mailto:)[^\s<>]*>/i.test(s.slice(i))) {
+        const e = s.indexOf(">", i)
+        const href = safeHref(s.slice(i + 1, e))
+        if (href) push({ type: "link", href, children: [{ type: "text", text: href }] })
+        else buf += s.slice(i, e + 1)
+        i = e + 1
+      } else if (!noLinks && (ch === "h" || ch === "H") && !/[\p{L}\p{N}]/u.test(s[i - 1] ?? "") && bareUrlAt(s, i)) {
+        const url = bareUrlAt(s, i)
+        push({ type: "link", href: url, children: [{ type: "text", text: url }] })
+        i += url.length
+      } else if (ch === "*" || ch === "_" || ch === "~") {
+        const d = delimRun(s, i)
+        push(d)
+        i += d.n
+      } else {
+        buf += ch
+        i++
+      }
+    }
+    flush()
+    return processEmphasis(items)
+  }
+
+  // sortProfiles(profiles, query) -> new array for the profile list (§5.1): favorites first, then
+  // within each group profiles with a model file before those without, then by name. query
+  // (case-insensitive) keeps profiles whose name, model file or id contains it; "" keeps all.
+  function sortProfiles(profiles, query = "") {
+    const q = query.trim().toLowerCase()
+    const has = (s) => (s || "").toLowerCase().includes(q)
+    return profiles
+      .filter((p) => !q || has(p.name) || has(p.model) || has(p.id))
+      .sort((a, b) => (b.favorite ? 1 : 0) - (a.favorite ? 1 : 0) || (a.modelExists ? 0 : 1) - (b.modelExists ? 0 : 1) || (a.name || "").localeCompare(b.name || ""))
+  }
+
+  // ---------- token usage (§3.2, §5.1, §5.2) ----------
+
+  // fmtCount(12345) -> "12,345"; null / undefined -> "0".
+  function fmtCount(n) {
+    return Math.round(Number(n) || 0).toLocaleString("en-US")
+  }
+
+  // compactTokens(n): 950, 12.3k, 1.23M (for the Monitor tile).
+  function compactTokens(n) {
+    n = Math.max(0, Number(n) || 0)
+    if (n < 1000) return String(Math.round(n))
+    if (n < 1e6) return `${trim(n / 1e3, n < 1e4 ? 2 : 1)}k`
+    if (n < 1e9) return `${trim(n / 1e6, n < 1e7 ? 2 : 1)}M`
+    return `${trim(n / 1e9, 2)}B`
+  }
+  const trim = (v, digits) => String(Number(v.toFixed(digits)))
+
+  // fmtCost(usd): "" when there is no estimate (null / undefined), "< $0.01" below a cent (but not
+  // for 0), else dollars with 2 decimals and thousands separators.
+  function fmtCost(usd) {
+    if (usd == null || Number.isNaN(Number(usd))) return ""
+    const v = Number(usd)
+    if (v > 0 && v < 0.005) return "< $0.01"
+    return `$${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  }
+
+  // parsePrice("0,25") -> {value: 0.25}; "" -> {value: null}; bad or negative -> {error}.
+  // A comma is accepted as the decimal separator.
+  function parsePrice(text) {
+    const t = String(text ?? "").trim().replace(",", ".")
+    if (t === "") return { value: null }
+    if (!/^\d*\.?\d+$|^\d+\.$/.test(t)) return { error: "a price must be a number ≥ 0" }
+    return { value: Number(t) }
+  }
+
+  // pricingFrom(in, cachedIn, out) -> {pricing} (null when all three are empty) or {error}. An empty
+  // input or output price counts as 0; an empty cached price is left out (= input price).
+  function pricingFrom(inText, cachedText, outText) {
+    const i = parsePrice(inText), c = parsePrice(cachedText), o = parsePrice(outText)
+    const bad = [["Input", i], ["Cached input", c], ["Output", o]].find(([, r]) => r.error)
+    if (bad) return { error: `${bad[0]} price: ${bad[1].error}` }
+    if (i.value == null && c.value == null && o.value == null) return { pricing: null }
+    const p = { inPerMTok: i.value ?? 0, outPerMTok: o.value ?? 0 }
+    if (c.value != null) p.cachedInPerMTok = c.value
+    return { pricing: p }
+  }
+
+  // approxCost(usd): "≈ $1.24", "< $0.01" (already a bound, no "≈"), "" without an estimate.
+  function approxCost(usd) {
+    const s = fmtCost(usd)
+    return s === "" || s.startsWith("<") ? s : `≈ ${s}`
+  }
+
+  // usageCost(counters, pricing) -> USD or null without pricing; same formula as usage.Cost in Go.
+  function usageCost(c, p) {
+    if (!p) return null
+    c = c || {}
+    const prompt = c.promptTokens || 0, cached = c.cachedTokens || 0
+    const cachedPrice = p.cachedInPerMTok ?? p.inPerMTok ?? 0
+    return ((prompt - cached) * (p.inPerMTok || 0) + cached * cachedPrice + (c.outputTokens || 0) * (p.outPerMTok || 0)) / 1e6
+  }
+
+  // Editor fields (option names without --), SPEC §5.1: COMMON are the basic fields, SERVER_KEYS
+  // the typed Server options fields from the §3.1 catalog, in this order (Stage 18, Stage 20).
+  const COMMON = ["model-id", "max-context", "spec", "vision", "vision-residency"]
+  const SERVER_KEYS = [
+    "ngram-table", "ngram-residency", "ngram-ram-mib", "kv-resident",
+    "kv-dtype", "expert-residency", "expert-host-mib", "expert-route-bias", "expert-cache-mib", "host-cache-mib",
+    "draft-tokens", "cuda-graph", "default-reasoning-effort", "reasoning-loop",
+  ]
+
+  // Vision residencies a model family accepts when it does not take all of them (ninfer rejects
+  // the others, §3.1): the first is what the Image input switch picks.
+  const FAMILY_VISION = { inkling2: ["overlay", "resident"], flashnext: ["resident"] }
+
+  // Residency the Image input switch writes for a family (SPEC §5.5): cpu unless the family
+  // runs its vision tower on the GPU only.
+  const defaultVisionResidency = (family) => (FAMILY_VISION[family] || ["cpu"])[0]
+
+  // Residency to switch to when the model changes to family with image input on and residency
+  // res: "" = keep it.
+  function visionResidencyFix(family, res) {
+    const ok = FAMILY_VISION[family]
+    return ok && !ok.includes(res) ? ok[0] : ""
+  }
+
+  // Drafter the spec "On" switch writes for a family: MTP on Qwen3.5-core and Flash-Next (no
+  // DSpark drafter there), DSpark elsewhere (same as the tuner).
+  const defaultSpec = (family) => (family === "qwen35core" || family === "flashnext" ? "mtp" : "dspark")
+
+  // draft-tokens the spec "On" switch adds to mtp: 1 on Flash-Next (fastest in the speed check,
+  // SPEC §8 Stage 20.5), else ninfer's own 3.
+  const defaultDraftTokens = (family) => (family === "flashnext" ? 1 : 3)
+
+  // Basalt (SPEC §3.4, Stage 21.9): max-context is the one basic field; every other catalog
+  // option is a typed Server options field, in this order.
+  const BASALT_COMMON = ["max-context"]
+  const BASALT_KEYS = [
+    "kv", "max-running", "spec", "drafter", "vision",
+    "ram-reserve-mib", "checkpoint-pool-mib", "resident-budget-gib", "vram-reserve-mib",
+  ]
+
+  // Engine of a model file: the extension decides (§3.4); anything else is ninfer.
+  const engineOf = (model) => (/\.basalt$/i.test(String(model || "")) ? "basalt" : "ninfer")
+  const commonKeys = (engine) => (engine === "basalt" ? BASALT_COMMON : COMMON)
+  const serverKeys = (engine) => (engine === "basalt" ? BASALT_KEYS : SERVER_KEYS)
+
+  // fieldKeys(catalogKeys, engine) -> the options the editor shows as fields for a model whose
+  // catalog has catalogKeys: the engine's common keys plus its server keys the catalog has (in
+  // that order).
+  function fieldKeys(catalogKeys, engine = "ninfer") {
+    const have = new Set(catalogKeys || [])
+    return [...commonKeys(engine), ...serverKeys(engine).filter((k) => have.has(k))]
+  }
+
+  // Family labels: ninfer's families (§3.1); Basalt's family is the pack's architecture id,
+  // shown with a name where the runner knows it (§3.4).
+  const FAMILY_LABELS = { inkling2: "Inkling 2", qwen35core: "Qwen3.5-core", flashnext: "Qwen4 / Flash-Next" }
+  const BASALT_FAMILY_NAMES = { qwen4exp: "Qwen4", inkling2: "Inkling 2", gemma4: "Gemma 4" }
+  function familyLabel(engine, family) {
+    if (!family) return ""
+    if (engine === "basalt") return BASALT_FAMILY_NAMES[family] ? `${BASALT_FAMILY_NAMES[family]} (${family})` : family
+    return FAMILY_LABELS[family] || ""
+  }
+
+  // Engine badge text.
+  const engineLabel = (engine) => (engine === "basalt" ? "Basalt" : "ninfer")
+
+  // Options of a new (empty) profile for a model of this engine: Basalt has no "spec none"
+  // (spec is a token count there) and starts with the default profile's context.
+  const newProfileOptions = (engine) => (engine === "basalt" ? { "max-context": 32768 } : { "max-context": 16384, spec: "none" })
+
+  // splitOptions(options, fieldKeys) -> { fields: {key: value}, free: [{k, v}] }: the profile
+  // editor shows fieldKeys as fields and every other option as a Custom options row (sorted), so
+  // options of older profiles whose field was removed are kept (SPEC §5.1, Stage 18).
+  function splitOptions(options, fieldKeys) {
+    const fields = {}
+    const free = []
+    for (const k of Object.keys(options || {}).sort()) {
+      if (fieldKeys.includes(k)) fields[k] = options[k]
+      else free.push({ k, v: String(options[k]) })
+    }
+    return { fields, free }
+  }
+
+  // Value of an option typed in a text field: "true"/"false" -> bool, numeric -> number, else the
+  // string (trimmed).
+  function typedOption(raw) {
+    const t = String(raw).trim()
+    if (t === "true") return true
+    if (t === "false") return false
+    if (/^-?\d+(\.\d+)?$/.test(t)) return Number(t)
+    return t
+  }
+
+  return { MAX_TEXT_BYTES, COMMON, SERVER_KEYS, BASALT_COMMON, BASALT_KEYS, engineOf, commonKeys, serverKeys, familyLabel, engineLabel, newProfileOptions, fieldKeys, defaultVisionResidency, visionResidencyFix, defaultSpec, defaultDraftTokens, splitOptions, typedOption, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, fenceFor, langFor, attachText, formatText, imageType, checkImage, scaleSize, encodeType, buildContent, imageIds, visionResidency, visionMismatch, kib, parseMarkdown, parseInline, sortProfiles, fmtCount, compactTokens, fmtCost, approxCost, parsePrice, pricingFrom, usageCost }
+})()
+
+if (typeof module !== "undefined") module.exports = ChatLib
