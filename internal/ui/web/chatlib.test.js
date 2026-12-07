@@ -592,9 +592,9 @@ test("engineOf: the model file's extension picks the engine", () => {
 })
 
 test("fieldKeys per engine: Basalt has max-context basic and its catalog as Server options", () => {
-  const basaltCatalog = ["max-context", "kv", "max-running", "ram-reserve-mib", "checkpoint-pool-mib", "resident-budget-gib", "vram-reserve-mib", "spec", "drafter", "vision"]
+  const basaltCatalog = ["max-context", "kv", "max-running", "ram-reserve-mib", "checkpoint-pool-mib", "resident-budget-gib", "vram-reserve-mib", "spec", "drafter", "vision", "reasoning-effort"]
   const keys = L.fieldKeys(basaltCatalog, "basalt")
-  assert.deepEqual(keys, ["max-context", "kv", "max-running", "spec", "drafter", "vision", "ram-reserve-mib", "checkpoint-pool-mib", "resident-budget-gib", "vram-reserve-mib"])
+  assert.deepEqual(keys, ["max-context", "kv", "max-running", "spec", "drafter", "vision", "reasoning-effort", "ram-reserve-mib", "checkpoint-pool-mib", "resident-budget-gib", "vram-reserve-mib"])
   // a family without drafter (only qwen4exp has it)
   assert.ok(!L.fieldKeys(basaltCatalog.filter((k) => k !== "drafter"), "basalt").includes("drafter"))
   // ninfer keys are not Basalt fields, even when named in the catalog
@@ -607,7 +607,7 @@ test("fieldKeys per engine: Basalt has max-context basic and its catalog as Serv
 
 test("splitOptions per engine: a Basalt profile's options; ninfer options left over become rows", () => {
   const o = { "max-context": 32768, kv: "int8", "max-running": 1, "ram-reserve-mib": 3072, "checkpoint-pool-mib": 1024, spec: 3, drafter: "mtp", "suffix-draft": true }
-  const cat = ["max-context", "kv", "max-running", "ram-reserve-mib", "checkpoint-pool-mib", "resident-budget-gib", "vram-reserve-mib", "spec", "drafter", "vision"]
+  const cat = ["max-context", "kv", "max-running", "ram-reserve-mib", "checkpoint-pool-mib", "resident-budget-gib", "vram-reserve-mib", "spec", "drafter", "vision", "reasoning-effort"]
   const { fields, free } = L.splitOptions(o, L.fieldKeys(cat, "basalt"))
   assert.deepEqual(Object.keys(fields).sort(), ["checkpoint-pool-mib", "drafter", "kv", "max-context", "max-running", "ram-reserve-mib", "spec"])
   assert.deepEqual(free, [{ k: "suffix-draft", v: "true" }])

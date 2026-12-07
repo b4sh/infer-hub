@@ -219,6 +219,7 @@ func TestCatalogFull(t *testing.T) {
 		"max-context": ScopeEngine, "ram-reserve-mib": ScopeEngine, "checkpoint-pool-mib": ScopeEngine,
 		"resident-budget-gib": ScopeEngine, "vram-reserve-mib": ScopeEngine,
 		"kv": ScopeEntry, "max-running": ScopeEntry, "spec": ScopeEntry, "drafter": ScopeEntry, "vision": ScopeEntry,
+		"reasoning-effort": ScopeEntry,
 	}
 	if len(q) != len(wantScope) {
 		t.Fatalf("qwen4exp catalog has %d entries, want %d", len(q), len(wantScope))
@@ -288,6 +289,49 @@ func TestCatalogValues(t *testing.T) {
 	}
 	if probs := ValidateOptions(map[string]any{"drafter": "mtp"}, "inkling2"); len(probs) != 1 || probs[0] != "drafter is only for qwen4exp models" {
 		t.Errorf("drafter on inkling2: %q", probs)
+	}
+}
+
+// Stage 32: reasoning-effort per family, written to the model entry, absent when unset.
+func TestReasoningEffort(t *testing.T) {
+	all := "none,low,medium,high,xhigh,max"
+	for fam, want := range map[string]string{"qwen4exp": "none,low,high,xhigh", "inkling2": all, "gemma4": all, "": all} {
+		e := catalogKeys(fam)["reasoning-effort"]
+		if got := strings.Join(e.Values, ","); got != want || !e.Lossy {
+			t.Errorf("%q: %s lossy %v, want %s", fam, got, e.Lossy, want)
+		}
+		for _, v := range e.Values {
+			if probs := ValidateOptions(map[string]any{"reasoning-effort": v}, fam); len(probs) != 0 {
+				t.Errorf("%q %s: %q", fam, v, probs)
+			}
+		}
+	}
+	for _, v := range []any{"medium", "max", "minimal", "XHIGH", true} {
+		if probs := ValidateOptions(map[string]any{"reasoning-effort": v}, "qwen4exp"); len(probs) != 1 || !strings.Contains(probs[0], "reasoning-effort must be one of none, low, high, xhigh") {
+			t.Errorf("%v: %q", v, probs)
+		}
+	}
+	p, dir := qwenProfile(t)
+	for _, v := range []any{nil, "xhigh"} {
+		delete(p.Options, "reasoning-effort")
+		if v != nil {
+			p.Options["reasoning-effort"] = v
+		}
+		l, err := Build(launch.Input{Profile: p, ModelsDir: dir, Port: 8090})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Models []map[string]any
+			Engine map[string]any
+		}
+		if err := json.Unmarshal([]byte(l.Ini), &doc); err != nil {
+			t.Fatal(err)
+		}
+		_, inEngine := doc.Engine["reasoning-effort"]
+		if got, ok := doc.Models[0]["reasoning-effort"]; got != v || ok != (v != nil) || inEngine {
+			t.Errorf("%v: %s", v, l.Ini)
+		}
 	}
 }
 

@@ -37,8 +37,15 @@ func fl(v float64) *float64 { return &v }
 // Drafters lists the drafter values per family (only qwen4exp has the flag, §3.4).
 var Drafters = map[string][]string{"qwen4exp": {"mtp", "dflash2"}}
 
+// Efforts lists the reasoning-effort values per family without aliases (Qwen4: medium = high,
+// max = xhigh); a family not listed gets EffortsAll (§3.4, Stage 32).
+var Efforts = map[string][]string{"qwen4exp": {"none", "low", "high", "xhigh"}}
+
+// EffortsAll is every value Basalt's --reasoning-effort takes.
+var EffortsAll = []string{"none", "low", "medium", "high", "xhigh", "max"}
+
 // catalog is the Basalt option catalog (§3.4, Stage 21.6). Scope follows Basalt's config
-// reader: the server's model options (max-running, vision) and the per-model engine flags
+// reader: the server's model options (max-running, vision, reasoning-effort) and the per-model engine flags
 // (kv, spec, drafter) go in the model entry, where an unknown flag stops the start; the
 // generic engine flags go in "engine". Lossy flags (route-prior, route-tail-skip,
 // relaxed-drafting) and the flags not checked in 21.1 (suffix-draft, prompt-cache-root) are
@@ -64,6 +71,8 @@ var catalog = []memopts.Entry{
 		Help: "drafter: the model's MTP head or the pack's DFlash 2 drafter"},
 	{Key: "vision", Type: memopts.TypeEnum, Values: []string{"dynamic", "off"}, Scope: ScopeEntry, Family: memopts.FamilyAll,
 		Default: "off", Help: "image input; dynamic loads the vision tower when an image comes"},
+	{Key: "reasoning-effort", Type: memopts.TypeEnum, Lossy: true, Scope: ScopeEntry, Family: memopts.FamilyAll,
+		Default: "the model's", Help: "default reasoning effort; a request's own value wins, none = no thinking"},
 }
 
 func applies(e *memopts.Entry, family string) bool {
@@ -81,6 +90,8 @@ func Catalog(family string) []memopts.Entry {
 		switch e.Key {
 		case "kv":
 			e.Values = kvValues(family)
+		case "reasoning-effort":
+			e.Values = effortValues(family)
 		case "drafter":
 			e.Values = append([]string{}, Drafters[family]...)
 		default:
@@ -96,6 +107,13 @@ func kvValues(family string) []string {
 		return append([]string{}, l...)
 	}
 	return append([]string{}, KVAll...)
+}
+
+func effortValues(family string) []string {
+	if l, ok := Efforts[family]; ok {
+		return append([]string{}, l...)
+	}
+	return append([]string{}, EffortsAll...)
 }
 
 func entry(key, family string) (memopts.Entry, bool) {

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Basalt profiles: `reasoning-effort`, the default for requests that do not set one (Qwen4: `none`,
+  `low`, `high`, `xhigh`). Needs Basalt 0.4.1 or newer when set.
+
 ## 1.4.0 — 2026-12-07
 
 ### Added

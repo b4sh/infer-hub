@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -61,6 +62,27 @@ func TestBasaltUIAPI(t *testing.T) {
 	if c.Engine != "basalt" || c.Family != "qwen4exp" || scopes["drafter"] != "entry" || scopes["max-context"] != "engine" || scopes["kv"] != "entry" {
 		t.Fatalf("%+v", c)
 	}
+	// Stage 32: reasoning-effort is offered, saves and shows in the launch preview
+	if scopes["reasoning-effort"] != "entry" {
+		t.Fatalf("no reasoning-effort: %v", scopes)
+	}
+	for _, x := range []struct {
+		effort string
+		code   int
+	}{{"xhigh", 200}, {"medium", 400}} {
+		p, err := e.app.Profile(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.Profile.Options["reasoning-effort"] = x.effort
+		b, _ := json.Marshal(p.Profile)
+		want(t, e.do(t, "PUT", "/api/profiles/"+id, string(b)), x.code)
+	}
+	if p, err := e.app.Profile(id); err != nil || p.Profile.Options["reasoning-effort"] != "xhigh" {
+		t.Fatalf("saved %+v %v", p, err)
+	} else if pv := e.app.Preview(p.Profile); !pv.OK || !strings.Contains(pv.Ini, `"reasoning-effort": "xhigh"`) {
+		t.Fatalf("preview %+v", pv)
+	}
 	e.do(t, "GET", "/api/options/catalog?model=m.ninfer", "").json(t, &c)
 	if c.Engine != "ninfer" {
 		t.Fatalf("%+v", c)
@@ -101,7 +123,7 @@ func TestBasaltUIPage(t *testing.T) {
 	js := string(e.do(t, "GET", "/app.js", "").body)
 	for _, s := range []string{
 		"ChatLib.fieldKeys(S.catalog.entries.map((e) => e.key), draftEngine())",
-		"ChatLib.serverKeys(draftEngine())",
+		"ChatLib.serverKeys(draftEngine())", "Other Basalt flags are refused.",
 		"basaltExe: $(\"s-basalt\").value.trim()", "basaltPython: $(\"s-basalt-python\").value.trim()",
 		"engineBadge(eng)", "engineBadge(engineOfItem(m))", "ChatLib.familyLabel(",
 		`"Set basalt.exe in Settings"`, "!basaltMissing(p)",
@@ -119,7 +141,7 @@ func TestBasaltUIPage(t *testing.T) {
 	lib := string(e.do(t, "GET", "/chatlib.js", "").body)
 	for _, s := range []string{
 		`const BASALT_COMMON = ["max-context"]`,
-		`"kv", "max-running", "spec", "drafter", "vision",`,
+		`"kv", "max-running", "spec", "drafter", "vision", "reasoning-effort",`,
 		`qwen4exp: "Qwen4"`,
 	} {
 		if !strings.Contains(lib, s) {

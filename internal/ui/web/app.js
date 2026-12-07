@@ -834,7 +834,7 @@ function renderEngineFields() {
     : "Max tokens per conversation. More context uses more VRAM."
   $("mem-hint").replaceChildren(
     ...(b
-      ? ["Empty = Basalt default. ", el("span", { class: "badge", textContent: "entry" }), " options go in the model entry of the launch JSON, ", el("span", { class: "badge", textContent: "engine" }), " options in \"engine\". Other Basalt flags: Custom options (the start fails on an unknown one)."]
+      ? ["Empty = Basalt default. ", el("span", { class: "badge", textContent: "entry" }), " options go in the model entry of the launch JSON, ", el("span", { class: "badge", textContent: "engine" }), " options in \"engine\". ", el("span", { class: "badge warn", textContent: "lossy" }), " options change the output. Other Basalt flags are refused."]
       : ["Empty = ninfer default. ", el("span", { class: "badge warn", textContent: "lossy" }), " options change the output. Other ninfer options: Custom options."]),
   )
   $("misc-title").textContent = b ? "Strict tools, notes" : "Step-down, strict tools, notes"

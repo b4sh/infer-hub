@@ -734,7 +734,7 @@ const ChatLib = (() => {
   // option is a typed Server options field, in this order.
   const BASALT_COMMON = ["max-context"]
   const BASALT_KEYS = [
-    "kv", "max-running", "spec", "drafter", "vision",
+    "kv", "max-running", "spec", "drafter", "vision", "reasoning-effort",
     "ram-reserve-mib", "checkpoint-pool-mib", "resident-budget-gib", "vram-reserve-mib",
   ]
 
