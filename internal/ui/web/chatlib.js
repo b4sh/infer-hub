@@ -919,52 +919,90 @@ const ChatLib = (() => {
   // ---- tile charts (Stage 29, 30): lines over a fixed time window ----
 
   const CHART_MS = 300000
+  const TREND_MS = 45000 // sigma of the averaging over requests
+  const GRID_MS = 5000
 
-  // Chart value of one request, null = no data.
-  const REQUEST_VALUES = {
-    decode: (s) => (s.decodeTokS > 0 ? s.decodeTokS : null),
-    prefill: (s) => (prefillCounts(s) ? s.prefillTokS : null),
+  // One request as [amount, weight], null = no data; an average is Σ amount / Σ weight. Rates are
+  // tokens over seconds, so a short reply counts little.
+  const rateParts = (rate, tokens) => [tokens || 1, (tokens || 1) / rate]
+  const REQUEST_PARTS = {
+    decode: (s) => (s.decodeTokS > 0 ? rateParts(s.decodeTokS, s.outputTokens) : null),
+    prefill: (s) => (prefillCounts(s) ? rateParts(s.prefillTokS, uncached(s)) : null),
     // ninfer logs token counts, Basalt only a percentage
-    accept: (s) => (s.specDrafted > 0 ? (100 * (s.specAccepted || 0)) / s.specDrafted : null),
-    acceptBasalt: (s) => s.acceptPct ?? null,
-    expertHit: (s) => s.expertHitPct ?? null,
+    accept: (s) => (s.specDrafted > 0 ? [100 * (s.specAccepted || 0), s.specDrafted] : null),
+    acceptBasalt: (s) => (s.acceptPct != null ? [s.acceptPct, 1] : null),
+    expertHit: (s) => (s.expertHitPct != null ? [s.expertHitPct, 1] : null),
   }
 
-  // windowLine([{ t, v }], end, windowMs) -> [{ x, v }], x 0..100 by time with end at 100. A line
-  // that began before the window is cut at x = 0. null without a point in the window.
-  function windowLine(points, end, windowMs) {
+  const gauss = (d, sigma) => Math.exp(-(d * d) / (2 * sigma * sigma))
+
+  // timeLine(samples, { windowMs, value }) -> [{ x, v }], x 0..100 by sample time with the newest
+  // at 100; older samples than the window are dropped. null below two points (no chart).
+  function timeLine(samples, { windowMs = CHART_MS, value }) {
+    if (!samples || samples.length < 2) return null
+    const end = Date.parse(samples.at(-1).at)
+    const pts = samples.map((s) => ({ x: 100 - ((end - Date.parse(s.at)) / windowMs) * 100, v: value(s) })).filter((p) => p.x >= 0 && p.x <= 100)
+    return pts.length < 2 ? null : pts
+  }
+
+  // gridLine(first, end, windowMs, f) -> points as timeLine, f(t) from first (or the window's left
+  // edge) to end on a fixed clock grid, so the line only shifts as time passes.
+  function gridLine(first, end, windowMs, f) {
     const start = end - windowMs
-    const inside = points.filter((p) => p.t >= start && p.t <= end)
-    if (!inside.length) return null
-    const before = points.findLast((p) => p.t < start)
-    const next = inside[0]
-    if (before && next.t > start) {
-      inside.unshift({ t: start, v: before.v + ((next.v - before.v) * (start - before.t)) / (next.t - before.t) })
+    const from = Math.max(first, start)
+    if (from >= end) return null
+    const times = [from]
+    for (let t = (Math.floor(from / GRID_MS) + 1) * GRID_MS; t < end; t += GRID_MS) times.push(t)
+    times.push(end)
+    return times.map((t) => ({ x: ((t - start) / windowMs) * 100, v: f(t) }))
+  }
+
+  // trendLine(samples, { end, windowMs, parts }) -> points as timeLine: the average of the requests
+  // around each time (REQUEST_PARTS). From the first request to end; after the last request its
+  // average is held, so the line always reaches the right edge.
+  function trendLine(samples, { end, windowMs = CHART_MS, parts }) {
+    let req = (samples || []).map((s) => ({ t: Date.parse(s.at), p: parts(s) })).filter((r) => r.p && r.t <= end)
+    if (!req.length) return null
+    const first = req[0].t
+    // only requests that can change the visible part: those near the last one before it, and later
+    const before = req.findLast((r) => r.t <= end - windowMs)
+    if (before) req = req.filter((r) => r.t >= before.t - 4 * TREND_MS)
+    const avg = req.map(({ t }) => {
+      let n = 0
+      let d = 0
+      for (const r of req) {
+        const w = gauss(r.t - t, TREND_MS)
+        n += w * r.p[0]
+        d += w * r.p[1]
+      }
+      return { t, v: n / d }
+    })
+    // straight between the requests, held outside
+    const at = (t) => {
+      const i = avg.findIndex((a) => a.t >= t)
+      if (i < 0) return avg.at(-1).v
+      if (i === 0) return avg[0].v
+      const [a, b] = [avg[i - 1], avg[i]]
+      return a.v + ((b.v - a.v) * (t - a.t)) / (b.t - a.t)
     }
-    return inside.map((p) => ({ x: ((p.t - start) / windowMs) * 100, v: p.v }))
+    // a narrow second average rounds the corners
+    const near = [-4, -3, -2, -1, 0, 1, 2, 3, 4].map((k) => [k * GRID_MS, gauss(k, 2)])
+    const sum = near.reduce((a, [, w]) => a + w, 0)
+    return gridLine(first, end, windowMs, (t) => near.reduce((a, [dt, w]) => a + w * at(t + dt), 0) / sum)
   }
 
-  // timeLine(samples, { end, windowMs, value }) -> points as windowLine, one per sample with a
-  // value; end (ms) defaults to the newest sample.
-  function timeLine(samples, { end, windowMs = CHART_MS, value }) {
-    if (!samples || !samples.length) return null
-    const points = samples.map((s) => ({ t: Date.parse(s.at), v: value(s) })).filter((p) => p.v != null)
-    return windowLine(points, end ?? Date.parse(samples.at(-1).at), windowMs)
-  }
-
-  // rateLine(samples, { end, windowMs }) -> points as windowLine: requests finished in the 60 s
-  // before each point, from the first request on. The points sit on a fixed 5 s clock grid (and at
-  // end), so the line only shifts as time passes.
+  // rateLine(samples, { end, windowMs }) -> points as timeLine: smoothed requests per minute from
+  // the first request to end. Near end only the past half of the average exists, so it is scaled up
+  // by the missing share (logistic approximation of the normal distribution).
   function rateLine(samples, { end, windowMs = CHART_MS }) {
-    if (!samples || !samples.length) return null
-    const STEP = 5000
-    const times = samples.map((s) => Date.parse(s.at))
-    const count = (t) => times.filter((x) => x > t - 60000 && x <= t).length
-    const points = []
-    const from = Math.max(times[0], end - windowMs)
-    for (let t = Math.floor(from / STEP) * STEP; t < end; t += STEP) points.push({ t, v: count(t) })
-    points.push({ t: end, v: count(end) })
-    return windowLine(points, end, windowMs)
+    const times = (samples || []).map((s) => Date.parse(s.at)).filter((t) => t <= end)
+    if (!times.length) return null
+    const recent = times.filter((t) => t >= end - windowMs - 4 * TREND_MS)
+    const perMin = 60000 / (TREND_MS * Math.sqrt(2 * Math.PI))
+    return gridLine(times[0], end, windowMs, (t) => {
+      const known = 1 / (1 + Math.exp((-1.702 * (end - t)) / TREND_MS))
+      return (perMin * recent.reduce((a, x) => a + gauss(x - t, TREND_MS), 0)) / known
+    })
   }
 
   // upTime(ms) -> "12s", "38m", "1h 12m" for the Engine group's head.
@@ -1060,7 +1098,7 @@ const ChatLib = (() => {
     ]
   }
 
-  return { MAX_TEXT_BYTES, COMMON, SERVER_KEYS, BASALT_COMMON, BASALT_KEYS, engineOf, commonKeys, serverKeys, familyLabel, engineLabel, newProfileOptions, fieldKeys, defaultVisionResidency, visionResidencyFix, defaultSpec, defaultDraftTokens, splitOptions, typedOption, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, fenceFor, langFor, attachText, formatText, imageType, checkImage, scaleSize, encodeType, buildContent, imageIds, visionResidency, visionMismatch, kib, parseMarkdown, parseInline, sortProfiles, fmtCount, compactTokens, fmtCost, approxCost, parsePrice, pricingFrom, usageCost, LIVE_STALE_MS, liveDecode, decodeTile, MEM_LOW_FRAC, memTile, hostTiles, MIN_PREFILL_TOKENS, prefillStats, prefillTile, REQUEST_VALUES, timeLine, rateLine, proxyOff, invalidSettings, monitorGroups }
+  return { MAX_TEXT_BYTES, COMMON, SERVER_KEYS, BASALT_COMMON, BASALT_KEYS, engineOf, commonKeys, serverKeys, familyLabel, engineLabel, newProfileOptions, fieldKeys, defaultVisionResidency, visionResidencyFix, defaultSpec, defaultDraftTokens, splitOptions, typedOption, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, fenceFor, langFor, attachText, formatText, imageType, checkImage, scaleSize, encodeType, buildContent, imageIds, visionResidency, visionMismatch, kib, parseMarkdown, parseInline, sortProfiles, fmtCount, compactTokens, fmtCost, approxCost, parsePrice, pricingFrom, usageCost, LIVE_STALE_MS, liveDecode, decodeTile, MEM_LOW_FRAC, memTile, hostTiles, MIN_PREFILL_TOKENS, prefillStats, prefillTile, REQUEST_PARTS, timeLine, trendLine, rateLine, proxyOff, invalidSettings, monitorGroups }
 })()
 
 if (typeof module !== "undefined") module.exports = ChatLib

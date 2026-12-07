@@ -5,8 +5,8 @@
 ### Changed
 - Monitor charts have a fixed time window with the newest data on the right, so new samples no
   longer squeeze the older ones: every chart is a line over the last 5 minutes.
-  Decode speed, Prefill, Draft acceptance and Expert cache hit have one point per request,
-  Requests shows the requests per minute.
+  Decode speed, Prefill, Draft acceptance, Expert cache hit and Requests show a smoothed average,
+  so a trend (e.g. the engine getting slower) is visible.
 - The log on the Monitor can be collapsed and is collapsed when the page opens.
 - Prefill tile: shorter second line, `mean 2,849 tok/s · 1.5K / 0.5 s` (prompt size / time).
 - The request history of a run holds 2000 requests (200 before). The means of Prefill and, with

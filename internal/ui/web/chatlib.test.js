@@ -888,55 +888,72 @@ const at = (ms, s = {}) => ({ at: new Date(C0 + ms).toISOString(), ...s })
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} != ${b}`)
 const value = (s) => s.v
 
-test("request values: no data is null, 0 % is not", () => {
-  const V = L.REQUEST_VALUES
-  assert.deepEqual([V.decode({ decodeTokS: 80 }), V.decode({}), V.decode({ decodeTokS: 0 })], [80, null, null])
-  assert.equal(V.prefill({ prefillTokS: 900, promptTokens: 3000, cachedTokens: 1000 }), 900)
-  assert.equal(V.prefill({ prefillTokS: 900, promptTokens: 3000, cachedTokens: 2900 }), null)
-  assert.equal(V.accept({ specDrafted: 200, specAccepted: 50 }), 25)
-  assert.equal(V.accept({ specDrafted: 10 }), 0) // the API omits specAccepted 0
-  assert.equal(V.accept({}), null)
-  for (const [f, k] of [[V.acceptBasalt, "acceptPct"], [V.expertHit, "expertHitPct"]]) assert.deepEqual([f({ [k]: 40 }), f({ [k]: 0 }), f({})], [40, 0, null])
+test("request parts: rates weigh by tokens, no data is null, 0 % is not", () => {
+  const P = L.REQUEST_PARTS
+  assert.deepEqual([P.decode({ decodeTokS: 100, outputTokens: 500 }), P.decode({ decodeTokS: 50 }), P.decode({ outputTokens: 5 })], [[500, 5], [1, 1 / 50], null])
+  assert.deepEqual(P.prefill({ prefillTokS: 1000, promptTokens: 3000, cachedTokens: 1000 }), [2000, 2])
+  assert.equal(P.prefill({ prefillTokS: 900, promptTokens: 3000, cachedTokens: 2900 }), null)
+  assert.deepEqual([P.accept({ specDrafted: 200, specAccepted: 50 }), P.accept({})], [[5000, 200], null])
+  assert.deepEqual(P.accept({ specDrafted: 10 }), [0, 10]) // the API omits specAccepted 0
+  for (const [f, k] of [[P.acceptBasalt, "acceptPct"], [P.expertHit, "expertHitPct"]]) assert.deepEqual([f({ [k]: 40 }), f({ [k]: 0 }), f({})], [[40, 1], [0, 1], null])
 })
 
-test("timeLine: x by time, newest at the right edge", () => {
+test("timeLine: x by time, newest at the right edge, 5 min window", () => {
   const s = [at(0, { v: 1 }), at(3000, { v: 2 })]
-  const two = L.timeLine(s, { value })
-  assert.deepEqual(two, [{ x: 99, v: 1 }, { x: 100, v: 2 }]) // 3 s of 5 min = 1 %
+  assert.deepEqual(L.timeLine(s, { value }), [{ x: 99, v: 1 }, { x: 100, v: 2 }]) // 3 s of 5 min = 1 %
   // one more sample only shifts the older ones
   assert.deepEqual(L.timeLine([...s, at(6000, { v: 3 })], { value }), [{ x: 98, v: 1 }, { x: 99, v: 2 }, { x: 100, v: 3 }])
-})
-
-test("timeLine: window of 5 min, cut at the left edge", () => {
   const full = L.timeLine(Array.from({ length: 400 }, (_, i) => at(i * 2000, { v: i })), { value })
   assert.equal(full.length, 151) // 5 min in 2 s steps, both ends
   assert.deepEqual([full[0], full.at(-1)], [{ x: 0, v: 249 }, { x: 100, v: 399 }])
-  // 10 at -6 min, 20 at -4 min: 15 at the edge
-  const cut = L.timeLine([at(-360000, { v: 10 }), at(-240000, { v: 20 })], { end: C0, value })
-  assert.deepEqual(cut, [{ x: 0, v: 15 }, { x: 20, v: 20 }])
+  for (const x of [undefined, [], [at(0)], [at(0), at(300001)]]) assert.equal(L.timeLine(x, { value }), null)
 })
 
-test("timeLine: end, samples without a value, one or no point", () => {
-  const s = [at(-150000, { v: 5 }), at(-60000, { v: null }), at(-30000, { v: 0 })]
-  assert.deepEqual(L.timeLine(s, { end: C0, value }), [{ x: 50, v: 5 }, { x: 90, v: 0 }])
-  assert.deepEqual(L.timeLine([at(0, { v: 5 })], { value }), [{ x: 100, v: 5 }])
-  for (const x of [undefined, [], [at(0)], [at(-300001, { v: 1 })], [at(1, { v: 1 })]]) assert.equal(L.timeLine(x, { end: C0, value }), null)
+const dec = (ms, decodeTokS, outputTokens = 500) => at(ms, { decodeTokS, outputTokens })
+const trend = (s, end = 0) => L.trendLine(s, { end: C0 + end, parts: L.REQUEST_PARTS.decode })
+const maxStep = (p) => Math.max(...p.slice(1).map((q, i) => Math.abs(q.v - p[i].v)))
+
+test("trendLine: reaches the right edge while the next request runs", () => {
+  const one = trend([dec(-150000, 80)])
+  assert.deepEqual([one[0].x, one.at(-1).x], [50, 100]) // from the first request on
+  for (const p of one) near(p.v, 80)
+  const idle = trend([dec(-900000, 60), dec(-890000, 60)]) // all older than the window
+  assert.deepEqual([idle[0].x, idle.at(-1).x], [0, 100])
+  for (const p of idle) near(p.v, 60)
+  // held: after the last request the value does not move as time passes
+  const s = [dec(-200000, 100), dec(-160000, 50), dec(-120000, 90)]
+  near(trend(s).at(-1).v, trend(s, 400000).at(-1).v)
 })
 
-test("rateLine: requests of the last 60 s from the first request on", () => {
-  const s = [at(-100000), at(-98000), at(-50000)]
-  const v = (end) => new Map(L.rateLine(s, { end: C0 + end }).map((p) => [Math.round(C0 + end - (100 - p.x) * 3000 - C0), p.v]))
-  const now = v(0)
-  assert.equal(Math.min(...now.keys()), -100000) // nothing before the first request
-  assert.deepEqual([-100000, -95000, -50000, -45000, -40000, -35000, 0].map((t) => now.get(t)), [1, 2, 3, 3, 2, 1, 1])
-  // time passing only shifts the line: the same values at the same clock times
-  const later = v(1700)
-  for (const [t, n] of now) assert.equal(later.get(t), n)
-  assert.equal(v(60000).get(60000), 0)
-  // a long idle time is a line at 0 over the whole window
-  const idle = L.rateLine(s, { end: C0 + 3600000 })
-  assert.deepEqual([idle[0].x, idle.at(-1).x, Math.max(...idle.map((p) => p.v))], [0, 100, 0])
-  for (const x of [undefined, []]) assert.equal(L.rateLine(x, { end: C0 }), null)
+test("trendLine: averaged, a short slow reply hardly counts, a slowdown shows", () => {
+  const steady = Array.from({ length: 30 }, (_, i) => dec(-i * 10000, i % 2 ? 80 : 120)).reverse()
+  for (const p of trend(steady)) assert.ok(Math.abs(p.v - 96) < 4, String(p.v)) // Σ tokens / Σ time
+  const short = trend([dec(-200000, 100), dec(-190000, 10, 5), dec(-180000, 100), dec(-60000, 100)])
+  for (const p of short) assert.ok(p.v > 93, String(p.v))
+  const slower = trend(Array.from({ length: 30 }, (_, i) => dec(-290000 + i * 10000, 150 - i * 3)))
+  for (let i = 1; i < slower.length; i++) assert.ok(slower[i].v <= slower[i - 1].v + 1e-9)
+  assert.ok(slower[0].v > 130 && slower.at(-1).v < 85)
+  // a drop from 120 to 60 is a slope, not an edge
+  const drop = trend(Array.from({ length: 30 }, (_, i) => dec(-290000 + i * 10000, i < 15 ? 120 : 60)))
+  assert.ok(maxStep(drop) < 6, String(maxStep(drop)))
+})
+
+test("trendLine: no data, requests without the value or after end", () => {
+  for (const s of [undefined, [], [at(-1000)], [dec(1, 50)]]) assert.equal(trend(s), null)
+  for (const p of trend([dec(-100000, 70), at(-50000)])) near(p.v, 70)
+})
+
+test("rateLine: smooth requests per minute up to now", () => {
+  const rate = (s, end = 0) => L.rateLine(s, { end: C0 + end })
+  const steady = rate(Array.from({ length: 80 }, (_, i) => at(-790000 + i * 10000))) // 6 per minute
+  assert.deepEqual([steady[0].x, steady.at(-1).x], [0, 100])
+  for (const p of steady) assert.ok(Math.abs(p.v - 6) < 0.7, String(p.v))
+  // bursts with a pause: no steps
+  const burst = [-250000, -248000, -240000, -235000, -120000, -118000, -60000, -20000].map((t) => at(t))
+  assert.ok(maxStep(rate(burst)) < 0.4, String(maxStep(rate(burst))))
+  assert.ok(rate(burst, 600000).every((p) => p.v < 1e-3)) // idle: back to 0
+  assert.equal(rate([at(-150000)])[0].x, 50) // nothing before the first request
+  for (const s of [undefined, [], [at(1)]]) assert.equal(rate(s), null)
 })
 
 // ---------- Monitor tile groups (Stage 27.1) ----------

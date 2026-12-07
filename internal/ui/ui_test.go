@@ -1038,7 +1038,7 @@ func TestPageHasMemoryTile(t *testing.T) {
 func TestPageHasPrefillTile(t *testing.T) {
 	e := newEnv(t, false)
 	js := string(e.do(t, "GET", "/app.js", "").body)
-	for _, s := range []string{"ChatLib.prefillTile(m.requests)", `id: "t-prefill"`, `perReq("prefill")`} {
+	for _, s := range []string{"ChatLib.prefillTile(m.requests)", `id: "t-prefill"`, `trend("prefill")`} {
 		if !strings.Contains(js, s) {
 			t.Fatalf("app.js has no %q", s)
 		}
@@ -1061,8 +1061,8 @@ func TestPageHasChartWindows(t *testing.T) {
 	e := newEnv(t, false)
 	js := string(e.do(t, "GET", "/app.js", "").body)
 	for _, s := range []string{"function spark(", "ChatLib.timeLine(t.samples", "hostLine(ht.vram)", "hostLine(ht.mem)",
-		"ChatLib.timeLine(m.requests", `perReq("decode")`, `perReq("prefill")`, `perReq("accept", 100)`,
-		`perReq("acceptBasalt", 100)`, `perReq("expertHit", 100)`, "ChatLib.rateLine(m.requests",
+		"ChatLib.trendLine(m.requests", `trend("decode")`, `trend("prefill")`, `trend("accept", 100)`,
+		`trend("acceptBasalt", 100)`, `trend("expertHit", 100)`, "ChatLib.rateLine(m.requests",
 		fmt.Sprintf("MAX_REQUEST_SAMPLES = %d ", app.MaxRequestSamples),
 		fmt.Sprintf("MAX_VRAM_SAMPLES = %d ", app.MaxVRAMSamples),
 		fmt.Sprintf("MAX_MEM_SAMPLES = %d ", app.MaxMemSamples),

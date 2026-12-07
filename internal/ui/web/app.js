@@ -223,13 +223,12 @@ function chartSvg(paths) {
   return s
 }
 
-// spark(points, max): line with an area below from ChatLib.timeLine / rateLine points, a dot for
-// a single one; scale 0..max, without max to the highest point × 1.1. null without points.
+// spark(points, max): line with an area below from ChatLib.timeLine / trendLine / rateLine points;
+// scale 0..max, without max to the highest point × 1.1 (at least 1). null without points.
 function spark(pts, max) {
   if (!pts) return null
-  const hi = max || Math.max(...pts.map((p) => p.v)) * 1.1 || 1
+  const hi = max || Math.max(1, ...pts.map((p) => p.v * 1.1))
   const xy = pts.map((p) => `${p.x.toFixed(2)} ${(39 - (p.v / hi) * 37).toFixed(2)}`)
-  if (pts.length === 1) return chartSvg([["dot", `M${xy[0]}h0`]])
   const line = `M${xy.join(" L")}`
   return chartSvg([["area", `${line} L${pts.at(-1).x.toFixed(2)} 40 L${pts[0].x.toFixed(2)} 40 Z`], ["line", line]])
 }
@@ -302,7 +301,7 @@ function renderStats() {
   const lastReq = m.requests.at(-1)
   const lastAt = lastReq ? Date.parse(lastReq.at) : now
   const end = busy ? Math.max(now, lastAt) : lastAt
-  const perReq = (metric, max) => spark(ChatLib.timeLine(m.requests, { end, value: ChatLib.REQUEST_VALUES[metric] }), max)
+  const trend = (metric, max) => spark(ChatLib.trendLine(m.requests, { end, parts: ChatLib.REQUEST_PARTS[metric] }), max)
 
   const tok = m.requests.filter((x) => x.decodeTokS > 0).map((x) => x.decodeTokS)
   const live = S.live.value(now)
@@ -312,11 +311,11 @@ function renderStats() {
   const dt = ChatLib.decodeTile(live, held ?? (tok.at(-1) || r.lastDecodeTokS))
   tiles.push(tile("Decode speed", dt.value, dt.unit, r.meanDecodeTokS ? `mean ${r.meanDecodeTokS} tok/s` : "", {
     id: "t-tok",
-    chart: perReq("decode"),
+    chart: trend("decode"),
   }))
 
   const pt = ChatLib.prefillTile(m.requests)
-  tiles.push(tile("Prefill", pt.value, pt.unit, pt.sub, { id: "t-prefill", chart: perReq("prefill") }))
+  tiles.push(tile("Prefill", pt.value, pt.unit, pt.sub, { id: "t-prefill", chart: trend("prefill") }))
 
   const basalt = runEngine(r) === "basalt"
   if (basalt) {
@@ -328,11 +327,11 @@ function renderStats() {
     const lastHit = r.lastExpertHitPct != null ? r.lastExpertHitPct : hit.at(-1)
     tiles.push(tile("Draft acceptance", lastAcc != null ? String(Math.round(lastAcc)) : "–", lastAcc != null ? "%" : "", mean(acc) ? `mean ${mean(acc)} %` : "", {
       id: "t-acc",
-      chart: perReq("acceptBasalt", 100),
+      chart: trend("acceptBasalt", 100),
     }))
     tiles.push(tile("Expert cache hit", lastHit != null ? String(Math.round(lastHit * 10) / 10) : "–", lastHit != null ? "%" : "", mean(hit) ? `mean ${mean(hit)} %` : "", {
       id: "t-hit",
-      chart: perReq("expertHit", 100),
+      chart: trend("expertHit", 100),
     }))
     tiles.push(tile("RAM warnings", fmt(r.warnings || 0), "", r.lastWarning || "", { id: "t-warn", bad: (r.warnings || 0) > 0 }))
   } else {
@@ -340,7 +339,7 @@ function renderStats() {
     const overall = r.specDrafted ? ((100 * r.specAccepted) / r.specDrafted).toFixed(1) : null
     tiles.push(tile("Draft acceptance", acc.length ? String(Math.round(acc.at(-1))) : "–", acc.length ? "%" : "", overall ? `overall ${overall} %` : "", {
       id: "t-acc",
-      chart: perReq("accept", 100),
+      chart: trend("accept", 100),
     }))
   }
 
