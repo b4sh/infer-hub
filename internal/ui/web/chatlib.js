@@ -919,7 +919,8 @@ const ChatLib = (() => {
   // ---- tile charts (Stage 29, 30): lines over a fixed time window ----
 
   const CHART_MS = 300000
-  const TREND_MS = 45000 // sigma of the averaging over requests
+  const TREND_MS = 20000 // sigma of the averaging over requests
+  const RATE_MS = 45000 // sigma for requests per minute; wider, one request would be a spike
   const GRID_MS = 5000
 
   // One request as [amount, weight], null = no data; an average is Σ amount / Σ weight. Rates are
@@ -997,11 +998,11 @@ const ChatLib = (() => {
   function rateLine(samples, { end, windowMs = CHART_MS }) {
     const times = (samples || []).map((s) => Date.parse(s.at)).filter((t) => t <= end)
     if (!times.length) return null
-    const recent = times.filter((t) => t >= end - windowMs - 4 * TREND_MS)
-    const perMin = 60000 / (TREND_MS * Math.sqrt(2 * Math.PI))
+    const recent = times.filter((t) => t >= end - windowMs - 4 * RATE_MS)
+    const perMin = 60000 / (RATE_MS * Math.sqrt(2 * Math.PI))
     return gridLine(times[0], end, windowMs, (t) => {
-      const known = 1 / (1 + Math.exp((-1.702 * (end - t)) / TREND_MS))
-      return (perMin * recent.reduce((a, x) => a + gauss(x - t, TREND_MS), 0)) / known
+      const known = 1 / (1 + Math.exp((-1.702 * (end - t)) / RATE_MS))
+      return (perMin * recent.reduce((a, x) => a + gauss(x - t, RATE_MS), 0)) / known
     })
   }
 

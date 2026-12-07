@@ -936,6 +936,9 @@ test("trendLine: averaged, a short slow reply hardly counts, a slowdown shows", 
   // a drop from 120 to 60 is a slope, not an edge
   const drop = trend(Array.from({ length: 30 }, (_, i) => dec(-290000 + i * 10000, i < 15 ? 120 : 60)))
   assert.ok(maxStep(drop) < 6, String(maxStep(drop)))
+  // a slow minute (120 -> 60 -> 120) is not averaged away
+  const dip = trend(Array.from({ length: 30 }, (_, i) => dec(-290000 + i * 10000, i >= 12 && i < 18 ? 60 : 120)))
+  assert.ok(Math.min(...dip.map((p) => p.v)) < 70)
 })
 
 test("trendLine: no data, requests without the value or after end", () => {
