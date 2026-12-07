@@ -181,6 +181,7 @@ func (a *App) PreparePython() (*BasaltPython, *Error) {
 				a.mu.Unlock()
 				a.emit(SrcApp, EvPythonPrepare, map[string]any{"line": l})
 			})
+			a.refreshBasaltPy() // before Running ends: who sees the end sees the new setup check
 			now := time.Now()
 			a.mu.Lock()
 			run.state.Running, run.state.FinishedAt = false, &now
@@ -188,7 +189,6 @@ func (a *App) PreparePython() (*BasaltPython, *Error) {
 				run.state.Error = err.Error()
 			}
 			a.mu.Unlock()
-			a.refreshBasaltPy()
 			a.emit(SrcApp, EvPythonPrepare, map[string]any{"done": true, "error": run.state.Error})
 		}()
 	}
@@ -226,7 +226,7 @@ func (a *App) DeletePythonEnv(hash string) *Error {
 		if e.InUse && !e.Pending {
 			return errf(409, KindConflict, "environment %s is used by the current Basalt install", hash)
 		}
-		if err := os.RemoveAll(e.Dir); err != nil {
+		if err := pyenv.RemoveAll(e.Dir); err != nil {
 			return errf(500, "", "%v", err)
 		}
 		a.refreshBasaltPy()

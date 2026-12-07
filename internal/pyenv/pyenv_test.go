@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -253,5 +254,124 @@ func TestMakeTwoCallers(t *testing.T) {
 	wg.Wait()
 	if errs[0] != nil || errs[1] != nil || f.pipRuns() != 1 || !l2.has("Successfully installed") {
 		t.Fatalf("errs %v, pip runs %d, second caller lines %v", errs, f.pipRuns(), l2.l)
+	}
+}
+
+// holdOnInstalled returns a Make log func that opens a file in the .tmp folder when pip is done
+// (before the rename), like a virus scanner, and the channel that gets the open file.
+func holdOnInstalled(t *testing.T, r Request) (func(string), chan *os.File) {
+	held := make(chan *os.File, 1)
+	return func(l string) {
+		if !strings.Contains(l, "Successfully installed") {
+			return
+		}
+		h, err := os.Open(config.VenvPython(r.Dir + config.VenvTmpSuffix))
+		if err != nil {
+			t.Error(err)
+		}
+		t.Cleanup(func() { h.Close() })
+		held <- h
+	}, held
+}
+
+func TestMakeRetriesLockedRename(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("open files block a rename only on Windows")
+	}
+	f := newFx(t)
+	m, r := f.maker()
+	m.RenameTimeout = 20 * time.Second
+	log, held := holdOnInstalled(t, r)
+	var freed time.Time
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h := <-held
+		time.Sleep(700 * time.Millisecond)
+		freed = time.Now()
+		h.Close()
+	}()
+	err := m.Make(context.Background(), r, log)
+	end := time.Now()
+	<-done
+	if err != nil || !config.VenvReady(r.Dir, r.SHA256) {
+		t.Fatalf("err %v", err)
+	}
+	if end.Before(freed) {
+		t.Fatal("the open file did not block the rename: nothing tested")
+	}
+	noTmp(t, r)
+}
+
+func TestMakeLockedRenameGivesUpOrCancels(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("open files block a rename only on Windows")
+	}
+	f := newFx(t)
+	m, r := f.maker()
+	m.RenameTimeout = 300 * time.Millisecond
+	log, held := holdOnInstalled(t, r)
+	if err := m.Make(context.Background(), r, log); err == nil || !strings.Contains(err.Error(), "cannot rename "+r.Dir+config.VenvTmpSuffix) {
+		t.Fatalf("err %v", err)
+	}
+	(<-held).Close()
+
+	m.RenameTimeout = time.Minute
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	log, held = holdOnInstalled(t, r)
+	errc := make(chan error, 1)
+	go func() { errc <- m.Make(ctx, r, log) }()
+	select {
+	case <-held:
+	case err := <-errc:
+		t.Fatalf("ended before pip was done: %v", err)
+	}
+	time.Sleep(300 * time.Millisecond) // into the retries
+	cancel()
+	select {
+	case err := <-errc:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("cancel did not stop the retries")
+	}
+}
+
+func TestRenameOtherErrorsAtOnce(t *testing.T) {
+	d := t.TempDir()
+	t0 := time.Now()
+	if err := rename(context.Background(), filepath.Join(d, "missing"), filepath.Join(d, "x"), time.Minute); !os.IsNotExist(err) || time.Since(t0) > 5*time.Second {
+		t.Fatalf("%v after %s", err, time.Since(t0))
+	}
+}
+
+// The UI lists the environments while one is made; the listing's open handles must not make
+// the rename or the removal of .tmp fail (RenameTimeout 1 ns: no retry hides it).
+func TestMakeWhileListed(t *testing.T) {
+	f := newFx(t)
+	m, r := f.maker()
+	m.RenameTimeout = 1
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				List(filepath.Dir(r.Dir))
+			}
+		}
+	}()
+	defer func() { close(stop); <-done }()
+	for i := 0; i < 10; i++ {
+		if err := m.Make(context.Background(), r, nil); err != nil {
+			t.Fatalf("run %d: %v", i, err)
+		}
+		if err := RemoveAll(r.Dir); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

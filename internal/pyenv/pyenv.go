@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"infer-hub/internal/config"
@@ -27,6 +28,39 @@ const MinMinor = 10
 
 // DefaultPipTimeout is pip's own limit.
 const DefaultPipTimeout = 10 * time.Minute
+
+// DefaultRenameTimeout is how long the finished folder's rename is retried while another
+// process (e.g. a virus scanner) holds a file in it.
+const DefaultRenameTimeout = 5 * time.Second
+
+// diskMu keeps List out of a folder that is being renamed or removed: on Windows an open handle
+// inside it makes both fail.
+var diskMu sync.RWMutex
+
+// RemoveAll removes an environment folder while no List reads it.
+func RemoveAll(dir string) error {
+	diskMu.Lock()
+	defer diskMu.Unlock()
+	return os.RemoveAll(dir)
+}
+
+// rename moves a folder; "access denied" and "sharing violation" are retried until limit.
+func rename(ctx context.Context, from, to string, limit time.Duration) error {
+	const accessDenied, sharingViolation = syscall.Errno(5), syscall.Errno(32)
+	for deadline := time.Now().Add(limit); ; {
+		diskMu.Lock()
+		err := os.Rename(from, to)
+		diskMu.Unlock()
+		if err == nil || !(errors.Is(err, accessDenied) || errors.Is(err, sharingViolation)) || !time.Now().Before(deadline) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
 
 // ErrNoPython is the start failure when no base interpreter is found.
 var ErrNoPython = errors.New("Basalt needs Python 3.10 or newer to make its environment; install it from python.org or set basaltPython in Settings")
@@ -130,9 +164,10 @@ type Request struct {
 // Maker makes environments one at a time; a caller asking for a folder that is being made
 // waits for that run and gets its result.
 type Maker struct {
-	Finder     Finder
-	Env        []string      // venv / pip environment; nil = inherit
-	PipTimeout time.Duration // 0 = DefaultPipTimeout
+	Finder        Finder
+	Env           []string      // venv / pip environment; nil = inherit
+	PipTimeout    time.Duration // 0 = DefaultPipTimeout
+	RenameTimeout time.Duration // 0 = DefaultRenameTimeout
 
 	mu     sync.Mutex // one make at a time
 	callMu sync.Mutex
@@ -201,13 +236,13 @@ func (m *Maker) make(ctx context.Context, req Request, log func(string)) error {
 		return nil
 	}
 	tmp := req.Dir + config.VenvTmpSuffix
-	if err := os.RemoveAll(tmp); err != nil {
+	if err := RemoveAll(tmp); err != nil {
 		return fmt.Errorf("cannot remove the leftover %s: %v", tmp, err)
 	}
 	ok := false
 	defer func() {
 		if !ok {
-			os.RemoveAll(tmp)
+			RemoveAll(tmp)
 		}
 	}()
 	base, err := m.Finder.Find(ctx)
@@ -233,9 +268,13 @@ func (m *Maker) make(ctx context.Context, req Request, log func(string)) error {
 	if err := os.WriteFile(filepath.Join(tmp, config.VenvMarkerName), config.MarshalVenvMarker(mk), 0o644); err != nil {
 		return err
 	}
-	os.RemoveAll(req.Dir) // an unfinished or stale folder without a valid marker
-	if err := os.Rename(tmp, req.Dir); err != nil {
-		return fmt.Errorf("cannot rename %s: %v", tmp, err)
+	RemoveAll(req.Dir) // an unfinished or stale folder without a valid marker
+	wait := m.RenameTimeout
+	if wait <= 0 {
+		wait = DefaultRenameTimeout
+	}
+	if err := rename(ctx, tmp, req.Dir, wait); err != nil {
+		return fmt.Errorf("cannot rename %s: %w", tmp, err)
 	}
 	ok = true
 	log("Python environment ready")
@@ -352,16 +391,28 @@ func List(root string) []Env {
 		if !e.IsDir() {
 			continue
 		}
-		dir := filepath.Join(root, e.Name())
-		v := Env{Hash: strings.TrimSuffix(e.Name(), config.VenvTmpSuffix), Dir: dir, Bytes: dirBytes(dir),
-			Pending: strings.HasSuffix(strings.ToLower(e.Name()), config.VenvTmpSuffix)}
-		if mk, err := config.ReadVenvMarker(dir); err == nil && !v.Pending {
-			v.Marker = mk
-			v.Ready = config.VenvReady(dir, mk.RequirementsSHA256)
+		if v, ok := readEnv(root, e.Name()); ok {
+			out = append(out, v)
 		}
-		out = append(out, v)
 	}
 	return out
+}
+
+// readEnv reads one folder of root; false when it is gone since the listing (renamed, removed).
+func readEnv(root, name string) (Env, bool) {
+	diskMu.RLock()
+	defer diskMu.RUnlock()
+	dir := filepath.Join(root, name)
+	if _, err := os.Stat(dir); err != nil {
+		return Env{}, false
+	}
+	v := Env{Hash: strings.TrimSuffix(name, config.VenvTmpSuffix), Dir: dir, Bytes: dirBytes(dir),
+		Pending: strings.HasSuffix(strings.ToLower(name), config.VenvTmpSuffix)}
+	if mk, err := config.ReadVenvMarker(dir); err == nil && !v.Pending {
+		v.Marker = mk
+		v.Ready = config.VenvReady(dir, mk.RequirementsSHA256)
+	}
+	return v, true
 }
 
 func dirBytes(dir string) int64 {

@@ -271,10 +271,9 @@
         <p class="hint pad">Copy replay copies a command that sends the request 20 times through the proxy to see whether it fails again.</p>
       </details>
 
-      <section class="card logcard">
+      <section class="card logcard collapsed" id="log-card">
         <div class="section-head">
-          <h3>Log</h3>
-          <div class="spacer"></div>
+          <h3><button id="log-toggle" type="button" aria-expanded="false" aria-controls="log"><svg class="i chev"><use href="#i-chev"/></svg>Log</button></h3>
           <select id="log-filter">
             <option value="all">All lines</option>
             <option value="warn">Warnings and errors</option>

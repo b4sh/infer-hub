@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -1037,7 +1038,7 @@ func TestPageHasMemoryTile(t *testing.T) {
 func TestPageHasPrefillTile(t *testing.T) {
 	e := newEnv(t, false)
 	js := string(e.do(t, "GET", "/app.js", "").body)
-	for _, s := range []string{"ChatLib.prefillTile(m.requests)", `id: "t-prefill"`, "spark(pt.series)"} {
+	for _, s := range []string{"ChatLib.prefillTile(m.requests)", `id: "t-prefill"`, `perReq("prefill")`} {
 		if !strings.Contains(js, s) {
 			t.Fatalf("app.js has no %q", s)
 		}
@@ -1047,9 +1048,49 @@ func TestPageHasPrefillTile(t *testing.T) {
 		t.Fatal("Prefill tile is not between Decode speed and Draft acceptance")
 	}
 	lib := string(e.do(t, "GET", "/chatlib.js", "").body)
-	for _, s := range []string{"function prefillTile", "needs a prompt ≥ ", " new tokens", " prompt`", `"prefill" : "TTFT"`} {
+	for _, s := range []string{"function prefillTile", "needs a prompt ≥ ", " new tokens", " prompt`", "${size} / "} {
 		if !strings.Contains(lib, s) {
 			t.Fatalf("chatlib.js has no %q", s)
+		}
+	}
+}
+
+// Stage 29, 30: every tile chart is a line over a fixed time window; the sample limits in the
+// page equal the app's.
+func TestPageHasChartWindows(t *testing.T) {
+	e := newEnv(t, false)
+	js := string(e.do(t, "GET", "/app.js", "").body)
+	for _, s := range []string{"function spark(", "ChatLib.timeLine(t.samples", "hostLine(ht.vram)", "hostLine(ht.mem)",
+		"ChatLib.timeLine(m.requests", `perReq("decode")`, `perReq("prefill")`, `perReq("accept", 100)`,
+		`perReq("acceptBasalt", 100)`, `perReq("expertHit", 100)`, "ChatLib.rateLine(m.requests",
+		fmt.Sprintf("MAX_REQUEST_SAMPLES = %d ", app.MaxRequestSamples),
+		fmt.Sprintf("MAX_VRAM_SAMPLES = %d ", app.MaxVRAMSamples),
+		fmt.Sprintf("MAX_MEM_SAMPLES = %d ", app.MaxMemSamples),
+	} {
+		if !strings.Contains(js, s) {
+			t.Fatalf("app.js has no %q", s)
+		}
+	}
+	for _, s := range []string{"function bars(", "minuteBars"} {
+		if strings.Contains(js, s) {
+			t.Fatalf("app.js still has %q", s)
+		}
+	}
+}
+
+// Stage 30.3: the log is collapsed until its head is clicked.
+func TestPageHasCollapsibleLog(t *testing.T) {
+	e := newEnv(t, false)
+	for path, want := range map[string][]string{
+		"/":          {`<section class="card logcard collapsed" id="log-card">`, `id="log-toggle" type="button" aria-expanded="false" aria-controls="log"`},
+		"/app.js":    {`$("log-toggle").onclick = toggleLog`, "if (!logOpen()) return"},
+		"/style.css": {".logcard.collapsed .log { display: none; }"},
+	} {
+		body := string(e.do(t, "GET", path, "").body)
+		for _, s := range want {
+			if !strings.Contains(body, s) {
+				t.Fatalf("%s has no %q", path, s)
+			}
 		}
 	}
 }

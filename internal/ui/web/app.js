@@ -207,26 +207,31 @@ function canStart(p) {
   return !!(p && p.modelExists && !basaltMissing(p) && setupReady() && st && !st.tuning && !["starting", "stopping"].includes(st.server.state))
 }
 
-// spark(values, max): low-contrast area chart for a tile background; null below two points.
-// With max the scale is 0..max, else it follows the data.
-function spark(values, max) {
-  if (values.length < 2) return null
-  const hi = max != null ? max : Math.max(...values) * 1.1
-  const lo = max != null ? 0 : Math.min(...values) * 0.85
-  const y = (v) => (40 - ((v - lo) / (hi - lo || 1)) * 38).toFixed(2)
-  const line = values.map((v, i) => `${i ? "L" : "M"}${((i / (values.length - 1)) * 100).toFixed(2)} ${y(v)}`).join(" ")
+// Tile background from [class, path data] pairs in a 100 × 40 box stretched over the tile.
+function chartSvg(paths) {
   const s = document.createElementNS(SVG, "svg")
   s.setAttribute("class", "bg")
   s.setAttribute("viewBox", "0 0 100 40")
   s.setAttribute("preserveAspectRatio", "none")
   s.setAttribute("aria-hidden", "true")
-  for (const [cls, d] of [["area", `${line} L100 40 L0 40 Z`], ["line", line]]) {
+  for (const [cls, d] of paths) {
     const p = document.createElementNS(SVG, "path")
     p.setAttribute("class", cls)
     p.setAttribute("d", d)
     s.append(p)
   }
   return s
+}
+
+// spark(points, max): line with an area below from ChatLib.timeLine / rateLine points, a dot for
+// a single one; scale 0..max, without max to the highest point × 1.1. null without points.
+function spark(pts, max) {
+  if (!pts) return null
+  const hi = max || Math.max(...pts.map((p) => p.v)) * 1.1 || 1
+  const xy = pts.map((p) => `${p.x.toFixed(2)} ${(39 - (p.v / hi) * 37).toFixed(2)}`)
+  if (pts.length === 1) return chartSvg([["dot", `M${xy[0]}h0`]])
+  const line = `M${xy.join(" L")}`
+  return chartSvg([["area", `${line} L${pts.at(-1).x.toFixed(2)} 40 L${pts[0].x.toFixed(2)} 40 Z`], ["line", line]])
 }
 
 // tile(label, value, unit, secondary line, {bad, chart, id})
@@ -239,20 +244,6 @@ function tile(k, v, unit, sub, { bad = false, chart = null, id } = {}) {
     el("div", { class: "v" }, v, unit ? el("small", { textContent: unit }) : null),
     sub ? el("div", { class: "s", textContent: sub }) : null,
   )
-}
-
-// Requests per minute from request sample times, oldest first (last 30 minutes at most).
-// Counts start at the run start, or at the first sample once the history is full.
-function perMinute(samples, runStart, now) {
-  if (!samples.length) return []
-  const first = Date.parse(samples[0].at)
-  const start = samples.length >= MAX_REQUEST_SAMPLES || !runStart ? first : Math.min(runStart, first)
-  const buckets = new Array(Math.floor((now - start) / 60000) + 1).fill(0)
-  for (const s of samples) {
-    const i = Math.floor((Date.parse(s.at) - start) / 60000)
-    if (i >= 0 && i < buckets.length) buckets[i]++
-  }
-  return buckets.slice(-30)
 }
 
 // Engine of the run (Run.engine, else the run's profile).
@@ -302,9 +293,16 @@ function renderStats() {
   tiles.push(tile("Context", r.context ? fmt(r.context) : "–", "", ctxSub, { id: "t-ctx" }))
 
   // host RAM without a run's sample: status.host, read at request time (Stage 25.5)
+  const hostLine = (t) => spark(ChatLib.timeLine(t.samples, { value: (x) => x.usedMiB }), t.max)
   const ht = ChatLib.hostTiles(m, { busy, host: st && st.host, freeMiB: r.freeMiB })
-  tiles.push(tile("VRAM", ht.vram.value, ht.vram.unit, ht.vram.sub, { id: "t-vram", chart: spark(ht.vram.series, ht.vram.max) }))
-  tiles.push(tile("Memory", ht.mem.value, ht.mem.unit, ht.mem.sub, { id: "t-mem", bad: ht.mem.bad, chart: spark(ht.mem.series, ht.mem.max) }))
+  tiles.push(tile("VRAM", ht.vram.value, ht.vram.unit, ht.vram.sub, { id: "t-vram", chart: hostLine(ht.vram) }))
+  tiles.push(tile("Memory", ht.mem.value, ht.mem.unit, ht.mem.sub, { id: "t-mem", bad: ht.mem.bad, chart: hostLine(ht.mem) }))
+
+  // request charts: up to now, without a server up to the last request
+  const lastReq = m.requests.at(-1)
+  const lastAt = lastReq ? Date.parse(lastReq.at) : now
+  const end = busy ? Math.max(now, lastAt) : lastAt
+  const perReq = (metric, max) => spark(ChatLib.timeLine(m.requests, { end, value: ChatLib.REQUEST_VALUES[metric] }), max)
 
   const tok = m.requests.filter((x) => x.decodeTokS > 0).map((x) => x.decodeTokS)
   const live = S.live.value(now)
@@ -314,11 +312,11 @@ function renderStats() {
   const dt = ChatLib.decodeTile(live, held ?? (tok.at(-1) || r.lastDecodeTokS))
   tiles.push(tile("Decode speed", dt.value, dt.unit, r.meanDecodeTokS ? `mean ${r.meanDecodeTokS} tok/s` : "", {
     id: "t-tok",
-    chart: spark(tok),
+    chart: perReq("decode"),
   }))
 
   const pt = ChatLib.prefillTile(m.requests)
-  tiles.push(tile("Prefill", pt.value, pt.unit, pt.sub, { id: "t-prefill", chart: spark(pt.series) }))
+  tiles.push(tile("Prefill", pt.value, pt.unit, pt.sub, { id: "t-prefill", chart: perReq("prefill") }))
 
   const basalt = runEngine(r) === "basalt"
   if (basalt) {
@@ -330,11 +328,11 @@ function renderStats() {
     const lastHit = r.lastExpertHitPct != null ? r.lastExpertHitPct : hit.at(-1)
     tiles.push(tile("Draft acceptance", lastAcc != null ? String(Math.round(lastAcc)) : "–", lastAcc != null ? "%" : "", mean(acc) ? `mean ${mean(acc)} %` : "", {
       id: "t-acc",
-      chart: spark(acc, 100),
+      chart: perReq("acceptBasalt", 100),
     }))
     tiles.push(tile("Expert cache hit", lastHit != null ? String(Math.round(lastHit * 10) / 10) : "–", lastHit != null ? "%" : "", mean(hit) ? `mean ${mean(hit)} %` : "", {
       id: "t-hit",
-      chart: spark(hit, 100),
+      chart: perReq("expertHit", 100),
     }))
     tiles.push(tile("RAM warnings", fmt(r.warnings || 0), "", r.lastWarning || "", { id: "t-warn", bad: (r.warnings || 0) > 0 }))
   } else {
@@ -342,13 +340,12 @@ function renderStats() {
     const overall = r.specDrafted ? ((100 * r.specAccepted) / r.specDrafted).toFixed(1) : null
     tiles.push(tile("Draft acceptance", acc.length ? String(Math.round(acc.at(-1))) : "–", acc.length ? "%" : "", overall ? `overall ${overall} %` : "", {
       id: "t-acc",
-      chart: spark(acc, 100),
+      chart: perReq("accept", 100),
     }))
   }
 
-  const rpm = perMinute(m.requests, r.startedAt && Date.parse(r.startedAt), now)
   const lastMin = m.requests.filter((x) => now - Date.parse(x.at) < 60000).length
-  tiles.push(tile("Requests", fmt(r.requests || 0), "", m.requests.length ? `${lastMin} / min` : "", { id: "t-req", chart: spark(rpm) }))
+  tiles.push(tile("Requests", fmt(r.requests || 0), "", m.requests.length ? `${lastMin} / min` : "", { id: "t-req", chart: spark(ChatLib.rateLine(m.requests, { end })) }))
 
   tiles.push(tile("Tool calls", fmt(r.toolCalls || 0), "", `strict ${fmt(p.strictMarked || 0)} · retries ${fmt(p.strictRetries || 0)}`, { id: "t-tools" }))
   const fails = (r.toolMarkup || 0) + (p.toolFailures || 0)
@@ -383,7 +380,7 @@ const renderStatsSoon = () => {
 }
 
 // ---------- metrics (tile charts) ----------
-const MAX_REQUEST_SAMPLES = 200 // = app.MaxRequestSamples
+const MAX_REQUEST_SAMPLES = 2000 // = app.MaxRequestSamples
 const MAX_VRAM_SAMPLES = 300 // = app.MaxVRAMSamples
 const MAX_MEM_SAMPLES = 300 // = app.MaxMemSamples
 
@@ -1323,7 +1320,15 @@ function lineClass(line) {
   if (/req#\d+ done/.test(line)) return "req"
   return ""
 }
+const logOpen = () => $("log-toggle").getAttribute("aria-expanded") === "true"
+function toggleLog() {
+  const open = !logOpen()
+  $("log-toggle").setAttribute("aria-expanded", String(open))
+  $("log-card").classList.toggle("collapsed", !open)
+  renderLog()
+}
 function renderLog() {
+  if (!logOpen()) return // rendered when it opens
   const f = $("log-filter").value
   const q = $("log-search").value.trim().toLowerCase()
   const lines = S.logLines.filter((l) => (f === "all" || (f === "warn" && isWarn(l)) || (f === "req" && isReq(l))) && (!q || l.toLowerCase().includes(q)))
@@ -2395,6 +2400,7 @@ async function init() {
   for (const b of document.querySelectorAll("#setup-card [data-pick]")) b.onclick = () => browsePath(b)
   $("btn-py-prepare").addEventListener("click", preparePython)
   $("copy-url").onclick = () => navigator.clipboard.writeText($("proxy-url").textContent.split(" ")[0])
+  $("log-toggle").onclick = toggleLog
   $("log-filter").onchange = renderLog
   $("log-follow").onchange = renderLog
   $("log-search").oninput = renderLogSoon

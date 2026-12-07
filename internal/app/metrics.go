@@ -12,7 +12,7 @@ import (
 
 // Metric history kept per run (reset at each start), for the UI's tile charts.
 const (
-	MaxRequestSamples = 200
+	MaxRequestSamples = 2000 // the UI charts show the last 5 min, the means cover all
 	MaxVRAMSamples    = 300
 	MaxMemSamples     = 300
 	// DefaultVRAMInterval is how often VRAM is sampled while a server is starting or ready.

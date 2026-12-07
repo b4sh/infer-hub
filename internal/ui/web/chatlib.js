@@ -865,7 +865,7 @@ const ChatLib = (() => {
   }
 
   // hostTiles(metrics, { busy, host, freeMiB }) -> { vram, mem }, the Host group's tiles (Stage
-  // 27.3): { value, unit, sub, series, max } each, mem also bad. The samples belong to a run, so
+  // 27.3): { value, unit, sub, samples, max } each, mem also bad. The samples belong to a run, so
   // they count only while a server runs (busy); otherwise VRAM is "–" and Memory is
   // status.host. freeMiB = the run's free VRAM after start, shown until the first sample.
   function hostTiles(metrics, { busy = false, host = null, freeMiB = null } = {}) {
@@ -880,42 +880,91 @@ const ChatLib = (() => {
     const m = ms.at(-1)
     const mem = m ? memTile(m.usedMiB, m.totalMiB, m.serverMiB) : host ? memTile(host.totalMiB - host.availMiB, host.totalMiB) : memTile()
     return {
-      vram: { ...vram, series: vs.map((x) => x.usedMiB) },
-      mem: { ...mem, max: m ? m.totalMiB : 0, series: ms.map((x) => x.usedMiB) },
+      vram: { ...vram, samples: vs },
+      mem: { ...mem, max: m ? m.totalMiB : 0, samples: ms },
     }
   }
 
-  // prefillStats(requests) -> null or { last, mean, series, promptTokens, firstMs, firstLabel } for the
+  // prefillStats(requests) -> null or { last, mean, promptTokens, firstMs } for the
   // Prefill tile (Stage 26.2). Only samples with at least MIN_PREFILL_TOKENS uncached prompt
-  // tokens and a rate > 0 count: on short or mostly cached prompts overhead dominates. series
-  // holds their tok/s, oldest first; promptTokens (cached included) and firstMs belong to the
-  // last one. firstMs is the prefill time, else the TTFT, else null: Basalt logs both and its
-  // ttft can be shorter than the prefill; ninfer logs only the TTFT. firstLabel names the one used.
+  // tokens and a rate > 0 count: on short or mostly cached prompts overhead dominates.
+  // promptTokens (cached included) and firstMs belong to the last one. firstMs is the prefill time, else the TTFT, else null: Basalt logs both and its
+  // ttft can be shorter than the prefill; ninfer logs only the TTFT.
   const MIN_PREFILL_TOKENS = 512
+  const uncached = (r) => (r.promptTokens || 0) - (r.cachedTokens || 0)
+  const prefillCounts = (r) => r.prefillTokS > 0 && uncached(r) >= MIN_PREFILL_TOKENS
   function prefillStats(requests) {
-    const ok = (requests || []).filter((r) => r.prefillTokS > 0 && (r.promptTokens || 0) - (r.cachedTokens || 0) >= MIN_PREFILL_TOKENS)
+    const ok = (requests || []).filter(prefillCounts)
     if (!ok.length) return null
-    const series = ok.map((r) => r.prefillTokS)
     const r = ok[ok.length - 1]
     return {
       last: r.prefillTokS,
-      mean: series.reduce((a, b) => a + b, 0) / series.length,
-      series,
+      mean: ok.reduce((a, x) => a + x.prefillTokS, 0) / ok.length,
       promptTokens: r.promptTokens,
       firstMs: r.prefillMs || r.ttftMs || null,
-      firstLabel: r.prefillMs ? "prefill" : "TTFT",
     }
   }
 
-  // prefillTile(requests) -> { value, unit, sub, series } of the Prefill tile (Stage 26.3):
-  // "mean N tok/s · 32K prompt · TTFT 1.2 s" below the last rate, parts without data left out.
+  // prefillTile(requests) -> { value, unit, sub } of the Prefill tile (Stage 26.3):
+  // "mean N tok/s · 32K / 1.2 s" (prompt size / firstMs) below the last rate, "32K prompt" without a time.
   function prefillTile(requests) {
     const p = prefillStats(requests)
-    if (!p) return { value: "–", unit: "", sub: `needs a prompt ≥ ${MIN_PREFILL_TOKENS} new tokens`, series: [] }
+    if (!p) return { value: "–", unit: "", sub: `needs a prompt ≥ ${MIN_PREFILL_TOKENS} new tokens` }
     const n = p.promptTokens
     const size = n < 1000 ? String(n) : `${trim(n / 1000, n < 1e4 ? 1 : 0)}K`
-    const sub = [`mean ${fmtCount(p.mean)} tok/s`, `${size} prompt`, p.firstMs ? `${p.firstLabel} ${(p.firstMs / 1000).toFixed(1)} s` : ""]
-    return { value: fmtCount(p.last), unit: "tok/s", sub: sub.filter(Boolean).join(" · "), series: p.series }
+    const last = p.firstMs ? `${size} / ${(p.firstMs / 1000).toFixed(1)} s` : `${size} prompt`
+    return { value: fmtCount(p.last), unit: "tok/s", sub: `mean ${fmtCount(p.mean)} tok/s · ${last}` }
+  }
+
+  // ---- tile charts (Stage 29, 30): lines over a fixed time window ----
+
+  const CHART_MS = 300000
+
+  // Chart value of one request, null = no data.
+  const REQUEST_VALUES = {
+    decode: (s) => (s.decodeTokS > 0 ? s.decodeTokS : null),
+    prefill: (s) => (prefillCounts(s) ? s.prefillTokS : null),
+    // ninfer logs token counts, Basalt only a percentage
+    accept: (s) => (s.specDrafted > 0 ? (100 * (s.specAccepted || 0)) / s.specDrafted : null),
+    acceptBasalt: (s) => s.acceptPct ?? null,
+    expertHit: (s) => s.expertHitPct ?? null,
+  }
+
+  // windowLine([{ t, v }], end, windowMs) -> [{ x, v }], x 0..100 by time with end at 100. A line
+  // that began before the window is cut at x = 0. null without a point in the window.
+  function windowLine(points, end, windowMs) {
+    const start = end - windowMs
+    const inside = points.filter((p) => p.t >= start && p.t <= end)
+    if (!inside.length) return null
+    const before = points.findLast((p) => p.t < start)
+    const next = inside[0]
+    if (before && next.t > start) {
+      inside.unshift({ t: start, v: before.v + ((next.v - before.v) * (start - before.t)) / (next.t - before.t) })
+    }
+    return inside.map((p) => ({ x: ((p.t - start) / windowMs) * 100, v: p.v }))
+  }
+
+  // timeLine(samples, { end, windowMs, value }) -> points as windowLine, one per sample with a
+  // value; end (ms) defaults to the newest sample.
+  function timeLine(samples, { end, windowMs = CHART_MS, value }) {
+    if (!samples || !samples.length) return null
+    const points = samples.map((s) => ({ t: Date.parse(s.at), v: value(s) })).filter((p) => p.v != null)
+    return windowLine(points, end ?? Date.parse(samples.at(-1).at), windowMs)
+  }
+
+  // rateLine(samples, { end, windowMs }) -> points as windowLine: requests finished in the 60 s
+  // before each point, from the first request on. The points sit on a fixed 5 s clock grid (and at
+  // end), so the line only shifts as time passes.
+  function rateLine(samples, { end, windowMs = CHART_MS }) {
+    if (!samples || !samples.length) return null
+    const STEP = 5000
+    const times = samples.map((s) => Date.parse(s.at))
+    const count = (t) => times.filter((x) => x > t - 60000 && x <= t).length
+    const points = []
+    const from = Math.max(times[0], end - windowMs)
+    for (let t = Math.floor(from / STEP) * STEP; t < end; t += STEP) points.push({ t, v: count(t) })
+    points.push({ t: end, v: count(end) })
+    return windowLine(points, end, windowMs)
   }
 
   // upTime(ms) -> "12s", "38m", "1h 12m" for the Engine group's head.
@@ -1011,7 +1060,7 @@ const ChatLib = (() => {
     ]
   }
 
-  return { MAX_TEXT_BYTES, COMMON, SERVER_KEYS, BASALT_COMMON, BASALT_KEYS, engineOf, commonKeys, serverKeys, familyLabel, engineLabel, newProfileOptions, fieldKeys, defaultVisionResidency, visionResidencyFix, defaultSpec, defaultDraftTokens, splitOptions, typedOption, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, fenceFor, langFor, attachText, formatText, imageType, checkImage, scaleSize, encodeType, buildContent, imageIds, visionResidency, visionMismatch, kib, parseMarkdown, parseInline, sortProfiles, fmtCount, compactTokens, fmtCost, approxCost, parsePrice, pricingFrom, usageCost, LIVE_STALE_MS, liveDecode, decodeTile, MEM_LOW_FRAC, memTile, hostTiles, MIN_PREFILL_TOKENS, prefillStats, prefillTile, proxyOff, invalidSettings, monitorGroups }
+  return { MAX_TEXT_BYTES, COMMON, SERVER_KEYS, BASALT_COMMON, BASALT_KEYS, engineOf, commonKeys, serverKeys, familyLabel, engineLabel, newProfileOptions, fieldKeys, defaultVisionResidency, visionResidencyFix, defaultSpec, defaultDraftTokens, splitOptions, typedOption, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, fenceFor, langFor, attachText, formatText, imageType, checkImage, scaleSize, encodeType, buildContent, imageIds, visionResidency, visionMismatch, kib, parseMarkdown, parseInline, sortProfiles, fmtCount, compactTokens, fmtCost, approxCost, parsePrice, pricingFrom, usageCost, LIVE_STALE_MS, liveDecode, decodeTile, MEM_LOW_FRAC, memTile, hostTiles, MIN_PREFILL_TOKENS, prefillStats, prefillTile, REQUEST_VALUES, timeLine, rateLine, proxyOff, invalidSettings, monitorGroups }
 })()
 
 if (typeof module !== "undefined") module.exports = ChatLib

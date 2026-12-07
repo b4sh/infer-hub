@@ -819,12 +819,12 @@ test("hostTiles: the run's samples only while a server runs", () => {
   }
   const host = { totalMiB: 32768, availMiB: 24576 }
   const run = L.hostTiles(metrics, { busy: true, host, freeMiB: 1500 })
-  assert.deepEqual(run.vram, { value: "14.5", unit: "/ 16.0 GiB", sub: "1,536 MiB free", max: 16384, series: [1024, 14848] })
-  assert.deepEqual(run.mem, { value: "20.0", unit: "/ 32.0 GiB", sub: "12.0 GiB free · server 11.0 GiB", bad: false, max: 32768, series: [10240, 20480] })
+  assert.deepEqual(run.vram, { value: "14.5", unit: "/ 16.0 GiB", sub: "1,536 MiB free", max: 16384, samples: metrics.vram })
+  assert.deepEqual(run.mem, { value: "20.0", unit: "/ 32.0 GiB", sub: "12.0 GiB free · server 11.0 GiB", bad: false, max: 32768, samples: metrics.mem })
   // stopped / failed: nothing of the last run
   const off = L.hostTiles(metrics, { busy: false, host, freeMiB: 1500 })
-  assert.deepEqual(off.vram, { value: "–", unit: "", sub: "sampled while a server runs", max: 0, series: [] })
-  assert.deepEqual(off.mem, { value: "8.0", unit: "/ 32.0 GiB", sub: "24.0 GiB free", bad: false, max: 0, series: [] })
+  assert.deepEqual(off.vram, { value: "–", unit: "", sub: "sampled while a server runs", max: 0, samples: [] })
+  assert.deepEqual(off.mem, { value: "8.0", unit: "/ 32.0 GiB", sub: "24.0 GiB free", bad: false, max: 0, samples: [] })
 })
 
 test("hostTiles: no samples yet, no data", () => {
@@ -846,7 +846,7 @@ test("prefillStats: null without a qualifying request", () => {
 })
 
 test("prefillStats: at the threshold, no time field", () => {
-  const want = { last: 900, mean: 900, series: [900], firstMs: null, firstLabel: "TTFT" }
+  const want = { last: 900, mean: 900, firstMs: null }
   assert.deepEqual(L.prefillStats([{ prefillTokS: 900, promptTokens: 512 }]), { ...want, promptTokens: 512 })
   assert.deepEqual(L.prefillStats([{ prefillTokS: 900, promptTokens: 32000, cachedTokens: 31488 }]), { ...want, promptTokens: 32000 })
 })
@@ -859,7 +859,7 @@ test("prefillStats: several requests, others skipped", () => {
     { prefillTokS: 3000, promptTokens: 9000, cachedTokens: 3000, ttftMs: 2100 },
     { promptTokens: 9000, cachedTokens: 9000, ttftMs: 5 }, // all cached: the previous one stays last
   ]
-  assert.deepEqual(L.prefillStats(reqs), { last: 3000, mean: 2000, series: [1000, 2000, 3000], promptTokens: 9000, firstMs: 2100, firstLabel: "TTFT" })
+  assert.deepEqual(L.prefillStats(reqs), { last: 3000, mean: 2000, promptTokens: 9000, firstMs: 2100 })
 })
 
 test("prefillStats: firstMs is prefill ms (Basalt), else TTFT (ninfer)", () => {
@@ -867,21 +867,76 @@ test("prefillStats: firstMs is prefill ms (Basalt), else TTFT (ninfer)", () => {
   const ninfer = { prefillTokS: 1160, promptTokens: 2040, ttftMs: 1750 }
   assert.equal(L.prefillStats([basalt]).firstMs, 800)
   assert.equal(L.prefillStats([ninfer]).firstMs, 1750)
-  assert.equal(L.prefillStats([basalt]).firstLabel, "prefill")
-  assert.equal(L.prefillStats([ninfer]).firstLabel, "TTFT")
 })
 
 test("prefillTile: strings for both engines, parts without data, nothing qualifying", () => {
-  const none = { value: "–", unit: "", sub: "needs a prompt ≥ 512 new tokens", series: [] }
+  const none = { value: "–", unit: "", sub: "needs a prompt ≥ 512 new tokens" }
   assert.deepEqual(L.prefillTile([]), none)
   assert.deepEqual(L.prefillTile([{ prefillTokS: 900, promptTokens: 30, ttftMs: 20 }]), none)
   const ninfer = [{ prefillTokS: 1589.6, promptTokens: 2040, ttftMs: 1300 }, { prefillTokS: 1850.4, promptTokens: 32005, ttftMs: 17300 }]
-  assert.deepEqual(L.prefillTile(ninfer), { value: "1,850", unit: "tok/s", sub: "mean 1,720 tok/s · 32K prompt · TTFT 17.3 s", series: [1589.6, 1850.4] })
+  assert.deepEqual(L.prefillTile(ninfer), { value: "1,850", unit: "tok/s", sub: "mean 1,720 tok/s · 32K / 17.3 s" })
   const basalt = [{ prefillTokS: 2615, promptTokens: 2036, ttftMs: 400, prefillMs: 800 }]
-  assert.deepEqual(L.prefillTile(basalt), { value: "2,615", unit: "tok/s", sub: "mean 2,615 tok/s · 2K prompt · prefill 0.8 s", series: [2615] })
+  assert.deepEqual(L.prefillTile(basalt), { value: "2,615", unit: "tok/s", sub: "mean 2,615 tok/s · 2K / 0.8 s" })
   const sub = (promptTokens) => L.prefillTile([{ prefillTokS: 900, promptTokens }]).sub
   assert.equal(sub(600), "mean 900 tok/s · 600 prompt") // no time
   assert.equal(sub(1540), "mean 900 tok/s · 1.5K prompt")
+})
+
+// Stage 29, 30: tile charts over a fixed time window
+const C0 = Date.parse("2026-12-07T10:00:00Z")
+const at = (ms, s = {}) => ({ at: new Date(C0 + ms).toISOString(), ...s })
+const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} != ${b}`)
+const value = (s) => s.v
+
+test("request values: no data is null, 0 % is not", () => {
+  const V = L.REQUEST_VALUES
+  assert.deepEqual([V.decode({ decodeTokS: 80 }), V.decode({}), V.decode({ decodeTokS: 0 })], [80, null, null])
+  assert.equal(V.prefill({ prefillTokS: 900, promptTokens: 3000, cachedTokens: 1000 }), 900)
+  assert.equal(V.prefill({ prefillTokS: 900, promptTokens: 3000, cachedTokens: 2900 }), null)
+  assert.equal(V.accept({ specDrafted: 200, specAccepted: 50 }), 25)
+  assert.equal(V.accept({ specDrafted: 10 }), 0) // the API omits specAccepted 0
+  assert.equal(V.accept({}), null)
+  for (const [f, k] of [[V.acceptBasalt, "acceptPct"], [V.expertHit, "expertHitPct"]]) assert.deepEqual([f({ [k]: 40 }), f({ [k]: 0 }), f({})], [40, 0, null])
+})
+
+test("timeLine: x by time, newest at the right edge", () => {
+  const s = [at(0, { v: 1 }), at(3000, { v: 2 })]
+  const two = L.timeLine(s, { value })
+  assert.deepEqual(two, [{ x: 99, v: 1 }, { x: 100, v: 2 }]) // 3 s of 5 min = 1 %
+  // one more sample only shifts the older ones
+  assert.deepEqual(L.timeLine([...s, at(6000, { v: 3 })], { value }), [{ x: 98, v: 1 }, { x: 99, v: 2 }, { x: 100, v: 3 }])
+})
+
+test("timeLine: window of 5 min, cut at the left edge", () => {
+  const full = L.timeLine(Array.from({ length: 400 }, (_, i) => at(i * 2000, { v: i })), { value })
+  assert.equal(full.length, 151) // 5 min in 2 s steps, both ends
+  assert.deepEqual([full[0], full.at(-1)], [{ x: 0, v: 249 }, { x: 100, v: 399 }])
+  // 10 at -6 min, 20 at -4 min: 15 at the edge
+  const cut = L.timeLine([at(-360000, { v: 10 }), at(-240000, { v: 20 })], { end: C0, value })
+  assert.deepEqual(cut, [{ x: 0, v: 15 }, { x: 20, v: 20 }])
+})
+
+test("timeLine: end, samples without a value, one or no point", () => {
+  const s = [at(-150000, { v: 5 }), at(-60000, { v: null }), at(-30000, { v: 0 })]
+  assert.deepEqual(L.timeLine(s, { end: C0, value }), [{ x: 50, v: 5 }, { x: 90, v: 0 }])
+  assert.deepEqual(L.timeLine([at(0, { v: 5 })], { value }), [{ x: 100, v: 5 }])
+  for (const x of [undefined, [], [at(0)], [at(-300001, { v: 1 })], [at(1, { v: 1 })]]) assert.equal(L.timeLine(x, { end: C0, value }), null)
+})
+
+test("rateLine: requests of the last 60 s from the first request on", () => {
+  const s = [at(-100000), at(-98000), at(-50000)]
+  const v = (end) => new Map(L.rateLine(s, { end: C0 + end }).map((p) => [Math.round(C0 + end - (100 - p.x) * 3000 - C0), p.v]))
+  const now = v(0)
+  assert.equal(Math.min(...now.keys()), -100000) // nothing before the first request
+  assert.deepEqual([-100000, -95000, -50000, -45000, -40000, -35000, 0].map((t) => now.get(t)), [1, 2, 3, 3, 2, 1, 1])
+  // time passing only shifts the line: the same values at the same clock times
+  const later = v(1700)
+  for (const [t, n] of now) assert.equal(later.get(t), n)
+  assert.equal(v(60000).get(60000), 0)
+  // a long idle time is a line at 0 over the whole window
+  const idle = L.rateLine(s, { end: C0 + 3600000 })
+  assert.deepEqual([idle[0].x, idle.at(-1).x, Math.max(...idle.map((p) => p.v))], [0, 100, 0])
+  for (const x of [undefined, []]) assert.equal(L.rateLine(x, { end: C0 }), null)
 })
 
 // ---------- Monitor tile groups (Stage 27.1) ----------
