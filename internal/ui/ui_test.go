@@ -1158,3 +1158,18 @@ func TestPageHeaderKeepsButtonsTogether(t *testing.T) {
 		}
 	}
 }
+
+func TestPageHasRescanAboveProfileList(t *testing.T) {
+	e := newEnv(t, false)
+	page := string(e.do(t, "GET", "/", "").body)
+	at, end := strings.Index(page, `<div class="list-tools">`), strings.Index(page, `id="profile-list"`)
+	if i := strings.Index(page, `id="btn-rescan-list"`); at < 0 || i < at || i > end {
+		t.Fatal("index.html: btn-rescan-list is not in .list-tools")
+	}
+	js := string(e.do(t, "GET", "/app.js", "").body)
+	for _, s := range []string{`$("btn-rescan-list").onclick = rescan`, `$("btn-rescan-list").disabled = !ready`} {
+		if !strings.Contains(js, s) {
+			t.Fatalf("app.js has no %q", s)
+		}
+	}
+}

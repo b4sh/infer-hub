@@ -490,7 +490,7 @@ function renderSetup() {
   if (S.formCheck && dlg.open) renderChecks(S.formCheck.setup, S.formCheck.settings)
   else renderChecks(st.setup, st.settings)
   $("models-dir").textContent = st.settings.modelsDir
-  $("btn-new").disabled = !ready
+  $("btn-new").disabled = $("btn-rescan-list").disabled = !ready
 }
 
 // The path check lines of the Settings form for a setup result and the settings it checked.
@@ -1218,6 +1218,7 @@ async function rescan() {
     S.models = r.models
     S.tables = r.tables || []
     renderModels()
+    if (S.draft && !S.dirty) renderEditor() // model select and n-gram table select
     banner("info", r.created.length ? `New models found; default profiles created: ${r.created.join(", ")}` : `${r.models.length} model file(s), nothing new.`)
   } catch (e) {
     banner("error", `Rescan: ${e.message}`)
@@ -2381,7 +2382,7 @@ async function init() {
     const inputs = $("free-options").querySelectorAll("input")
     if (inputs.length) inputs[inputs.length - 2].focus()
   }
-  $("btn-rescan").onclick = rescan
+  $("btn-rescan").onclick = $("btn-rescan-list").onclick = rescan
   $("btn-tune").onclick = startTuning
   $("btn-tune-cancel").onclick = cancelTuning
   $("btn-tune-save").onclick = saveTuning

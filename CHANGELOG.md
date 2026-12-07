@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+- Rescan button above the profile list: finds models added while Infer Hub runs, without opening
+  Advanced > Models.
+
 ### Changed
 - Monitor charts have a fixed time window with the newest data on the right, so new samples no
   longer squeeze the older ones: every chart is a line over the last 5 minutes.
