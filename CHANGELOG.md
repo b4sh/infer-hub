@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.0 — 2026-12-08
 
 ### Added
 - Basalt profiles: `reasoning-effort`, the default for requests that do not set one (Qwen4: `none`,
