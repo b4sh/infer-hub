@@ -1,0 +1,148 @@
+# Changelog
+
+## Unreleased
+
+### Changed
+- Monitor charts have a fixed time window with the newest data on the right, so new samples no
+  longer squeeze the older ones: every chart is a line over the last 5 minutes.
+  Decode speed, Prefill, Draft acceptance and Expert cache hit have one point per request,
+  Requests shows the requests per minute.
+- The log on the Monitor can be collapsed and is collapsed when the page opens.
+- Prefill tile: shorter second line, `mean 2,849 tok/s · 1.5K / 0.5 s` (prompt size / time).
+- The request history of a run holds 2000 requests (200 before). The means of Prefill and, with
+  Basalt, of Draft acceptance and Expert cache hit cover the same 2000.
+
+### Fixed
+- Making Basalt's Python environment could fail at the end with "cannot rename … access denied"
+  while the Settings showed its progress, or when another program held a file in the folder.
+
+## 1.3.0 — 2026-12-06
+
+### Added
+- Settings: "Browse…" buttons open the Windows folder / file dialog for the models directory,
+  `ninfer-serve.exe`, `basalt.exe` and `python.exe`.
+
+### Changed
+- Settings are in sections: Models, Engines, Python environment and a collapsed Advanced (proxy,
+  ports, startup timeout, failed tool calls to keep). Errors show next to Save.
+- The proxy switch turns the proxy on and off when the settings are saved. Before, switching it
+  off only kept it from starting the next time.
+
+## 1.2.0 — 2026-12-06
+
+### Added
+- Live decode speed: while a streamed chat response is generated, the Decode speed tile shows
+  its tok/s (the sum of parallel requests), then the server's figure. With a ninfer drafter
+  (DSpark, MTP) the live value is an estimate and starts after the first longer response.
+- Memory tile: host RAM used / total, free, and the RAM of the server's processes; host RAM is
+  shown also when no server runs.
+- Prefill tile: prompt processing speed of requests with at least 512 uncached prompt tokens,
+  with the mean, the prompt size and the time to first token (Basalt: prefill time).
+
+### Changed
+- The Monitor tiles are in three groups: Engine, Host and Clients. The Server tile is gone: the
+  Engine group's head shows the engine, profile, model, state and uptime.
+- The header stays in one row from 1100 px; in narrower windows its buttons wrap together.
+
+### Fixed
+- The VRAM tile no longer shows the last run's value after the server stopped or failed to
+  start.
+- The Tokens tile no longer shows the previous run's counters until the first request of a new
+  run.
+- Draft acceptance also counts ninfer requests that used n-gram speculation next to the drafter.
+
+## 1.1.0 — 2026-12-06
+
+### Changed
+- Renamed from ninfer-runner to infer-hub: the exe is `infer-hub.exe` and the configuration
+  moved to `%USERPROFILE%\.config\infer-hub\`. Settings and profiles are not moved
+  automatically: move the old `ninfer-runner` folder there (or use `--config-dir`).
+- Runs without a console window by default: an icon in the notification area opens the UI,
+  starts / stops favorite profiles, opens the log (`infer-hub.log`) and quits. `--console`
+  keeps the old behaviour.
+- The profile editor shows the VRAM-saving server options as fields; every other option is a
+  Custom option row.
+- The launch folder keeps only the files of existing profiles; the tuner's probe files are
+  temporary and removed when it ends.
+- The dismiss button of a notice is always at its right end.
+
+### Added
+- Basalt as a second engine for `*.basalt` models (`basalt.exe`, set in Settings): models in
+  the models directory and its direct subfolders, default profiles, a per-family option
+  catalog, launch JSON, readiness from `/health`, start errors, RAM warnings and per-request
+  draft acceptance / expert cache hit in the Monitor, tool-call markup detection, failure
+  records and replay, token usage. Engine badges on models and profiles.
+- Basalt's Python: when neither Basalt Python is set nor the install has a `.venv`, the app
+  makes an environment for the install's `requirements.txt` (at the first start or with
+  Prepare Python in Settings; pip's output in the Monitor, Stop cancels). Settings shows which
+  Python a start uses and lists the app's environments.
+- Qwen4 (Flash-Next) models: family options, faster defaults, n-gram tables in the model list
+  and the profile.
+- The model family is read from the `.ninfer` file's manifest instead of its name.
+
+## 1.0.1 — 2026-12-03
+
+### Added
+- Favorite profiles: a star on each profile card; favorites are listed first.
+- Token usage per profile: requests, input (with cached), output tokens and an estimated cost
+  from per-profile prices ($ per 1M tokens, input / cached input / output). Counters survive
+  restarts and can be reset. The Monitor has a Tokens tile for the running profile.
+- Favicon.
+
+### Changed
+- The Start button in the profile editor turns into Stop when that profile is running.
+- Usage counters are shown as cards; Reset counters is a regular button.
+- `replay --no-strict` sends `X-Infer-Hub-No-Strict`, so the proxy does not mark the tools
+  strict again.
+- README notes that `ninfer-serve.exe` comes from iamwavecut/ninfer-all.
+
+## 1.0.0 — 2026-12-03
+
+First release. infer-hub is a local launcher for `ninfer-serve.exe` (Windows, NVIDIA). It ships
+as one self-contained `.exe` (Go standard library only, UI embedded, no installer).
+
+### Server and profiles
+- On first run, set the path to `ninfer-serve.exe` (checked with `--version`) and to the models
+  directory. Every `*.ninfer` model gets a default profile (16,384 tokens, no speculative decoding).
+- Profiles are stored as JSON in `%USERPROFILE%\.config\infer-hub\` (or `--config-dir`). Each
+  start writes a launch file (`key = value` ini) and runs `ninfer-serve --config <file>`.
+- Start, stop and restart a single server, with readiness detection, a startup timeout, a port
+  check and orphan cleanup.
+- When the server runs out of VRAM at startup, the context is stepped down automatically.
+- Memory / context options come from a per-model-family catalog, with launch validation (KV cache,
+  `loop-kv`, etc.).
+- Vision options: `vision`, `vision-residency`, `vision-max-merged`.
+
+### Tool calling
+- The server always runs with `structured-output`. An OpenAI-compatible proxy (default
+  `http://127.0.0.1:8080/v1`) marks function tools `strict: true`. It retries without strict on a
+  strict-related HTTP 400 and supports SSE streaming and client aborts.
+- When a reply contains raw tool markup, the proxy stores a full failure record (request, effective
+  ini and argv, versions, analysis). The newest 50 records are kept.
+- `infer-hub replay <failure.json|id>` resends a captured failure. Exit codes: 0 (clean),
+  1 (markup seen), 2 (error).
+
+### Parameter assistant (tuner)
+- Measures the largest context that fits the GPU, with and without speculative decoding. Runs
+  are cancellable.
+- Runs a benchmark and saves the result as a profile, including the measured context with vision
+  enabled.
+
+### Web UI (`http://127.0.0.1:8090`)
+- The header shows the version, the server state and the client URL. Settings open in a dialog.
+- **Profiles**: a basic and an Advanced editor, the memory / context section and the tuner panel.
+- **Monitor**: live tiles over SSE (VRAM, decode speed, draft acceptance, requests, tool calls,
+  errors), some with background charts. Also a failed tool calls table and a filterable log.
+- **Chat**: talks to the running model through the proxy. Supports text and image attachments
+  (up to 64 MiB per request) and Markdown rendering (headings, lists, code blocks, tables, links).
+
+### Command line
+```
+infer-hub [--ui-port N] [--config-dir DIR] [--no-browser] [--start PROFILE]
+infer-hub replay <failure.json|id> [--count N] [--url URL] [--no-strict] [--config-dir DIR]
+infer-hub --version
+```
+
+### Requirements
+- Windows x64, NVIDIA GPU, and `ninfer-serve.exe` with `*.ninfer` models (not included).
+- Everything binds to 127.0.0.1.
