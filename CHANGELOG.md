@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.0 — 2026-12-07
 
 ### Added
 - Rescan button above the profile list: finds models added while Infer Hub runs, without opening
