@@ -40,7 +40,7 @@ const (
 )
 
 const (
-	DefaultContext     = 8192 // ninfer-serve's own default when the profile has no max-context
+	DefaultContext     = 8192 // assumed context when the profile has no max-context (reported, step-down base)
 	DefaultTimeout     = 120 * time.Second
 	DefaultKillGrace   = 3 * time.Second
 	DefaultOrphanImage = "ninfer-serve.exe"
@@ -385,7 +385,15 @@ func (s *Supervisor) Restart(req Request) (*Result, error) {
 	return s.Start(req)
 }
 
-func contextOf(p *config.Profile) (int, bool) {
+// contextOf returns the profile's max-context; set is false when the profile has none, in which
+// case DefaultContext is returned and the launch file gets no max-context until a step-down.
+func contextOf(p *config.Profile) (n int, set, ok bool) {
+	n, ok = contextValue(p)
+	_, set = p.Options["max-context"]
+	return n, set, ok
+}
+
+func contextValue(p *config.Profile) (int, bool) {
 	v, ok := p.Options["max-context"]
 	if !ok {
 		return DefaultContext, true
@@ -417,7 +425,7 @@ func (s *Supervisor) startAttempts(req Request, quit <-chan struct{}) (*Result, 
 		}
 		return nil, nil, &Error{Kind: KindInvalidProfile, Message: err.Error()}
 	}
-	ctxTokens, ok := contextOf(p)
+	ctxTokens, ctxSet, ok := contextOf(p)
 	if !ok {
 		return nil, nil, &Error{Kind: KindInvalidProfile, Message: "max-context must be an integer"}
 	}
@@ -454,6 +462,7 @@ func (s *Supervisor) startAttempts(req Request, quit <-chan struct{}) (*Result, 
 		exe = req.Exe
 	}
 	sd := p.ContextStepDown
+	initialCtx := ctxTokens
 
 	for {
 		select {
@@ -461,8 +470,12 @@ func (s *Supervisor) startAttempts(req Request, quit <-chan struct{}) (*Result, 
 			return nil, nil, &Error{Kind: KindStopped, Message: "start cancelled"}
 		default:
 		}
-		in := launch.Input{Profile: p, ModelsDir: req.ModelsDir, Version: req.Version, Now: time.Now(), Port: req.Port,
-			Overrides: map[string]any{"max-context": ctxTokens}}
+		in := launch.Input{Profile: p, ModelsDir: req.ModelsDir, Version: req.Version, Now: time.Now(), Port: req.Port}
+		if ctxSet || ctxTokens != initialCtx {
+			// without a max-context the file matches the preview (the engine's default) until a
+			// step-down needs an explicit value
+			in.Overrides = map[string]any{"max-context": ctxTokens}
+		}
 		if _, err := eng.Build(in); err != nil {
 			var le *launch.Error
 			if errors.As(err, &le) {

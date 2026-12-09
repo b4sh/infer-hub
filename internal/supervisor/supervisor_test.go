@@ -323,6 +323,37 @@ func TestStepDownSequence(t *testing.T) {
 	}
 }
 
+// A profile without max-context gets none in the launch file (as the preview shows), until a
+// step-down needs an explicit value.
+func TestNoMaxContextNotWritten(t *testing.T) {
+	e := setup(t, 0)
+	delete(e.req.Profile.Options, "max-context")
+	res, err := e.sup.Start(e.req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Context != DefaultContext {
+		t.Fatalf("%+v", res)
+	}
+	ls := e.launches(t)
+	if len(ls) != 1 || strings.Contains(ls[0].Ini, "max-context") {
+		t.Fatalf("launches %+v", ls)
+	}
+	e.sup.Stop()
+
+	// a step-down from the assumed default writes the lowered value
+	e = setup(t, 0, "FAKE_FIT_CONTEXT=6000")
+	delete(e.req.Profile.Options, "max-context")
+	e.req.Profile.ContextStepDown = config.StepDown{Enabled: true, Step: 4096, Min: 4096}
+	res, err = e.sup.Start(e.req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := contexts(t, e); res.Context != 4096 || len(e.launches(t)) != 2 || !slices.Equal(got, []string{"4096"}) {
+		t.Fatalf("%+v contexts %q", res, got)
+	}
+}
+
 func TestStepDownMinReached(t *testing.T) {
 	e := setup(t, 24576, "FAKE_FIT_CONTEXT=10000")
 	_, err := e.sup.Start(e.req)
