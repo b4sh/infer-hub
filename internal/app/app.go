@@ -798,6 +798,8 @@ func (a *App) putProfile(p config.Profile) (*ProfileView, *Error) {
 
 // DeleteProfile removes a profile (not the one the server is running).
 func (a *App) DeleteProfile(id string) *Error {
+	a.opMu.Lock() // a start of id cannot slip in between the in-use check and the delete
+	defer a.opMu.Unlock()
 	if a.serverBusy() {
 		if r := a.sup.Status().Run; r != nil && r.ProfileID == id {
 			return errf(409, KindConflict, "profile %q is in use by the running server", id)

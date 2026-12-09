@@ -486,6 +486,27 @@ func TestRefusedSwitchKeepsServer(t *testing.T) {
 	e.app.StopServer()
 }
 
+// A delete waits for a start / stop in progress, so the in-use check sees the started profile.
+func TestDeleteSerializedWithStart(t *testing.T) {
+	e := newEnv(t, true)
+	e.app.opMu.Lock() // a start holding the lock
+	done := make(chan *Error, 1)
+	go func() { done <- e.app.DeleteProfile("m-default") }()
+	select {
+	case err := <-done:
+		e.app.opMu.Unlock()
+		t.Fatalf("delete did not wait: %v", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+	if _, err := e.app.store.Profile("m-default"); err != nil {
+		t.Fatal(err)
+	}
+	e.app.opMu.Unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestStartErrors(t *testing.T) {
 	e := newEnv(t, true)
 	kindOf(t, e.app.StartServer("nope"), 404, KindNotFound)
