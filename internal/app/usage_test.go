@@ -154,4 +154,33 @@ func TestUsageBrokenFile(t *testing.T) {
 	if u := a2.Usage(); len(u.Profiles) != 0 {
 		t.Fatalf("%+v", u)
 	}
+	if b, _ := os.ReadFile(e.store.UsagePath() + ".bad"); string(b) != "{broken" {
+		t.Fatalf("broken file not kept: %q", b)
+	}
+}
+
+// A usage.json of a newer version is never overwritten (an older exe started on the same config).
+func TestUsageNewerSchemaKept(t *testing.T) {
+	e := newEnv(t, true)
+	body := `{"schema":2,"profiles":{"m-default":{"requests":7}}}`
+	if err := os.WriteFile(e.store.UsagePath(), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec := &recorder{}
+	a2, err := New(Options{Store: e.store, Version: "test", OnEvent: rec.add})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a2.Init(t.Context())
+	if evs := rec.find(SrcApp, EvUsageError); len(evs) != 1 {
+		t.Fatalf("events %+v", evs)
+	}
+	a2.usage.Add("m-default", 10, 0, 5, time.Now())
+	if _, e := a2.ResetUsage("m-default"); e != nil {
+		t.Fatal(e)
+	}
+	a2.Shutdown()
+	if b, _ := os.ReadFile(e.store.UsagePath()); string(b) != body {
+		t.Fatalf("usage.json overwritten: %s", b)
+	}
 }

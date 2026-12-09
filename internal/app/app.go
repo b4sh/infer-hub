@@ -214,7 +214,7 @@ func (a *App) Init(ctx context.Context) {
 	a.opMu.Lock()
 	defer a.opMu.Unlock()
 	if a.usageOpenErr != nil {
-		a.usageError(a.usageOpenErr) // counting starts from empty; the file is rewritten
+		a.usageError(a.usageOpenErr) // counting starts from empty; the old file is kept (usage.Open)
 		a.usageOpenErr = nil
 	}
 	a.cleanup()

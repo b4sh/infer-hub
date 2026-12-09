@@ -50,30 +50,45 @@ type Store struct {
 	dirty  bool
 	timer  *time.Timer
 	closed bool
-	writes int // successful writes, for tests
+	// memOnly: the file on disk could not be used and must be kept (newer schema, read error);
+	// counters live in memory only.
+	memOnly bool
+	writes  int // successful writes, for tests
 }
 
-// Open loads path (usually <config>/usage.json). A missing file gives an empty store; an unreadable
-// or invalid one gives an empty store and the error (the caller logs it and goes on). interval <= 0
-// means DefaultInterval.
+// BadSuffix is appended to an invalid usage file's name when Open moves it aside.
+const BadSuffix = ".bad"
+
+// Open loads path (usually <config>/usage.json). A missing file gives an empty store. A file that
+// cannot be used gives an empty store and the error (the caller logs it and goes on), and is never
+// overwritten: an invalid one is moved to path+BadSuffix first; a newer schema or a read error
+// keeps the file and the store counts in memory only (nothing is written). interval <= 0 means
+// DefaultInterval.
 func Open(path string, interval time.Duration) (*Store, error) {
 	if interval <= 0 {
 		interval = DefaultInterval
 	}
 	s := &Store{path: path, interval: interval, data: map[string]Counters{}}
+	name := filepath.Base(path)
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
 	}
 	if err != nil {
-		return s, fmt.Errorf("usage: %w", err)
+		s.memOnly = true
+		return s, fmt.Errorf("usage: %w; counting in memory only, %s is not written", err, name)
 	}
 	var f file
 	if err := json.Unmarshal(bytes.TrimPrefix(b, []byte("\xef\xbb\xbf")), &f); err != nil {
-		return s, fmt.Errorf("usage: %s is not valid: %w", filepath.Base(path), err)
+		if rerr := os.Rename(path, path+BadSuffix); rerr != nil {
+			s.memOnly = true
+			return s, fmt.Errorf("usage: %s is not valid: %w; it cannot be moved aside (%v), counting in memory only", name, err, rerr)
+		}
+		return s, fmt.Errorf("usage: %s is not valid: %w; moved to %s, counting starts empty", name, err, name+BadSuffix)
 	}
 	if f.Schema > Schema {
-		return s, fmt.Errorf("usage: %s has schema %d, newer than supported %d", filepath.Base(path), f.Schema, Schema)
+		s.memOnly = true
+		return s, fmt.Errorf("usage: %s has schema %d, newer than supported %d; counting in memory only, the file is not written", name, f.Schema, Schema)
 	}
 	for id, c := range f.Profiles {
 		s.data[id] = c
@@ -178,7 +193,7 @@ func (s *Store) flushLocked() error {
 		s.timer.Stop()
 		s.timer = nil
 	}
-	if !s.dirty {
+	if !s.dirty || s.memOnly {
 		return nil
 	}
 	b, err := json.MarshalIndent(file{Schema: Schema, Profiles: s.data}, "", "  ")

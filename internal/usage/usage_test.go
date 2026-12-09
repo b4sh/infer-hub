@@ -165,11 +165,45 @@ func TestOpenBadFiles(t *testing.T) {
 		if _, ok := s.Get("x"); !ok {
 			t.Fatalf("%s: store not usable", name)
 		}
+		if err := s.Close(); err != nil {
+			t.Fatalf("%s: close: %v", name, err)
+		}
+		got, _ := os.ReadFile(path)
+		switch name {
+		case "broken": // moved aside, then a fresh file
+			if bad, _ := os.ReadFile(path + BadSuffix); string(bad) != body {
+				t.Fatalf("broken: %s holds %q", BadSuffix, bad)
+			}
+			if !strings.Contains(string(got), `"x"`) || !strings.Contains(err.Error(), "moved to") {
+				t.Fatalf("broken: file %s, err %v", got, err)
+			}
+		case "newer": // never overwritten
+			if string(got) != body || !strings.Contains(err.Error(), "memory only") {
+				t.Fatalf("newer: file %s, err %v", got, err)
+			}
+			if _, serr := os.Stat(path + BadSuffix); serr == nil {
+				t.Fatal("newer: moved aside")
+			}
+		}
+	}
+	// a file that cannot be read (here a directory) is kept and nothing is written
+	path := filepath.Join(dir, "dir.json")
+	os.Mkdir(path, 0o755)
+	s, err := Open(path, 0)
+	if err == nil || !strings.Contains(err.Error(), "memory only") {
+		t.Fatalf("dir: %v", err)
+	}
+	s.Add("x", 1, 0, 1, t0)
+	if err := s.Close(); err != nil {
+		t.Fatalf("dir: close: %v", err)
+	}
+	if st, err := os.Stat(path); err != nil || !st.IsDir() {
+		t.Fatalf("dir: replaced: %v", err)
 	}
 	// a BOM and an older file without schema load
-	path := filepath.Join(dir, "bom.json")
+	path = filepath.Join(dir, "bom.json")
 	os.WriteFile(path, []byte("\xef\xbb\xbf"+`{"profiles":{"a":{"requests":3,"promptTokens":9}}}`), 0o644)
-	s, err := Open(path, 0)
+	s, err = Open(path, 0)
 	if c, _ := s.Get("a"); err != nil || c.Requests != 3 || c.PromptTokens != 9 {
 		t.Fatalf("bom: %+v %v", c, err)
 	}
@@ -178,10 +212,10 @@ func TestOpenBadFiles(t *testing.T) {
 func TestBackgroundWriteError(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "usage.json")
+	s, _ := Open(path, 20*time.Millisecond)
 	if err := os.Mkdir(path, 0o755); err != nil { // a directory where the file should be
 		t.Fatal(err)
 	}
-	s, _ := Open(path, 20*time.Millisecond)
 	errs := make(chan error, 1)
 	s.OnError = func(err error) { errs <- err }
 	s.Add("a", 1, 0, 1, t0)
