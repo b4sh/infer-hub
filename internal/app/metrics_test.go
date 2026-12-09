@@ -195,16 +195,50 @@ func TestMetricsVRAMLimit(t *testing.T) {
 	e.app.opt.GPUs = countingGPUs(&calls, 0)
 	e.app.metrics.gen = 1
 	for i := 0; i < MaxVRAMSamples+20; i++ {
-		e.app.sampleVRAM(context.Background(), 1)
+		e.app.sampleVRAM(context.Background(), 1, 0)
 	}
 	m := e.app.Metrics()
 	if len(m.VRAM) != MaxVRAMSamples || m.VRAM[len(m.VRAM)-1].UsedMiB != 1000+MaxVRAMSamples+20 {
 		t.Fatalf("len %d, last %+v", len(m.VRAM), m.VRAM[len(m.VRAM)-1])
 	}
-	e.app.sampleVRAM(context.Background(), 0) // a sample of an old run is dropped
+	e.app.sampleVRAM(context.Background(), 0, 0) // a sample of an old run is dropped
 	if len(e.app.Metrics().VRAM) != MaxVRAMSamples || e.app.Metrics().VRAM[MaxVRAMSamples-1].UsedMiB != 1000+MaxVRAMSamples+20 {
 		t.Fatal("stale-generation sample added")
 	}
+}
+
+// The VRAM tile reads the GPU the profile's device option selects, as the tuner does; an index
+// nvidia-smi does not list gives no sample.
+func TestMetricsVRAMDevice(t *testing.T) {
+	e := newEnv(t, true)
+	e.app.opt.GPUs = func(context.Context) ([]gpu.GPU, error) {
+		return []gpu.GPU{{Index: 0, TotalMiB: 8000, UsedMiB: 100}, {Index: 1, TotalMiB: 24000, UsedMiB: 200}}, nil
+	}
+	e.app.metrics.gen = 1
+	e.app.sampleVRAM(context.Background(), 1, 1)
+	if v := e.app.Metrics().VRAM; len(v) != 1 || v[0].TotalMiB != 24000 || v[0].UsedMiB != 200 {
+		t.Fatalf("%+v", v)
+	}
+	e.app.sampleVRAM(context.Background(), 1, 2)
+	if len(e.app.Metrics().VRAM) != 1 {
+		t.Fatal("sample from a missing GPU")
+	}
+	if d := e.app.runDevice(); d != 0 {
+		t.Fatalf("no run: device %d", d)
+	}
+	p, _ := e.app.store.Profile("m-default")
+	p.Options["device"] = json.Number("1")
+	if err := e.app.store.PutProfile(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.app.StartServer("m-default"); err != nil {
+		t.Fatal(err)
+	}
+	e.waitState(t, supervisor.Ready)
+	if d := e.app.runDevice(); d != 1 {
+		t.Fatalf("running device %d", d)
+	}
+	e.app.StopServer()
 }
 
 // fakeHostMem returns a host reader whose used MiB grows by 1 per call; calls fail while fail > 0.

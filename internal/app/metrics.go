@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"infer-hub/internal/gpu"
 	"infer-hub/internal/logparse"
 	"infer-hub/internal/supervisor"
 	"infer-hub/internal/sysmem"
@@ -145,10 +146,11 @@ func (a *App) startVRAMPoller() {
 	}
 	go func() {
 		defer m.wg.Done()
+		dev := a.runDevice()
 		t := time.NewTicker(interval)
 		defer t.Stop()
 		for {
-			a.sampleVRAM(ctx, gen)
+			a.sampleVRAM(ctx, gen, dev)
 			a.sampleMem(ctx, gen)
 			select {
 			case <-ctx.Done():
@@ -159,12 +161,26 @@ func (a *App) startVRAMPoller() {
 	}()
 }
 
-func (a *App) sampleVRAM(ctx context.Context, gen int) {
-	gs, err := a.gpus(ctx)
-	if err != nil || len(gs) == 0 {
-		return // nvidia-smi missing or failed: no sample
+// runDevice is the GPU the running profile selects (its `device` option, as in the tuner).
+func (a *App) runDevice() int {
+	r := a.sup.Status().Run
+	if r == nil {
+		return 0
 	}
-	s := VRAMSample{At: time.Now(), UsedMiB: gs[0].UsedMiB, TotalMiB: gs[0].TotalMiB}
+	p, err := a.store.Profile(r.ProfileID)
+	if err != nil {
+		return 0
+	}
+	return gpu.Device(p.Options)
+}
+
+func (a *App) sampleVRAM(ctx context.Context, gen, dev int) {
+	gs, err := a.gpus(ctx)
+	g := gpu.Find(gs, dev)
+	if err != nil || g == nil {
+		return // nvidia-smi missing or failed, or no such GPU: no sample
+	}
+	s := VRAMSample{At: time.Now(), UsedMiB: g.UsedMiB, TotalMiB: g.TotalMiB}
 	m := &a.metrics
 	m.mu.Lock()
 	if ctx.Err() != nil || gen != m.gen {

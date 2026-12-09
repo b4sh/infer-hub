@@ -18,7 +18,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -491,32 +490,10 @@ func (t *Tuner) gpuInfo(ctx context.Context) *GPUInfo {
 	if err != nil {
 		return nil
 	}
-	dev := 0
-	if v, ok := intOpt(t.opt["device"]); ok {
-		dev = v
-	}
-	for _, g := range gs {
-		if g.Index == dev {
-			return &GPUInfo{Index: g.Index, Name: g.Name, TotalMiB: g.TotalMiB, UsedBeforeMiB: g.UsedMiB}
-		}
+	if g := gpu.Find(gs, gpu.Device(t.opt)); g != nil {
+		return &GPUInfo{Index: g.Index, Name: g.Name, TotalMiB: g.TotalMiB, UsedBeforeMiB: g.UsedMiB}
 	}
 	return nil
-}
-
-func intOpt(v any) (int, bool) {
-	switch x := v.(type) {
-	case int:
-		return x, true
-	case float64:
-		return int(x), x == math.Trunc(x)
-	case json.Number:
-		n, err := strconv.Atoi(string(x))
-		return n, err == nil
-	case string:
-		n, err := strconv.Atoi(x)
-		return n, err == nil
-	}
-	return 0, false
 }
 
 func spare() (int, error) {
