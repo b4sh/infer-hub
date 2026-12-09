@@ -247,6 +247,42 @@ func TestStopDuringStart(t *testing.T) {
 	}
 }
 
+// Request.Ctx: a cancel before Start fails the start at once; a cancel while ready stops the
+// server; a later run is not tied to an earlier run's context.
+func TestRequestCtx(t *testing.T) {
+	e := setup(t, 16384, "FAKE_MODE=hang")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	e.req.Ctx = ctx
+	t0 := time.Now()
+	if _, err := e.sup.Start(e.req); kind(t, err) != KindStopped {
+		t.Fatal(err)
+	}
+	if d := time.Since(t0); d > 5*time.Second {
+		t.Fatalf("cancelled start took %s", d)
+	}
+
+	e = setup(t, 16384)
+	ctx, cancel = context.WithCancel(context.Background())
+	e.req.Ctx = ctx
+	if _, err := e.sup.Start(e.req); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	waitFor(t, "stopped", func() bool { return e.sup.State() == Stopped })
+	if !ports.IsFree(e.port) {
+		t.Fatal("port still in use after cancel")
+	}
+	e.req.Ctx = nil
+	if _, err := e.sup.Start(e.req); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if st := e.sup.State(); st != Ready {
+		t.Fatalf("second run %s", st)
+	}
+}
+
 func TestPortBusy(t *testing.T) {
 	e := setup(t, 16384)
 	l, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(e.port))

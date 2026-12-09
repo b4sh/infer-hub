@@ -135,6 +135,9 @@ type Request struct {
 	// and returns the Python to use instead of Python. Its lines go to the log like server
 	// output; Stop cancels its context. Its time does not count against Timeout.
 	Prepare func(ctx context.Context, log func(string)) (python string, err error)
+	// Ctx, when set, stops this run (start or running server) once it is done, like Stop. A
+	// cancel before Start is called makes the start fail with KindStopped.
+	Ctx context.Context
 }
 
 // PrepareStep is Run.Step while Request.Prepare runs.
@@ -314,8 +317,14 @@ func (s *Supervisor) Start(req Request) (*Result, error) {
 		err *Error
 	}
 	resc := make(chan outcome, 1)
+	stopOnCancel := func() bool { return false }
+	if req.Ctx != nil {
+		// bound to this run: a later run of the same supervisor is not stopped by it
+		stopOnCancel = context.AfterFunc(req.Ctx, s.Stop)
+	}
 	go func() {
 		defer close(done)
+		defer stopOnCancel()
 		res, p, err := s.startAttempts(req, quit)
 		if err != nil {
 			s.mu.Lock()

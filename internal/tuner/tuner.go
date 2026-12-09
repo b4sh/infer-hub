@@ -20,7 +20,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"infer-hub/internal/config"
@@ -227,8 +226,6 @@ type Tuner struct {
 	port int
 	gran int
 	dir  string // this run's probe folder
-	mu   sync.Mutex
-	cur  *supervisor.Supervisor
 }
 
 func (t *Tuner) emit(e Event) {
@@ -384,16 +381,6 @@ func (t *Tuner) fail(kind, msg string) (*Result, error) {
 func (t *Tuner) run(ctx context.Context) (*Result, error) {
 	t.res.GPU = t.gpuInfo(ctx)
 	t.emit(Event{Type: EvStarted, GPU: t.res.GPU})
-
-	stopWatch := context.AfterFunc(ctx, func() {
-		t.mu.Lock()
-		s := t.cur
-		t.mu.Unlock()
-		if s != nil {
-			s.Stop()
-		}
-	})
-	defer stopWatch()
 
 	port, err := spare()
 	if err != nil {
@@ -563,21 +550,13 @@ func (t *Tuner) newSupervisor(extra func(supervisor.Event)) *supervisor.Supervis
 				extra(e)
 			}
 		}})
-	t.mu.Lock()
-	t.cur = s
-	t.mu.Unlock()
 	return s
 }
 
-func (t *Tuner) clearCur() {
-	t.mu.Lock()
-	t.cur = nil
-	t.mu.Unlock()
-}
-
-func (t *Tuner) request(ctxTokens int) supervisor.Request {
+// request is the probe's start; cancelling ctx kills the probe (also one not yet started).
+func (t *Tuner) request(ctx context.Context, ctxTokens int) supervisor.Request {
 	p := t.variant(ctxTokens)
-	return supervisor.Request{Profile: p, ModelsDir: t.cfg.ModelsDir,
+	return supervisor.Request{Ctx: ctx, Profile: p, ModelsDir: t.cfg.ModelsDir,
 		IniPath: filepath.Join(t.dir, fmt.Sprintf("tuner-%d%s", ctxTokens, engine.ForProfile(&p).LaunchExt())),
 		Port:    t.port, Timeout: t.cfg.Timeout, Version: t.cfg.Version}
 }
@@ -592,9 +571,8 @@ func (t *Tuner) probe(ctx context.Context, ctxTokens int, wantMeta bool) (Probe,
 	t.emit(Event{Type: EvProbeStart, Context: ctxTokens})
 	t0 := time.Now()
 	sup := t.newSupervisor(nil)
-	defer t.clearCur()
 	rec := Probe{Context: ctxTokens}
-	res, err := sup.Start(t.request(ctxTokens))
+	res, err := sup.Start(t.request(ctx, ctxTokens))
 	if err == nil {
 		rec.OK = true
 		if r := sup.Status().Run; r != nil {
@@ -675,7 +653,6 @@ func (t *Tuner) bench(ctx context.Context, ctxTokens int) (*BenchResult, error) 
 			}
 		}
 	})
-	defer t.clearCur()
 	defer sup.Stop()
 	out := &BenchResult{Context: ctxTokens, DecodeTokS: []float64{}}
 	failed := func(err error) (*BenchResult, error) {
@@ -686,7 +663,7 @@ func (t *Tuner) bench(ctx context.Context, ctxTokens int) (*BenchResult, error) 
 		t.emit(Event{Type: EvBenchFailed, Message: out.Error})
 		return out, nil
 	}
-	res, err := sup.Start(t.request(ctxTokens))
+	res, err := sup.Start(t.request(ctx, ctxTokens))
 	if err != nil {
 		return failed(err)
 	}
