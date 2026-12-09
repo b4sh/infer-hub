@@ -11,7 +11,9 @@ import (
 
 // TotalsSuffix is the file Basalt keeps its counters in, next to its launch file
 // (<id>.json -> <id>.totals.json).
-const TotalsSuffix = ".totals.json"
+const TotalsSuffix = totalsStem + ".json"
+
+const totalsStem = ".totals"
 
 // TunerTempBase is the folder for the tuner's per-run probe folders: %TEMP%\infer-hub\<hash of
 // the config dir>. One per config dir, so the single-instance rule (one app per config dir)

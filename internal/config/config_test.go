@@ -317,6 +317,7 @@ func TestProfileValidate(t *testing.T) {
 		"id must match":         func(p *Profile) { p.ID = "../evil" },
 		"id must match ":        func(p *Profile) { p.ID = "Upper" },
 		"id must match  ":       func(p *Profile) { p.ID = "a..b" },
+		"id must not end in":    func(p *Profile) { p.ID = "x.totals" },
 		"model is required":     func(p *Profile) { p.Model = " " },
 		"source must be":        func(p *Profile) { p.Source = "ini" },
 		"contextStepDown.step":  func(p *Profile) { p.ContextStepDown.Step = 0 },

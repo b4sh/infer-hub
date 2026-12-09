@@ -247,6 +247,10 @@ func (p *Profile) Validate() error {
 	if !IDPattern.MatchString(p.ID) || strings.Contains(p.ID, "..") {
 		errs = append(errs, "id must match "+IDPattern.String())
 	}
+	if strings.HasSuffix(p.ID, totalsStem) {
+		// <id>.totals.json would be the counters file of the Basalt profile <id without .totals>
+		errs = append(errs, "id must not end in "+totalsStem)
+	}
 	if strings.TrimSpace(p.Model) == "" {
 		errs = append(errs, "model is required")
 	}
