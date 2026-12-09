@@ -20,6 +20,7 @@ import (
 	"infer-hub/internal/config"
 	"infer-hub/internal/ports"
 	"infer-hub/internal/testsrv"
+	"infer-hub/internal/winproc"
 )
 
 func TestMain(m *testing.M) {
@@ -468,6 +469,40 @@ func TestOrphanImages(t *testing.T) {
 	s = New(Options{OrphanImage: "x.exe"})
 	if !s.orphanImage("X.exe") || s.orphanImage("basalt.exe") {
 		t.Fatal("OrphanImage not exclusive")
+	}
+}
+
+// Basalt's listener is a python.exe (seen on Basalt v0.7.1: basalt.exe → python.exe →
+// python.exe [listens] → basalt.exe); the orphan offered is the launcher basalt.exe at the top.
+// Another Python program on the port is not an orphan.
+func TestServerRoot(t *testing.T) {
+	s := New(Options{})
+	tree := []winproc.Process{ // the app (7480) is gone
+		{PID: 11596, ParentPID: 7480, Image: "basalt.exe"},
+		{PID: 15212, ParentPID: 11596, Image: "python.exe"},
+		{PID: 9764, ParentPID: 15212, Image: "python.exe"},
+		{PID: 11716, ParentPID: 9764, Image: "basalt.exe"},
+	}
+	py := ports.Owner{PID: 9764, Image: "python.exe"}
+	for name, c := range map[string]struct {
+		owner ports.Owner
+		procs []winproc.Process
+		root  int
+		ok    bool
+	}{
+		"basalt tree":         {py, tree, 11596, true},
+		"app alive":           {py, append(tree, winproc.Process{PID: 7480, ParentPID: 1, Image: "infer-hub.exe"}), 11596, true},
+		"launcher gone":       {py, tree[1:], 15212, true},
+		"engine listens":      {ports.Owner{PID: 11716, Image: "basalt.exe"}, tree, 11716, true},
+		"ninfer":              {ports.Owner{PID: 5, Image: "ninfer-serve.exe"}, nil, 5, true},
+		"plain python":        {ports.Owner{PID: 20, Image: "python.exe"}, []winproc.Process{{PID: 20, ParentPID: 3, Image: "python.exe"}, {PID: 3, ParentPID: 1, Image: "cmd.exe"}}, 0, false},
+		"python under python": {ports.Owner{PID: 21, Image: "Python.exe"}, []winproc.Process{{PID: 21, ParentPID: 22, Image: "python.exe"}, {PID: 22, ParentPID: 21, Image: "python.exe"}}, 0, false},
+		"other image":         {ports.Owner{PID: 30, Image: "node.exe"}, tree, 0, false},
+	} {
+		root, ok := s.serverRoot(c.owner, c.procs)
+		if ok != c.ok || (ok && root.PID != c.root) {
+			t.Errorf("%s: %+v %v", name, root, ok)
+		}
 	}
 }
 

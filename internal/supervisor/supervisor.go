@@ -110,11 +110,12 @@ type Event struct {
 }
 
 type Options struct {
-	ServeExe    string        // ninfer-serve.exe; the process runs with cwd = its directory
-	Env         []string      // process environment; nil = inherit
-	OnEvent     func(Event)   // called synchronously from supervisor goroutines; keep it fast
-	KillGrace   time.Duration // how long a server that printed ERROR may take to exit by itself
-	OrphanImage string        // image name an orphan must have; "" = the engines' exe names
+	ServeExe    string                            // ninfer-serve.exe; the process runs with cwd = its directory
+	Env         []string                          // process environment; nil = inherit
+	OnEvent     func(Event)                       // called synchronously from supervisor goroutines; keep it fast
+	KillGrace   time.Duration                     // how long a server that printed ERROR may take to exit by itself
+	OrphanImage string                            // image name an orphan must have; "" = the engines' exe names
+	Processes   func() ([]winproc.Process, error) // process snapshot for orphan trees; nil = winproc.Processes
 }
 
 // Request is one start.
@@ -438,7 +439,11 @@ func (s *Supervisor) startAttempts(req Request, quit <-chan struct{}) (*Result, 
 		e := &Error{Kind: KindPortBusy, Message: fmt.Sprintf("port %d is in use", req.Port)}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if o, _ := ports.FindOwner(ctx, req.Port); o != nil {
+		o, _ := s.Orphan(ctx, req.Port) // a server tree: its root, so the UI offers Kill
+		if o == nil {
+			o, _ = ports.FindOwner(ctx, req.Port)
+		}
+		if o != nil {
 			e.Owner = o
 			img := o.Image
 			if img == "" {
@@ -857,9 +862,59 @@ func (s *Supervisor) orphanImage(image string) bool {
 	return false
 }
 
-// Orphan returns the process on port when it is an engine's server not started by this
+// pythonImage is the interpreter Basalt runs its server in (basalt.exe → python.exe →
+// python.exe → engine basalt.exe; the second python.exe listens, SPEC §3.4).
+const pythonImage = "python.exe"
+
+// serverRoot finds the server tree that owns a listening process: o itself when it is an
+// engine's exe, or for Basalt the top of the chain basalt.exe → python.exe … → o. A python.exe
+// counts only with a basalt.exe (engine image) above or directly below it, so another Python
+// program on the port is never offered. ok is false when o is not an inference server.
+func (s *Supervisor) serverRoot(o ports.Owner, procs []winproc.Process) (root ports.Owner, ok bool) {
+	if s.orphanImage(o.Image) {
+		return o, true
+	}
+	if !strings.EqualFold(o.Image, pythonImage) {
+		return ports.Owner{}, false
+	}
+	byPID := make(map[int]winproc.Process, len(procs))
+	for _, p := range procs {
+		byPID[p.PID] = p
+	}
+	engineChild := false
+	for _, p := range procs {
+		if p.ParentPID == o.PID && p.PID != o.PID && s.orphanImage(p.Image) {
+			engineChild = true
+		}
+	}
+	root = o
+	seen := map[int]bool{o.PID: true}
+	for {
+		p, found := byPID[root.PID]
+		if !found {
+			break
+		}
+		parent, found := byPID[p.ParentPID]
+		if !found || seen[parent.PID] {
+			break
+		}
+		seen[parent.PID] = true
+		if strings.EqualFold(parent.Image, pythonImage) {
+			root = ports.Owner{PID: parent.PID, Image: parent.Image}
+			continue
+		}
+		if s.orphanImage(parent.Image) {
+			return ports.Owner{PID: parent.PID, Image: parent.Image}, true // basalt.exe launcher
+		}
+		break
+	}
+	return root, engineChild
+}
+
+// Orphan returns the server tree on port when it is an engine's server not started by this
 // supervisor (e.g. left over from a crashed app); nil when the port is free or owned by anything
-// else. For Basalt the owner is the basalt.exe that listens; KillOrphan kills its process tree.
+// else. The owner returned is the tree's root (for Basalt the launcher basalt.exe, whose Python
+// child listens); KillOrphan kills that tree.
 func (s *Supervisor) Orphan(ctx context.Context, port int) (*ports.Owner, error) {
 	if ports.IsFree(port) {
 		return nil, nil
@@ -868,16 +923,27 @@ func (s *Supervisor) Orphan(ctx context.Context, port int) (*ports.Owner, error)
 	if err != nil || o == nil {
 		return nil, err
 	}
-	if !s.orphanImage(o.Image) {
+	var procs []winproc.Process
+	if strings.EqualFold(o.Image, pythonImage) {
+		list := s.opt.Processes
+		if list == nil {
+			list = winproc.Processes
+		}
+		if procs, err = list(); err != nil {
+			return nil, err
+		}
+	}
+	root, ok := s.serverRoot(*o, procs)
+	if !ok {
 		return nil, nil
 	}
 	s.mu.Lock()
-	ours := s.cur != nil && s.cur.pid == o.PID
+	ours := s.cur != nil && (s.cur.pid == root.PID || s.cur.pid == o.PID)
 	s.mu.Unlock()
 	if ours {
 		return nil, nil
 	}
-	return o, nil
+	return &root, nil
 }
 
 // KillOrphan kills the orphaned server on port and waits (up to 10 s) for the port to free.

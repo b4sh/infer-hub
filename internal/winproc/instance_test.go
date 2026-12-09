@@ -49,3 +49,20 @@ func TestProcessAlive(t *testing.T) {
 		t.Fatal("pid <= 0 alive")
 	}
 }
+
+func TestProcesses(t *testing.T) {
+	ps, err := Processes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	self := os.Getpid()
+	for _, p := range ps {
+		if p.PID == self {
+			if p.ParentPID != os.Getppid() || !strings.HasSuffix(strings.ToLower(p.Image), ".exe") {
+				t.Fatalf("%+v (ppid %d)", p, os.Getppid())
+			}
+			return
+		}
+	}
+	t.Fatalf("own PID %d not in %d processes", self, len(ps))
+}

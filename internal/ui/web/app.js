@@ -1272,7 +1272,7 @@ async function stopServer() {
 }
 
 async function killOrphan() {
-  if (!confirm("Kill the ninfer-serve process that holds the server port?")) return
+  if (!confirm("Kill the server process tree that holds the server port?")) return
   try {
     const r = await api("POST", "/api/server/kill-orphan", {})
     banner("info", `Killed PID ${r.killed.pid}.`)
