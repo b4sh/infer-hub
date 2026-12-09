@@ -192,7 +192,7 @@ func (c *console) onEvent(e app.Event) {
 		switch d.Type {
 		case supervisor.EvState:
 			if c.isStopping() && d.State == supervisor.Failed {
-				return // ninfer-serve got the same Ctrl+C and exited first
+				return // the server got the same Ctrl+C and exited first
 			}
 			c.printf("server %s", d.State)
 		case supervisor.EvStep:
@@ -202,7 +202,7 @@ func (c *console) onEvent(e app.Event) {
 		case supervisor.EvStepDown:
 			c.printf("not enough GPU memory for %d tokens, retrying with %d", d.StepDown.From, d.StepDown.To)
 		case supervisor.EvReady:
-			c.printf("ninfer-serve ready on %s, context %d", d.URL, d.Context)
+			c.printf("server ready on %s, context %d", d.URL, d.Context)
 		case supervisor.EvServer:
 			if d.Server != nil && d.Server.ToolMarkup != nil {
 				c.printf("WARN request #%d: tool call returned as text (%s)", d.Server.ToolMarkup.Req, d.Server.ToolMarkup.Reason)
@@ -319,7 +319,7 @@ func runApp(ctx context.Context, o cliOptions, stdout, stderr io.Writer, h hooks
 		h.stopSignals() // a second Ctrl+C terminates immediately
 	}
 	con.setStopping()
-	con.printf("stopping ninfer-serve and exiting")
+	con.printf("stopping the server and exiting")
 	done := make(chan struct{})
 	go func() {
 		a.Shutdown()

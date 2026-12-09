@@ -106,7 +106,7 @@ func TestSecondInstanceForwards(t *testing.T) {
 	if c != 0 || len(rec.get()) != 1 || rec.get()[0] != in.URL || !strings.Contains(errOut.String(), "already running") {
 		t.Fatalf("second start: exit %d, opened %v, %s", c, rec.get(), errOut.String())
 	}
-	waitOut(t, out, "ninfer-serve ready on") // started in the first instance
+	waitOut(t, out, "server ready on") // started in the first instance
 
 	errOut = syncBuf{}
 	if c := runApp(context.Background(), cliOptions{uiPort: 0, configDir: dir, noBrowser: true, start: "nope"}, &syncBuf{}, &errOut, hooks{}); c != 1 ||

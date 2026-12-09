@@ -432,7 +432,7 @@ func TestUpstreamDown502(t *testing.T) {
 			Error struct{ Message, Type string }
 		}
 		json.Unmarshal(b, &e)
-		if resp.StatusCode != 502 || !strings.Contains(e.Error.Message, "ninfer upstream unavailable") || e.Error.Type != "upstream_error" {
+		if resp.StatusCode != 502 || !strings.Contains(e.Error.Message, "inference server unavailable") || e.Error.Type != "upstream_error" {
 			t.Fatalf("%s: %d %s", path, resp.StatusCode, b)
 		}
 	}

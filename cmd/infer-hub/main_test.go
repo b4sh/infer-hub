@@ -157,7 +157,7 @@ func TestRunAppStartAndShutdown(t *testing.T) {
 	go func() {
 		code <- runApp(ctx, cliOptions{uiPort: 0, configDir: dir, start: "m-default"}, &out, &errOut, h)
 	}()
-	waitOut(t, &out, "ninfer-serve ready on")
+	waitOut(t, &out, "server ready on")
 	waitOut(t, &out, "proxy for clients: http://127.0.0.1:"+strconv.Itoa(st.ProxyPort)+"/v1")
 	mu.Lock()
 	if len(opened) != 1 || !strings.HasPrefix(opened[0], "http://127.0.0.1:") {
@@ -180,7 +180,7 @@ func TestRunAppStartAndShutdown(t *testing.T) {
 		t.Fatal("server or proxy still listening after shutdown")
 	}
 	o := out.String()
-	for _, s := range []string{"UI: http://127.0.0.1:", "server starting", "server ready", "stopping ninfer-serve and exiting", "server stopped"} {
+	for _, s := range []string{"UI: http://127.0.0.1:", "server starting", "server ready", "stopping the server and exiting", "server stopped"} {
 		if !strings.Contains(o, s) {
 			t.Errorf("missing %q in:\n%s", s, o)
 		}
@@ -232,7 +232,7 @@ func TestReplaySubcommand(t *testing.T) {
 		cancel()
 		<-code
 	}()
-	waitOut(t, &out, "ninfer-serve ready on")
+	waitOut(t, &out, "server ready on")
 	proxyURL := "http://127.0.0.1:" + strconv.Itoa(st.ProxyPort) + "/v1"
 	resp, err := http.Post(proxyURL+"/chat/completions", "application/json", strings.NewReader(
 		`{"stream":true,"messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"shell"}}]}`))

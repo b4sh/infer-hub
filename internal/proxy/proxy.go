@@ -644,7 +644,7 @@ func (p *Proxy) errorHandler(w http.ResponseWriter, r *http.Request, err error) 
 		id = st.id
 	}
 	p.emit(Event{Type: EventUpstreamError, ID: id, Message: err.Error()})
-	writeJSONError(w, http.StatusBadGateway, "ninfer upstream unavailable: "+err.Error(), "upstream_error")
+	writeJSONError(w, http.StatusBadGateway, "inference server unavailable: "+err.Error(), "upstream_error")
 }
 
 func writeJSONError(w http.ResponseWriter, status int, msg, typ string) {
