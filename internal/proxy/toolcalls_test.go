@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"infer-hub/internal/testsrv"
 )
@@ -76,5 +77,58 @@ func TestToolCallsEvent(t *testing.T) {
 	defer mu.Unlock()
 	if fmt.Sprint(got) != "[2 2]" || p.Stats().ToolCalls != 4 {
 		t.Fatalf("events %v, stats %d", got, p.Stats().ToolCalls)
+	}
+}
+
+// The SSE counter gives the same count when the stream arrives a byte at a time, and skips a
+// line longer than maxSSELine without losing the lines after it.
+func TestSSEToolCounterChunks(t *testing.T) {
+	call := "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"name\":\"f\"}}]}}]}\n\n"
+	stream := call + call + "data: [DONE]"
+	var c sseToolCounter
+	for i := range len(stream) {
+		c.Write([]byte{stream[i]})
+	}
+	if n := c.End(); n != 2 {
+		t.Fatalf("byte-wise %d, want 2", n)
+	}
+	long := "data: {\"tool_calls\":\"" + strings.Repeat("x", maxSSELine) + "\"}\n"
+	c = sseToolCounter{}
+	c.Write([]byte(call + long + call + strings.TrimSuffix(call, "\n\n")))
+	if n := c.End(); n != 3 {
+		t.Fatalf("with a long line %d, want 3", n)
+	}
+}
+
+// A stream longer than the capture limit is still counted whole (review 2.5).
+func TestToolCallsPastCapture(t *testing.T) {
+	call := "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"name\":\"f\"}}]}}]}\n\n"
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, strings.Repeat("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"pad\"}}]}\n\n", 50))
+		for range 3 {
+			fmt.Fprint(w, call)
+		}
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer up.Close()
+	p, err := New(Options{Upstream: up.URL, MaxCapture: 256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(p)
+	defer srv.Close()
+	resp, err := http.Post(srv.URL+"/v1/chat/completions", "application/json", strings.NewReader(`{"stream":true,"messages":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	io.ReadAll(resp.Body)
+	resp.Body.Close()
+	deadline := time.Now().Add(2 * time.Second)
+	for p.Stats().ToolCalls != 3 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := p.Stats().ToolCalls; n != 3 {
+		t.Fatalf("tool calls %d, want 3", n)
 	}
 }

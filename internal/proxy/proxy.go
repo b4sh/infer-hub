@@ -466,6 +466,7 @@ func (p *Proxy) modifyResponse(resp *http.Response) error {
 		contentType: ct, scanner: NewScannerFor(ct, p.markerCfg())}
 	if strings.Contains(strings.ToLower(ct), "event-stream") {
 		b.live = p.startLive(st.id)
+		b.calls = &sseToolCounter{}
 	}
 	resp.Body = b
 	return nil
@@ -567,7 +568,8 @@ type scanBody struct {
 	status      int
 	contentType string
 	scanner     Scanner
-	live        *liveState // streamed responses only
+	live        *liveState      // streamed responses only
+	calls       *sseToolCounter // streamed responses only: counts past the capture limit
 	kept        []byte
 	total       int64
 	done        bool
@@ -578,6 +580,9 @@ func (b *scanBody) Read(buf []byte) (int, error) {
 	if n > 0 {
 		chunk := buf[:n]
 		b.scanner.Write(chunk)
+		if b.calls != nil {
+			b.calls.Write(chunk)
+		}
 		if b.live != nil {
 			b.live.write(chunk)
 		}
@@ -606,7 +611,13 @@ func (b *scanBody) Close() error {
 
 func (b *scanBody) finish() {
 	p, st := b.p, b.st
-	if n := CountToolCalls(b.kept, b.contentType); n > 0 {
+	var n int
+	if b.calls != nil {
+		n = b.calls.End()
+	} else {
+		n = CountToolCalls(b.kept, b.contentType)
+	}
+	if n > 0 {
 		p.toolCalls.Add(int64(n))
 		p.emit(Event{Type: EventToolCalls, ID: st.id, ToolCalls: n})
 	}
@@ -646,39 +657,9 @@ func writeJSONError(w http.ResponseWriter, status int, msg, typ string) {
 // where each call's first delta carries its name). A body that does not parse counts 0.
 func CountToolCalls(body []byte, contentType string) int {
 	if strings.Contains(strings.ToLower(contentType), "event-stream") {
-		n := 0
-		for _, line := range bytes.Split(body, []byte{'\n'}) {
-			line = bytes.TrimSpace(line)
-			if !bytes.HasPrefix(line, []byte("data:")) || !bytes.Contains(line, []byte(`"tool_calls"`)) {
-				continue
-			}
-			var chunk struct {
-				Choices []struct {
-					Index int `json:"index"`
-					Delta struct {
-						ToolCalls []struct {
-							Function struct {
-								Name string `json:"name"`
-							} `json:"function"`
-						} `json:"tool_calls"`
-					} `json:"delta"`
-				} `json:"choices"`
-			}
-			if json.Unmarshal(bytes.TrimSpace(line[5:]), &chunk) != nil {
-				continue
-			}
-			for _, ch := range chunk.Choices {
-				if ch.Index != 0 {
-					continue
-				}
-				for _, tc := range ch.Delta.ToolCalls {
-					if tc.Function.Name != "" {
-						n++
-					}
-				}
-			}
-		}
-		return n
+		var c sseToolCounter
+		c.Write(body)
+		return c.End()
 	}
 	var resp struct {
 		Choices []struct {
@@ -691,4 +672,85 @@ func CountToolCalls(body []byte, contentType string) int {
 		return 0
 	}
 	return len(resp.Choices[0].Message.ToolCalls)
+}
+
+// maxSSELine bounds the partial line sseToolCounter keeps; a longer line is not counted.
+const maxSSELine = 1 << 20
+
+// sseToolCounter counts the tool calls of choice 0 in an SSE stream as it is read, so a stream
+// longer than the capture is counted whole.
+type sseToolCounter struct {
+	line []byte
+	long bool // the current line passed maxSSELine
+	n    int
+}
+
+func (c *sseToolCounter) Write(p []byte) {
+	for len(p) > 0 {
+		i := bytes.IndexByte(p, '\n')
+		part := p
+		if i >= 0 {
+			part = p[:i]
+		}
+		if !c.long {
+			if len(c.line)+len(part) > maxSSELine {
+				c.long, c.line = true, c.line[:0]
+			} else {
+				c.line = append(c.line, part...)
+			}
+		}
+		if i < 0 {
+			return
+		}
+		if !c.long {
+			c.n += sseLineToolCalls(c.line)
+		}
+		c.line, c.long = c.line[:0], false
+		p = p[i+1:]
+	}
+}
+
+// End counts a last line without a newline and returns the total.
+func (c *sseToolCounter) End() int {
+	if !c.long && len(c.line) > 0 {
+		c.n += sseLineToolCalls(c.line)
+	}
+	c.line, c.long = c.line[:0], false
+	return c.n
+}
+
+// sseLineToolCalls counts the named tool-call deltas of choice 0 in one SSE line (each call's
+// first delta carries its name).
+func sseLineToolCalls(line []byte) int {
+	line = bytes.TrimSpace(line)
+	if !bytes.HasPrefix(line, []byte("data:")) || !bytes.Contains(line, []byte(`"tool_calls"`)) {
+		return 0
+	}
+	var chunk struct {
+		Choices []struct {
+			Index int `json:"index"`
+			Delta struct {
+				ToolCalls []struct {
+					Function struct {
+						Name string `json:"name"`
+					} `json:"function"`
+				} `json:"tool_calls"`
+			} `json:"delta"`
+		} `json:"choices"`
+	}
+	if json.Unmarshal(bytes.TrimSpace(line[5:]), &chunk) != nil {
+		return 0
+	}
+	n := 0
+	for _, ch := range chunk.Choices {
+		if ch.Index != 0 {
+			continue
+		}
+		for _, tc := range ch.Delta.ToolCalls {
+			if tc.Function.Name != "" {
+				n++
+			}
+		}
+	}
+	return n
 }
