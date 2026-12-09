@@ -1362,7 +1362,7 @@ function onServerEvent(e) {
     }
     case "start-failed": {
       clearBanner("stepdown")
-      const orphan = d.owner && /^ninfer-serve/i.test(d.owner.image || "")
+      const orphan = d.owner && /^(ninfer-serve|basalt)\.exe$/i.test(d.owner.image || "")
       banner("error", `Start failed (${d.kind}): ${d.message}`, { key: "start", sticky: true, actions: orphan ? [{ label: "Kill it", onclick: killOrphan }] : [] })
       refreshStatusSoon()
       break

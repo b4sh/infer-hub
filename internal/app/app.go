@@ -1052,7 +1052,7 @@ func (a *App) RestartServer(id string) *Error {
 	return a.launchLocked(ps)
 }
 
-// KillOrphan kills a ninfer-serve this app did not start that holds the server port.
+// KillOrphan kills an inference server (ninfer-serve.exe, basalt.exe) this app did not start that holds the server port.
 func (a *App) KillOrphan(ctx context.Context) (*ports.Owner, *Error) {
 	a.opMu.Lock()
 	defer a.opMu.Unlock()

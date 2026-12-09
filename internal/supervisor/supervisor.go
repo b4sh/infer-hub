@@ -43,7 +43,6 @@ const (
 	DefaultContext     = 8192 // assumed context when the profile has no max-context (reported, step-down base)
 	DefaultTimeout     = 120 * time.Second
 	DefaultKillGrace   = 3 * time.Second
-	DefaultOrphanImage = "ninfer-serve.exe"
 	logLines           = 2000
 	maxLine            = 64 << 10
 )
@@ -115,7 +114,7 @@ type Options struct {
 	Env         []string      // process environment; nil = inherit
 	OnEvent     func(Event)   // called synchronously from supervisor goroutines; keep it fast
 	KillGrace   time.Duration // how long a server that printed ERROR may take to exit by itself
-	OrphanImage string        // image name an orphan must have to be killed
+	OrphanImage string        // image name an orphan must have; "" = the engines' exe names
 }
 
 // Request is one start.
@@ -209,9 +208,6 @@ type Supervisor struct {
 func New(o Options) *Supervisor {
 	if o.KillGrace <= 0 {
 		o.KillGrace = DefaultKillGrace
-	}
-	if o.OrphanImage == "" {
-		o.OrphanImage = DefaultOrphanImage
 	}
 	return &Supervisor{opt: o, state: Stopped}
 }
@@ -847,8 +843,23 @@ func killPID(pid int, proc *os.Process) {
 	}
 }
 
-// Orphan returns the process on port when it is a ninfer-serve not started by this supervisor
-// (e.g. left over from a crashed app); nil when the port is free or owned by anything else.
+// orphanImage reports whether a port owner's image may be an orphan: an engine's server
+// (ninfer-serve.exe, basalt.exe) or Options.OrphanImage when set.
+func (s *Supervisor) orphanImage(image string) bool {
+	if s.opt.OrphanImage != "" {
+		return strings.EqualFold(image, s.opt.OrphanImage)
+	}
+	for _, e := range engine.All() {
+		if strings.EqualFold(image, e.ExeName()) {
+			return true
+		}
+	}
+	return false
+}
+
+// Orphan returns the process on port when it is an engine's server not started by this
+// supervisor (e.g. left over from a crashed app); nil when the port is free or owned by anything
+// else. For Basalt the owner is the basalt.exe that listens; KillOrphan kills its process tree.
 func (s *Supervisor) Orphan(ctx context.Context, port int) (*ports.Owner, error) {
 	if ports.IsFree(port) {
 		return nil, nil
@@ -857,7 +868,7 @@ func (s *Supervisor) Orphan(ctx context.Context, port int) (*ports.Owner, error)
 	if err != nil || o == nil {
 		return nil, err
 	}
-	if !strings.EqualFold(o.Image, s.opt.OrphanImage) {
+	if !s.orphanImage(o.Image) {
 		return nil, nil
 	}
 	s.mu.Lock()
@@ -869,14 +880,14 @@ func (s *Supervisor) Orphan(ctx context.Context, port int) (*ports.Owner, error)
 	return o, nil
 }
 
-// KillOrphan kills the orphaned ninfer-serve on port and waits (up to 10 s) for the port to free.
+// KillOrphan kills the orphaned server on port and waits (up to 10 s) for the port to free.
 func (s *Supervisor) KillOrphan(ctx context.Context, port int) (*ports.Owner, error) {
 	o, err := s.Orphan(ctx, port)
 	if err != nil {
 		return nil, err
 	}
 	if o == nil {
-		return nil, &Error{Kind: KindNoOrphan, Message: fmt.Sprintf("no orphaned %s on port %d", s.opt.OrphanImage, port)}
+		return nil, &Error{Kind: KindNoOrphan, Message: fmt.Sprintf("no orphaned inference server on port %d", port)}
 	}
 	killPID(o.PID, nil)
 	deadline := time.Now().Add(10 * time.Second)

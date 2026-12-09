@@ -433,7 +433,7 @@ func TestOrphan(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	foreign := New(Options{}) // default image ninfer-serve.exe: the test binary is not one
+	foreign := New(Options{}) // engine images only: the test binary is not one
 	if o, err := foreign.Orphan(ctx, port); o != nil || err != nil {
 		t.Fatalf("%+v %v", o, err)
 	}
@@ -454,6 +454,20 @@ func TestOrphan(t *testing.T) {
 	}
 	if o, err := sup.Orphan(ctx, port); o != nil || err != nil {
 		t.Fatal("free port reported as orphan")
+	}
+}
+
+// Without Options.OrphanImage both engines' servers count as orphans, nothing else does.
+func TestOrphanImages(t *testing.T) {
+	s := New(Options{})
+	for img, want := range map[string]bool{"ninfer-serve.exe": true, "BASALT.EXE": true, "python.exe": false, "": false} {
+		if got := s.orphanImage(img); got != want {
+			t.Errorf("%q: %v", img, got)
+		}
+	}
+	s = New(Options{OrphanImage: "x.exe"})
+	if !s.orphanImage("X.exe") || s.orphanImage("basalt.exe") {
+		t.Fatal("OrphanImage not exclusive")
 	}
 }
 
