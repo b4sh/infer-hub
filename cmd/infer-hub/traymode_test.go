@@ -34,6 +34,13 @@ func TestWantsConsole(t *testing.T) {
 		{[]string{"--help"}, true},
 		{[]string{"replay", "abc"}, true},
 		{[]string{"--start", "replay"}, false},
+		{[]string{"--start", "console"}, false},
+		{[]string{"--start", "--console"}, false},
+		{[]string{"--config-dir", "version"}, false},
+		{[]string{"--config-dir=x", "--version"}, true},
+		{[]string{"--console=false"}, false},
+		{[]string{"--console=1"}, true},
+		{[]string{"--no-browser", "help"}, false},
 	} {
 		if got := wantsConsole(c.args); got != c.want {
 			t.Errorf("%q: %v", c.args, got)

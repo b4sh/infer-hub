@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -46,10 +47,23 @@ func wantsConsole(args []string) bool {
 	if len(args) > 0 && args[0] == "replay" {
 		return true
 	}
-	for _, a := range args {
-		switch strings.TrimLeft(a, "-") {
-		case "console", "console=true", "version", "version=true", "h", "help":
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" || len(a) < 2 || a[0] != '-' {
+			return false // flag parsing stops here, as in package flag
+		}
+		name, val, hasVal := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		switch name {
+		case "console", "version":
+			if b, err := strconv.ParseBool(val); !hasVal || (err == nil && b) {
+				return true
+			}
+		case "h", "help":
 			return true
+		case "ui-port", "config-dir", "start":
+			if !hasVal {
+				i++ // the next argument is this flag's value, not a flag
+			}
 		}
 	}
 	return false
