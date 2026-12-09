@@ -466,6 +466,26 @@ func TestRestartAndKillOrphanNone(t *testing.T) {
 	e.waitState(t, supervisor.Ready)
 }
 
+// A switch (restart with another profile) that would be refused leaves the running server alone.
+func TestRefusedSwitchKeepsServer(t *testing.T) {
+	e := newEnv(t, true)
+	if _, err := e.app.CreateProfile(config.NewProfile("gone", "gone.ninfer")); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.app.StartServer("m-default"); err != nil {
+		t.Fatal(err)
+	}
+	e.waitState(t, supervisor.Ready)
+	pid := e.app.sup.Status().PID
+	kindOf(t, e.app.RestartServer("gone"), 409, KindNoModel)
+	kindOf(t, e.app.RestartServer("nope"), 404, KindNotFound)
+	st := e.app.sup.Status()
+	if st.State != supervisor.Ready || st.PID != pid || st.Run.ProfileID != "m-default" {
+		t.Fatalf("running server changed: %s pid %d (was %d) run %+v", st.State, st.PID, pid, st.Run)
+	}
+	e.app.StopServer()
+}
+
 func TestStartErrors(t *testing.T) {
 	e := newEnv(t, true)
 	kindOf(t, e.app.StartServer("nope"), 404, KindNotFound)

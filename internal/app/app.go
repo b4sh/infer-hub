@@ -902,32 +902,77 @@ func (a *App) StartServer(id string) *Error {
 }
 
 func (a *App) startLocked(id string) *Error {
-	if e := a.requireSetup(); e != nil {
-		return e
-	}
 	if a.serverBusy() {
 		return errf(409, supervisor.KindBusy, "server is %s", a.sup.State())
 	}
+	ps, e := a.prepareStart(id)
+	if e != nil {
+		return e
+	}
+	return a.launchLocked(ps)
+}
+
+// pendingStart is a start that passed every check of prepareStart.
+type pendingStart struct {
+	req supervisor.Request
+	eng engine.Engine
+	st  config.Settings
+}
+
+// prepareStart runs every check that can refuse a start of id (setup, tuner, profile, validation,
+// engine exe, model file, Basalt's Python) and builds the request, without changing anything; a
+// switch runs it before it stops the current server, so a refused switch leaves that one running.
+func (a *App) prepareStart(id string) (*pendingStart, *Error) {
+	if e := a.requireSetup(); e != nil {
+		return nil, e
+	}
 	if a.tunerRunning() {
-		return errf(409, KindConflict, "the parameter assistant is running; cancel it first")
+		return nil, errf(409, KindConflict, "the parameter assistant is running; cancel it first")
 	}
 	pv, e := a.Profile(id)
 	if e != nil {
-		return e
+		return nil, e
 	}
 	p := pv.Profile
 	st := a.Settings()
 	eng := engine.ForProfile(&p)
 	if err := eng.Validate(&p, st.ModelsDir); err != nil {
-		return validationError(err)
+		return nil, validationError(err)
 	}
 	cmd := eng.Command(st)
 	if cmd.Exe == "" {
-		return errf(409, KindSetup, "set %s in Settings", eng.ExeName())
+		return nil, errf(409, KindSetup, "set %s in Settings", eng.ExeName())
 	}
 	if !pv.ModelExists {
-		return errf(409, KindNoModel, "model file not found: %s", p.ModelPath(st.ModelsDir))
+		return nil, errf(409, KindNoModel, "model file not found: %s", p.ModelPath(st.ModelsDir))
 	}
+	req := supervisor.Request{Profile: p, ModelsDir: st.ModelsDir, IniPath: a.store.LaunchPathExt(id, eng.LaunchExt()),
+		Port: st.ServerPort, Timeout: time.Duration(st.StartupTimeoutSec) * time.Second, Version: a.opt.Version,
+		Exe: cmd.Exe, Python: cmd.Python, Engine: eng.Name()}
+	if eng == engine.Basalt {
+		py, err := a.store.ResolveBasaltPython(st)
+		if err != nil {
+			return nil, errf(500, "", "Basalt's requirements.txt: %v", err)
+		}
+		req.Python = py.Path
+		if py.Source == config.PySourceRunner && !py.Ready {
+			req.Prepare = func(ctx context.Context, log func(string)) (string, error) {
+				err := a.pyMaker.Make(ctx, pyenv.Request{Dir: py.EnvDir, Requirements: py.Requirements, SHA256: py.SHA256}, log)
+				if err == nil {
+					a.refreshBasaltPy()
+				}
+				return py.Path, err
+			}
+		}
+	}
+	return &pendingStart{req: req, eng: eng, st: st}, nil
+}
+
+// launchLocked applies a checked start (proxy, last profile) and starts the supervisor; the
+// server must be stopped. It returns once the start is accepted.
+func (a *App) launchLocked(ps *pendingStart) *Error {
+	req, eng, st := ps.req, ps.eng, ps.st
+	p, id := req.Profile, req.Profile.ID
 	a.mu.Lock()
 	if st.AutostartProxy && a.proxySrv == nil {
 		a.startProxyLocked()
@@ -944,25 +989,6 @@ func (a *App) startLocked(id string) *Error {
 		}
 	}
 	a.sup.SetServeExe(st.NinferServe)
-	req := supervisor.Request{Profile: p, ModelsDir: st.ModelsDir, IniPath: a.store.LaunchPathExt(id, eng.LaunchExt()),
-		Port: st.ServerPort, Timeout: time.Duration(st.StartupTimeoutSec) * time.Second, Version: a.opt.Version,
-		Exe: cmd.Exe, Python: cmd.Python, Engine: eng.Name()}
-	if eng == engine.Basalt {
-		py, err := a.store.ResolveBasaltPython(st)
-		if err != nil {
-			return errf(500, "", "Basalt's requirements.txt: %v", err)
-		}
-		req.Python = py.Path
-		if py.Source == config.PySourceRunner && !py.Ready {
-			req.Prepare = func(ctx context.Context, log func(string)) (string, error) {
-				err := a.pyMaker.Make(ctx, pyenv.Request{Dir: py.EnvDir, Requirements: py.Requirements, SHA256: py.SHA256}, log)
-				if err == nil {
-					a.refreshBasaltPy()
-				}
-				return py.Path, err
-			}
-		}
-	}
 	accepted := make(chan struct{})
 	a.mu.Lock()
 	a.accept = accepted
@@ -1000,7 +1026,8 @@ func (a *App) StopServer() {
 	a.sup.Stop()
 }
 
-// RestartServer stops the server and starts id (empty = the profile of the current run).
+// RestartServer stops the server and starts id (empty = the profile of the current run). A start
+// of id that would be refused is refused before the running server is stopped.
 func (a *App) RestartServer(id string) *Error {
 	a.opMu.Lock()
 	defer a.opMu.Unlock()
@@ -1012,8 +1039,15 @@ func (a *App) RestartServer(id string) *Error {
 	if id == "" {
 		return errf(400, KindInvalid, "profileId is required")
 	}
+	ps, e := a.prepareStart(id)
+	if e != nil {
+		return e
+	}
 	a.sup.Stop()
-	return a.startLocked(id)
+	if a.serverBusy() { // Stop waits until the process is gone; this only guards the invariant
+		return errf(409, supervisor.KindBusy, "server is %s", a.sup.State())
+	}
+	return a.launchLocked(ps)
 }
 
 // KillOrphan kills a ninfer-serve this app did not start that holds the server port.
