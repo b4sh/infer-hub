@@ -3,8 +3,10 @@ package ui
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -123,6 +125,28 @@ func TestChatWhileProxyOff(t *testing.T) {
 	r := e.do(t, "POST", "/api/chat", `{}`)
 	want(t, r, 503)
 	if !strings.Contains(string(r.body), "proxy is off") {
+		t.Fatalf("%s", r.body)
+	}
+}
+
+// When the proxy could not listen (its port held by another program), the Chat tab gets a clear
+// error instead of talking to that program (review 2.10).
+func TestChatWhileProxyNotListening(t *testing.T) {
+	e := newEnv(t, true)
+	want(t, e.do(t, "PUT", "/api/settings", `{"autostartProxy": false}`), 200)
+	port := e.app.Settings().ProxyPort
+	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	want(t, e.do(t, "PUT", "/api/settings", `{"autostartProxy": true}`), 200)
+	if px := e.app.Status(context.Background(), false).Proxy; px.Listening || px.Error == "" {
+		t.Fatalf("%+v", px)
+	}
+	r := e.do(t, "POST", "/api/chat", `{}`)
+	want(t, r, 503)
+	if !strings.Contains(string(r.body), "not listening on port "+strconv.Itoa(port)) {
 		t.Fatalf("%s", r.body)
 	}
 }

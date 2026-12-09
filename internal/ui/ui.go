@@ -7,6 +7,7 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net"
@@ -352,6 +353,11 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	st := s.app.Settings()
 	if !st.AutostartProxy { // another program may hold the port
 		writeJSON(w, 503, map[string]string{"error": "the proxy is off (Settings, Advanced)"})
+		return
+	}
+	if px := s.app.Status(r.Context(), false).Proxy; !px.Listening {
+		// the port is held by another program: do not talk to it
+		writeJSON(w, 503, map[string]string{"error": fmt.Sprintf("the proxy is not listening on port %d: %s", px.Port, px.Error)})
 		return
 	}
 	target, err := url.Parse(app.ProxyURL(st.ProxyPort))
