@@ -1,6 +1,8 @@
 package winproc
 
 import (
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -30,4 +32,20 @@ func TestAcquireMutex(t *testing.T) {
 		t.Fatalf("after release: %v", err)
 	}
 	m2.Release()
+}
+
+func TestProcessAlive(t *testing.T) {
+	if !ProcessAlive(os.Getpid()) {
+		t.Fatal("this process not alive")
+	}
+	cmd := HideWindow(exec.Command("cmd", "/c", "exit"))
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if ProcessAlive(cmd.Process.Pid) {
+		t.Fatalf("exited process %d alive", cmd.Process.Pid)
+	}
+	if ProcessAlive(0) || ProcessAlive(-1) {
+		t.Fatal("pid <= 0 alive")
+	}
 }

@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"infer-hub/internal/winproc"
 )
 
 // instanceFile records the running instance's UI URL in the config dir (SPEC §2.1).
@@ -19,8 +21,10 @@ type instanceInfo struct {
 	URL string `json:"url"`
 }
 
-// instanceWait is how long a second start waits for the first one to write instanceFile.
-var instanceWait = 10 * time.Second
+// instanceWait is how long a second start waits for the first one to write instanceFile. The
+// first one writes it once its UI listens, after Init, which runs `--version` probes with 15 s
+// timeouts each; the wait ends as soon as the file is there.
+var instanceWait = 60 * time.Second
 
 func writeInstance(dir, url string) error {
 	b, _ := json.Marshal(instanceInfo{PID: os.Getpid(), URL: url})
@@ -49,6 +53,20 @@ func readInstance(dir string) (instanceInfo, error) {
 	return in, nil
 }
 
+// readLiveInstance is readInstance for a second start: a file whose process is gone is left
+// over from a crash, not written by the instance that holds the lock (it removes such a file
+// when it takes the lock, but a second start may read it just before).
+func readLiveInstance(dir string) (instanceInfo, error) {
+	in, err := readInstance(dir)
+	if err == nil && !processAlive(in.PID) {
+		err = fmt.Errorf("%s is left over from process %d, which is gone", instanceFile, in.PID)
+	}
+	return in, err
+}
+
+// processAlive is winproc.ProcessAlive (a test seam).
+var processAlive = winproc.ProcessAlive
+
 // forwardToRunning hands this start over to the instance that holds the lock: it opens that
 // instance's UI and asks it to start --start. Messages go to stderr (tray mode shows them only
 // on failure).
@@ -57,7 +75,7 @@ func forwardToRunning(dir string, o cliOptions, stderr io.Writer, h hooks) int {
 	var err error
 	for deadline := time.Now().Add(instanceWait); ; time.Sleep(100 * time.Millisecond) {
 		// the running instance writes the file once its UI listens
-		if in, err = readInstance(dir); err == nil || time.Now().After(deadline) {
+		if in, err = readLiveInstance(dir); err == nil || time.Now().After(deadline) {
 			break
 		}
 	}

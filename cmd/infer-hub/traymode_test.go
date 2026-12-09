@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -131,6 +132,64 @@ func TestSecondInstanceNoAnswer(t *testing.T) {
 	if c := runApp(context.Background(), cliOptions{uiPort: 0, configDir: dir, noBrowser: true}, &syncBuf{}, &errOut, hooks{}); c != 1 ||
 		!strings.Contains(errOut.String(), "does not answer") {
 		t.Fatalf("exit %d: %s", c, errOut.String())
+	}
+}
+
+// A second start ignores an instance.json of a process that is gone (left by a crash while the
+// new holder of the lock is still in Init) and waits for the live instance's file.
+func TestSecondInstanceIgnoresStaleFile(t *testing.T) {
+	dir := t.TempDir()
+	m, err := winproc.AcquireMutex(winproc.MutexName(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Release()
+	dead := winproc.HideWindow(exec.Command("cmd", "/c", "exit"))
+	if err := dead.Run(); err != nil {
+		t.Fatal(err)
+	}
+	stale := fmt.Sprintf(`{"pid":%d,"url":"http://stale/"}`, dead.Process.Pid)
+	if err := os.WriteFile(filepath.Join(dir, instanceFile), []byte(stale), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := instanceWait
+	defer func() { instanceWait = old }()
+
+	instanceWait = 300 * time.Millisecond
+	var rec recorder
+	var errOut syncBuf
+	if c := runApp(context.Background(), cliOptions{uiPort: 0, configDir: dir}, &syncBuf{}, &errOut, hooks{openBrowser: rec.open}); c != 1 ||
+		len(rec.get()) != 0 || !strings.Contains(errOut.String(), "left over") {
+		t.Fatalf("stale only: exit %d, opened %v: %s", c, rec.get(), errOut.String())
+	}
+
+	instanceWait = 10 * time.Second
+	go func() {
+		time.Sleep(300 * time.Millisecond) // the live instance finishes its Init
+		writeInstance(dir, "http://127.0.0.1:1/")
+	}()
+	errOut = syncBuf{}
+	if c := runApp(context.Background(), cliOptions{uiPort: 0, configDir: dir}, &syncBuf{}, &errOut, hooks{openBrowser: rec.open}); c != 0 ||
+		len(rec.get()) != 1 || rec.get()[0] != "http://127.0.0.1:1/" {
+		t.Fatalf("live: exit %d, opened %v: %s", c, rec.get(), errOut.String())
+	}
+}
+
+// The holder of the lock removes a leftover instance.json before its Init.
+func TestStaleInstanceFileRemovedOnLock(t *testing.T) {
+	dir, _ := readySettings(t)
+	os.WriteFile(filepath.Join(dir, instanceFile), []byte(`{"pid":1,"url":"http://stale/"}`), 0o644)
+	gone := make(chan bool, 1)
+	_, stop := startApp(t, dir, cliOptions{uiPort: 0, noBrowser: true}, hooks{
+		serveEnv: testsrv.Env(),
+		beforeInit: func() {
+			_, err := os.Stat(filepath.Join(dir, instanceFile))
+			gone <- os.IsNotExist(err)
+		},
+	})
+	defer stop()
+	if !<-gone {
+		t.Fatal("stale instance.json still there at Init")
 	}
 }
 

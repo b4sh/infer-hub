@@ -134,6 +134,8 @@ type hooks struct {
 	// onReady runs once the UI listens (tray mode: shows the icon); the returned func runs after
 	// the shutdown.
 	onReady func(a *app.App, dir, url string, con *console) (cleanup func())
+	// beforeInit runs right before App.Init (tests).
+	beforeInit func()
 }
 
 func openBrowser(url string) error {
@@ -242,6 +244,9 @@ func runApp(ctx context.Context, o cliOptions, stdout, stderr io.Writer, h hooks
 		return 1
 	}
 	defer lock.Release()
+	// holding the lock, any instance.json is left over from a crash: remove it before the slow
+	// Init, so a second start waits for this instance's file instead of reading the old URL
+	removeInstance(dir)
 	con := &console{w: stdout, date: h.logDate}
 	a, err := app.New(app.Options{Store: store, Version: version, ServeEnv: h.serveEnv, OnEvent: con.onEvent})
 	if err != nil {
@@ -249,6 +254,9 @@ func runApp(ctx context.Context, o cliOptions, stdout, stderr io.Writer, h hooks
 		return 1
 	}
 	con.printf("infer-hub %s, config %s", version, dir)
+	if h.beforeInit != nil {
+		h.beforeInit()
+	}
 	a.Init(ctx)
 
 	port := o.uiPort
