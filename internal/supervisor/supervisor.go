@@ -40,11 +40,11 @@ const (
 )
 
 const (
-	DefaultContext     = 8192 // assumed context when the profile has no max-context (reported, step-down base)
-	DefaultTimeout     = 120 * time.Second
-	DefaultKillGrace   = 3 * time.Second
-	logLines           = 2000
-	maxLine            = 64 << 10
+	DefaultContext   = 8192 // assumed context when the profile has no max-context (reported, step-down base)
+	DefaultTimeout   = 120 * time.Second
+	DefaultKillGrace = 3 * time.Second
+	logLines         = 2000
+	maxLine          = 64 << 10
 )
 
 // Error kinds.
