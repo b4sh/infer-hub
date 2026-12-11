@@ -600,14 +600,7 @@ async function deletePyEnv(hash) {
 }
 
 // The header's engine version: Basalt's while a Basalt profile runs, else ninfer-serve's.
-function engineVersion(st) {
-  const r = st.server.run
-  if (r && st.server.state !== "stopped" && runEngine(r) === "basalt") {
-    const v = st.setup.basalt && st.setup.basalt.version
-    return v ? `Basalt ${v}` : "Basalt"
-  }
-  return st.setup.ninferServe.version ? `ninfer-serve ${st.setup.ninferServe.version}` : ""
-}
+const engineVersion = (st) => ChatLib.engineVersion(st, st.server.run && runEngine(st.server.run))
 
 const settingsPaths = () => ({
   ninferServe: $("s-serve").value.trim(),

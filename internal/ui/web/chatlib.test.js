@@ -1076,3 +1076,21 @@ test("invalidSettings: ranges, duplicates, not a number", () => {
   assert.deepEqual(keys({ startupTimeoutSec: "1.5", failuresKeep: "" }), ["startupTimeoutSec", "failuresKeep"])
   assert.deepEqual(L.invalidSettings({ ...ok, uiPort: "8080" }), [{ key: "uiPort", message: "UI port must differ from Proxy port" }])
 })
+
+test("engineVersion shows only while a server runs", () => {
+  const st = (state, run = { profileId: "p" }) => ({
+    server: { state, run },
+    setup: { ninferServe: { version: "2026-12-10.1" }, basalt: { version: "0.7.1" } },
+  })
+  assert.equal(L.engineVersion(st("stopped", null), "ninfer"), "")
+  assert.equal(L.engineVersion(st("stopped"), "ninfer"), "") // last run kept after a stop
+  assert.equal(L.engineVersion(st("failed"), "ninfer"), "")
+  assert.equal(L.engineVersion(st("starting"), "ninfer"), "ninfer-serve 2026-12-10.1")
+  assert.equal(L.engineVersion(st("ready"), "basalt"), "Basalt 0.7.1")
+  assert.equal(L.engineVersion(st("stopping"), "ninfer"), "ninfer-serve 2026-12-10.1")
+  const nov = st("ready")
+  nov.setup = { ninferServe: {} }
+  assert.equal(L.engineVersion(nov, "ninfer"), "ninfer-serve")
+  assert.equal(L.engineVersion(nov, "basalt"), "Basalt")
+  assert.equal(L.engineVersion(null, "ninfer"), "")
+})

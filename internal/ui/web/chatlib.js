@@ -1054,6 +1054,19 @@ const ChatLib = (() => {
   //            lastRun = profile name when stopped
   //   host:    { details }
   //   clients: { url, listening, off, run }
+  // Header text: the engine and its version, only while a server runs (starting, ready, stopping).
+  // engine is the run's engine ("ninfer" or "basalt").
+  function engineVersion(st, engine) {
+    const s = st && st.server
+    if (!s || !s.run || !["starting", "ready", "stopping"].includes(s.state)) return ""
+    if (engine === "basalt") {
+      const v = st.setup.basalt && st.setup.basalt.version
+      return v ? `Basalt ${v}` : "Basalt"
+    }
+    const v = st.setup.ninferServe && st.setup.ninferServe.version
+    return v ? `ninfer-serve ${v}` : "ninfer-serve"
+  }
+
   function monitorGroups(status, { profiles = [], gpus = [], now = Date.now() } = {}) {
     const st = status || {}
     const s = st.server || {}
@@ -1099,7 +1112,7 @@ const ChatLib = (() => {
     ]
   }
 
-  return { MAX_TEXT_BYTES, COMMON, SERVER_KEYS, BASALT_COMMON, BASALT_KEYS, engineOf, commonKeys, serverKeys, familyLabel, engineLabel, newProfileOptions, fieldKeys, defaultVisionResidency, visionResidencyFix, defaultSpec, defaultDraftTokens, splitOptions, typedOption, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, fenceFor, langFor, attachText, formatText, imageType, checkImage, scaleSize, encodeType, buildContent, imageIds, visionResidency, visionMismatch, kib, parseMarkdown, parseInline, sortProfiles, fmtCount, compactTokens, fmtCost, approxCost, parsePrice, pricingFrom, usageCost, LIVE_STALE_MS, liveDecode, decodeTile, MEM_LOW_FRAC, memTile, hostTiles, MIN_PREFILL_TOKENS, prefillStats, prefillTile, REQUEST_PARTS, timeLine, trendLine, rateLine, proxyOff, invalidSettings, monitorGroups }
+  return { MAX_TEXT_BYTES, COMMON, SERVER_KEYS, BASALT_COMMON, BASALT_KEYS, engineOf, commonKeys, serverKeys, familyLabel, engineLabel, newProfileOptions, fieldKeys, defaultVisionResidency, visionResidencyFix, defaultSpec, defaultDraftTokens, splitOptions, typedOption, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, fenceFor, langFor, attachText, formatText, imageType, checkImage, scaleSize, encodeType, buildContent, imageIds, visionResidency, visionMismatch, kib, parseMarkdown, parseInline, sortProfiles, fmtCount, compactTokens, fmtCost, approxCost, parsePrice, pricingFrom, usageCost, LIVE_STALE_MS, liveDecode, decodeTile, MEM_LOW_FRAC, memTile, hostTiles, MIN_PREFILL_TOKENS, prefillStats, prefillTile, REQUEST_PARTS, timeLine, trendLine, rateLine, proxyOff, invalidSettings, engineVersion, monitorGroups }
 })()
 
 if (typeof module !== "undefined") module.exports = ChatLib

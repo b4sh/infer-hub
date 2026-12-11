@@ -186,7 +186,7 @@ func TestSettingsCheckRouteAndUIFixes(t *testing.T) {
 	js := string(e.do(t, "GET", "/app.js", "").body)
 	for _, s := range []string{
 		`api("POST", "/api/settings/check", settingsPaths())`, `$(id).addEventListener("input", checkSettingsSoon)`,
-		`$("ninfer-version").textContent = engineVersion(st)`, "`Basalt ${v}`",
+		`$("ninfer-version").textContent = engineVersion(st)`, "ChatLib.engineVersion(st, st.server.run && runEngine(st.server.run))",
 		`p.options.vision === "dynamic"`, "set vision to dynamic in the profile's Server options",
 		"${bc.version ? ` ${bc.version}` : \"\"}",
 	} {
