@@ -719,7 +719,7 @@ function profileCard(p, running) {
     o["max-context"] ? el("span", { class: "badge", textContent: `${kTokens(Number(o["max-context"]))} ctx` }) : null,
     el("span", { class: "badge", textContent: specText }),
     p.measured && p.measured.decodeTokS ? el("span", { class: "badge ok", textContent: `${p.measured.decodeTokS} tok/s` }) : null,
-    el("span", { class: `badge${p.source === "tuner" ? " accent" : ""}`, textContent: p.source || "user" }),
+    p.source === "default" ? null : el("span", { class: `badge${p.source === "tuner" ? " accent" : ""}`, textContent: p.source || "user" }),
     p.new ? el("span", { class: "badge warn", textContent: "new" }) : null,
     p.modelExists ? null : el("span", { class: "badge bad", textContent: "model missing" }),
     p.modelExists && basaltMissing(p) ? el("span", { class: "badge bad", textContent: "basalt.exe not set", title: "Set basalt.exe in Settings" }) : null,
@@ -845,7 +845,7 @@ async function renderEditor() {
   if (S.draft !== d) return // another profile was selected meanwhile
   const o = d.options
   $("editor-title").textContent = d.name
-  $("editor-source").textContent = d.source || ""
+  $("editor-source").textContent = d.source === "default" ? "" : d.source || "" // "default" only misleads
   $("editor-source").className = `badge${d.source === "tuner" ? " accent" : ""}`
   $("f-name").value = d.name
   $("f-id").value = d.id
