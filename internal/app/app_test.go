@@ -165,6 +165,49 @@ func TestInitCreatesDefaultProfiles(t *testing.T) {
 	}
 }
 
+// A saved default profile is no longer new: a later rescan does not report its model again.
+func TestSavedProfileIsNotNew(t *testing.T) {
+	e := newEnv(t, true)
+	os.Remove(filepath.Join(e.models, "m.ninfer"))
+	os.WriteFile(filepath.Join(e.models, "a.ninfer"), []byte("x"), 0o644)
+	os.WriteFile(filepath.Join(e.models, "b.ninfer"), []byte("x"), 0o644)
+	if r, err := e.app.Rescan(); err != nil || len(r.Created) != 2 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	newIDs := func() []string {
+		var ids []string
+		ps, _ := e.app.Profiles()
+		for _, p := range ps {
+			if p.New {
+				ids = append(ids, p.ID)
+			}
+		}
+		return ids
+	}
+	if got := newIDs(); len(got) != 3 { // m-default (from Init), a-default, b-default
+		t.Fatalf("new %v", got)
+	}
+	for _, id := range []string{"a-default", "b-default"} {
+		p, err := e.app.Profile(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.app.PutProfile(id, p.Profile); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, err := e.app.Rescan()
+	if err != nil || len(r.Created) != 0 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if got := newIDs(); len(got) != 1 || got[0] != "m-default" {
+		t.Fatalf("new %v", got)
+	}
+	if st := e.app.Status(context.Background(), false); len(st.NewModels) != 1 || st.NewModels[0] != "m-default" {
+		t.Fatalf("status new %v", st.NewModels)
+	}
+}
+
 func TestUpdateSettingsValidation(t *testing.T) {
 	e := newEnv(t, false)
 	ctx := context.Background()

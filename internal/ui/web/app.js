@@ -1226,7 +1226,8 @@ async function rescan() {
 }
 
 function newModelsBanner() {
-  const ids = (S.status && S.status.newModels) || []
+  // from the profiles just loaded: S.status is refreshed less often and would lag a save or rescan
+  const ids = S.profiles.filter((p) => p.new).map((p) => p.id)
   if (!ids.length) return clearBanner("new-models")
   // the parameter assistant is for ninfer profiles only (Basalt: KV per request, §3.4)
   const tunable = ids.filter((id) => engineOfItem(S.profiles.find((p) => p.id === id)) !== "basalt")
@@ -1422,7 +1423,7 @@ function connectEvents() {
         S.tables = e.data.tables || []
         renderModels()
         loadProfiles().then(newModelsBanner)
-      } else if (e.type === "profiles") loadProfiles().then(loadUsage) // pricing changes the costs
+      } else if (e.type === "profiles") loadProfiles().then(newModelsBanner).then(loadUsage) // pricing changes the costs
       else if (e.type === "usage") return setUsage(e.data)
       else if (e.type === "usage-error") banner("error", e.data.message, { key: "usage" })
       else if (e.type === "failure-saved") loadFailures().then(() => ($("failures-card").open = true)).catch(() => {})

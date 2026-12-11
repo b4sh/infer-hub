@@ -792,8 +792,21 @@ func (a *App) putProfile(p config.Profile) (*ProfileView, *Error) {
 	if err := a.store.PutProfile(p); err != nil {
 		return nil, validationError(err)
 	}
+	a.forgetNew(p.ID) // a saved profile has been reviewed: no longer "new"
 	a.emit(SrcApp, EvProfiles, map[string]any{"ids": []string{p.ID}})
 	return a.Profile(p.ID)
+}
+
+// forgetNew drops id from the default profiles created for new models in this session.
+func (a *App) forgetNew(id string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for i, x := range a.newModels {
+		if x == id {
+			a.newModels = append(a.newModels[:i], a.newModels[i+1:]...)
+			return
+		}
+	}
 }
 
 // DeleteProfile removes a profile (not the one the server is running).
@@ -810,14 +823,7 @@ func (a *App) DeleteProfile(id string) *Error {
 	} else if err != nil {
 		return errf(500, "", "%v", err)
 	}
-	a.mu.Lock()
-	for i, x := range a.newModels {
-		if x == id {
-			a.newModels = append(a.newModels[:i], a.newModels[i+1:]...)
-			break
-		}
-	}
-	a.mu.Unlock()
+	a.forgetNew(id)
 	if err := a.usage.Delete(id); err != nil {
 		a.usageError(err)
 	}
