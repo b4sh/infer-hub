@@ -627,7 +627,7 @@ test("family and engine labels, new profile options per engine", () => {
   assert.equal(L.familyLabel("basalt", ""), "")
   assert.equal(L.familyLabel("ninfer", "flashnext"), "Qwen4 / Flash-Next")
   assert.equal(L.familyLabel("ninfer", "none"), "")
-  assert.equal(L.engineLabel("basalt"), "Basalt")
+  assert.equal(L.engineLabel("basalt"), "basalt")
   assert.equal(L.engineLabel("ninfer"), "ninfer")
   assert.equal(L.engineLabel(undefined), "ninfer")
   assert.deepEqual(L.newProfileOptions("basalt"), { "max-context": 32768 })

@@ -762,7 +762,7 @@ const ChatLib = (() => {
   }
 
   // Engine badge text.
-  const engineLabel = (engine) => (engine === "basalt" ? "Basalt" : "ninfer")
+  const engineLabel = (engine) => (engine === "basalt" ? "basalt" : "ninfer")
 
   // Options of a new (empty) profile for a model of this engine: Basalt has no "spec none"
   // (spec is a token count there) and starts with the default profile's context.
