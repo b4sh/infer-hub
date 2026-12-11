@@ -121,6 +121,7 @@ main.tabpage { flex: 1; min-height: 0; overflow: auto; padding: 20px; }
 .badge.warn { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
 .badge.bad { background: var(--bad-soft); color: var(--bad); border-color: transparent; }
 .badge.engine.basalt { color: var(--text); border-color: var(--accent); }
+.badge.engine.ninfer { color: var(--text); border-color: var(--ok); }
 
 /* profiles tab */
 .profiles { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 20px; max-width: 1400px; margin: 0 auto; align-items: start; }
