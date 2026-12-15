@@ -252,6 +252,9 @@ func TestTrayControl(t *testing.T) {
 	if tip := c.tooltip(); tip != "infer-hub – idle" {
 		t.Fatal(tip)
 	}
+	if c.serving() {
+		t.Fatal("serving while idle")
+	}
 	c.do(tray.Action{Kind: tray.OpenUI})
 	if u := rec.get(); len(u) != 1 || u[0] != c.url {
 		t.Fatalf("open UI: %v", u)
@@ -264,10 +267,16 @@ func TestTrayControl(t *testing.T) {
 	if tip := c.tooltip(); tip != "infer-hub – m: ready" {
 		t.Fatal(tip)
 	}
+	if !c.serving() {
+		t.Fatal("not serving while ready")
+	}
 	c.do(tray.Action{Kind: tray.Start, ProfileID: "n-default"}) // switch
 	waitState(t, c.a, "n-default", supervisor.Ready)
 	c.do(tray.Action{Kind: tray.Stop, ProfileID: "n-default"})
 	waitState(t, c.a, "", supervisor.Stopped)
+	if c.serving() {
+		t.Fatal("serving after stop")
+	}
 	c.do(tray.Action{Kind: tray.Start, ProfileID: "missing"})
 	waitOut(t, out, "tray: ")
 	if !regexpDated.MatchString(out.String()) {

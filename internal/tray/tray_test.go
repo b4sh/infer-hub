@@ -66,8 +66,10 @@ func TestTooltip(t *testing.T) {
 	}
 }
 
-func readIcon(t *testing.T) []byte {
-	b, err := os.ReadFile("../ui/web/favicon.ico")
+func readIcon(t *testing.T) []byte { return readFile(t, "../ui/web/favicon.ico") }
+
+func readFile(t *testing.T, name string) []byte {
+	b, err := os.ReadFile(name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,10 +77,12 @@ func readIcon(t *testing.T) []byte {
 }
 
 func TestLoadIcon(t *testing.T) {
-	if h := loadIcon(readIcon(t)); h == 0 {
-		t.Fatal("no icon handle")
-	} else {
-		pDestroyIcon.Call(h)
+	for _, f := range []string{"../ui/web/favicon.ico", "../ui/web/favicon-active.ico"} {
+		if h := loadIcon(readFile(t, f)); h == 0 {
+			t.Fatal("no icon handle:", f)
+		} else {
+			pDestroyIcon.Call(h)
+		}
 	}
 	if loadIcon(nil) != 0 || loadIcon([]byte{0, 0, 1, 0, 1, 0}) != 0 {
 		t.Fatal("bad ico accepted")
@@ -87,11 +91,16 @@ func TestLoadIcon(t *testing.T) {
 
 // TestRealIcon adds and removes a real notification icon (skipped without a taskbar).
 func TestRealIcon(t *testing.T) {
-	tr, err := New(Options{Icon: readIcon(t), Tooltip: "infer-hub test"})
+	tr, err := New(Options{Icon: readIcon(t), ActiveIcon: readFile(t, "../ui/web/favicon-active.ico"), Tooltip: "infer-hub test"})
 	if err != nil {
 		t.Skip("no notification area:", err)
 	}
+	if tr.iconActive == 0 {
+		t.Fatal("active icon not loaded")
+	}
 	tr.SetTooltip(Tooltip("p", "ready"))
+	tr.SetActive(true)
+	tr.SetActive(false)
 	if _, err := New(Options{}); err == nil {
 		t.Fatal("second tray accepted")
 	}

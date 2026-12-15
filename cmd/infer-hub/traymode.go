@@ -76,11 +76,12 @@ func runTray(args []string) int {
 	h := hooks{logDate: true, onReady: func(a *app.App, dir, url string, con *console) func() {
 		c := &trayCtl{a: a, dir: dir, url: url, logPath: log.path, con: con, quit: cancel, open: openBrowser}
 		t, err := tray.New(tray.Options{
-			Icon:    ui.FaviconICO(),
-			Tooltip: c.tooltip(),
-			Menu:    c.menu,
-			OnClick: func() { c.do(tray.Action{Kind: tray.OpenUI}) },
-			Action:  func(act tray.Action) { c.do(act) },
+			Icon:       ui.FaviconICO(),
+			ActiveIcon: ui.FaviconActiveICO(),
+			Tooltip:    c.tooltip(),
+			Menu:       c.menu,
+			OnClick:    func() { c.do(tray.Action{Kind: tray.OpenUI}) },
+			Action:     func(act tray.Action) { c.do(act) },
 			EndSession: func() {
 				con.printf("Windows session ends")
 				cancel()
@@ -95,6 +96,7 @@ func runTray(args []string) int {
 			return func() {}
 		}
 		c.t = t
+		t.SetActive(c.serving())
 		stop := c.watch()
 		return func() {
 			stop()
@@ -176,6 +178,11 @@ func (c *trayCtl) tooltip() string {
 	return tray.Tooltip(name, string(st.State))
 }
 
+// serving tells whether a model is loaded and served (the tray icon then gets a green dot).
+func (c *trayCtl) serving() bool {
+	return c.a.Status(context.Background(), false).Server.State == supervisor.Ready
+}
+
 // watch keeps the tooltip in step with the server state; the returned func stops it.
 func (c *trayCtl) watch() func() {
 	ch, unsub := c.a.Subscribe()
@@ -183,6 +190,7 @@ func (c *trayCtl) watch() func() {
 		for e := range ch {
 			if d, ok := e.Data.(supervisor.Event); ok && d.Type == supervisor.EvState && c.t != nil {
 				c.t.SetTooltip(c.tooltip())
+				c.t.SetActive(c.serving())
 			}
 		}
 	}()

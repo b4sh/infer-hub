@@ -125,6 +125,7 @@ type msg struct {
 // Options configure the icon.
 type Options struct {
 	Icon       []byte        // .ico file
+	ActiveIcon []byte        // .ico shown after SetActive(true); Icon when empty
 	Tooltip    string        // initial hover text
 	Menu       func() []Item // called each time the menu opens
 	OnClick    func()        // left click (debounced against double clicks)
@@ -137,9 +138,11 @@ type Tray struct {
 	opt        Options
 	hwnd       uintptr
 	icon       uintptr
+	iconActive uintptr
 	taskbarMsg uintptr
 	mu         sync.Mutex
 	tip        string
+	active     bool
 	infoTitle  string
 	info       string
 	infoErr    bool
@@ -222,6 +225,7 @@ func (t *Tray) loop(started chan<- error) {
 	t.hwnd = hwnd
 	t.taskbarMsg, _, _ = pRegisterWindowMessageW.Call(uintptr(unsafe.Pointer(utf16("TaskbarCreated"))))
 	t.icon = loadIcon(t.opt.Icon)
+	t.iconActive = loadIcon(t.opt.ActiveIcon)
 	if err := t.notify(nimAdd); err != nil {
 		pDestroyWindow.Call(hwnd)
 		started <- err
@@ -237,8 +241,10 @@ func (t *Tray) loop(started chan<- error) {
 		pTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))
 		pDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
 	}
-	if t.icon != 0 {
-		pDestroyIcon.Call(t.icon)
+	for _, h := range []uintptr{t.icon, t.iconActive} {
+		if h != 0 {
+			pDestroyIcon.Call(h)
+		}
 	}
 	currentMu.Lock()
 	current = nil
@@ -253,8 +259,11 @@ func (t *Tray) notify(op uintptr) error {
 	d.id = 1
 	d.flags = nifMessage | nifIcon | nifTip
 	d.callbackMessage = wmTrayCallback
-	d.icon = t.icon
 	t.mu.Lock()
+	d.icon = t.icon
+	if t.active && t.iconActive != 0 {
+		d.icon = t.iconActive
+	}
 	copyUTF16(d.tip[:], t.tip)
 	if t.info != "" && op == nimModify {
 		d.flags |= nifInfo
@@ -282,6 +291,17 @@ func (t *Tray) SetTooltip(s string) {
 	t.tip = s
 	t.mu.Unlock()
 	pPostMessageW.Call(t.hwnd, wmTrayUpdate, 0, 0)
+}
+
+// SetActive switches between the idle icon and ActiveIcon.
+func (t *Tray) SetActive(on bool) {
+	t.mu.Lock()
+	changed := t.active != on
+	t.active = on
+	t.mu.Unlock()
+	if changed {
+		pPostMessageW.Call(t.hwnd, wmTrayUpdate, 0, 0)
+	}
 }
 
 // Notify shows a balloon / toast next to the icon.

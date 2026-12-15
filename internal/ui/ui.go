@@ -26,7 +26,7 @@ import (
 
 // The page's files; web/chatlib.test.js (node tests) is left out.
 //
-//go:embed web/index.html web/app.js web/chatlib.js web/style.css web/favicon.png web/favicon.ico
+//go:embed web/index.html web/app.js web/chatlib.js web/style.css web/favicon.png web/favicon.ico web/favicon-active.ico
 var webFS embed.FS
 
 // Request body limits: the Chat tab sends images as data: URLs in the history, so /api/chat
@@ -500,5 +500,11 @@ func readProfile(w http.ResponseWriter, r *http.Request) (config.Profile, bool) 
 // FaviconICO returns the embedded favicon.ico (the tray icon).
 func FaviconICO() []byte {
 	b, _ := webFS.ReadFile("web/favicon.ico")
+	return b
+}
+
+// FaviconActiveICO returns the tray icon shown while a model is served (green dot).
+func FaviconActiveICO() []byte {
+	b, _ := webFS.ReadFile("web/favicon-active.ico")
 	return b
 }
