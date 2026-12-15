@@ -1032,7 +1032,23 @@ const ChatLib = (() => {
   // the Run value starts another exe (SPEC §5 Startup)
   function startWithWindowsHint(r) {
     if (!r || !r.startWithWindows || !r.startWithWindowsOther) return ""
+    if (!r.startWithWindowsCommand) return "The Run entry is not a command line. Save to start this copy instead."
     return `Now starts another copy: ${r.startWithWindowsCommand}. Save to start this one instead.`
+  }
+
+  // startupField() keeps whether the "Start with Windows" checkbox shows the real Run value:
+  // begin() starts a load and returns its number, loaded(n) accepts only the latest load and not
+  // after a click, touched() records a click (the user's choice is then known), patch(checked)
+  // gives the Save field only when the state is known
+  function startupField() {
+    let seq = 0
+    let known = false
+    return {
+      begin() { known = false; return ++seq },
+      loaded(n) { if (n !== seq) return false; known = true; return true },
+      touched() { seq++; known = true },
+      patch(checked) { return known ? { startWithWindows: !!checked } : {} },
+    }
   }
 
   // invalidSettings(values) -> [{ key, message }] for the number fields of Settings > Advanced
@@ -1119,7 +1135,7 @@ const ChatLib = (() => {
     ]
   }
 
-  return { MAX_TEXT_BYTES, COMMON, SERVER_KEYS, BASALT_COMMON, BASALT_KEYS, engineOf, commonKeys, serverKeys, familyLabel, engineLabel, newProfileOptions, fieldKeys, defaultVisionResidency, visionResidencyFix, defaultSpec, defaultDraftTokens, splitOptions, typedOption, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, fenceFor, langFor, attachText, formatText, imageType, checkImage, scaleSize, encodeType, buildContent, imageIds, visionResidency, visionMismatch, kib, parseMarkdown, parseInline, sortProfiles, fmtCount, compactTokens, fmtCost, approxCost, parsePrice, pricingFrom, usageCost, LIVE_STALE_MS, liveDecode, decodeTile, MEM_LOW_FRAC, memTile, hostTiles, MIN_PREFILL_TOKENS, prefillStats, prefillTile, REQUEST_PARTS, timeLine, trendLine, rateLine, proxyOff, invalidSettings, startWithWindowsHint, engineVersion, monitorGroups }
+  return { MAX_TEXT_BYTES, COMMON, SERVER_KEYS, BASALT_COMMON, BASALT_KEYS, engineOf, commonKeys, serverKeys, familyLabel, engineLabel, newProfileOptions, fieldKeys, defaultVisionResidency, visionResidencyFix, defaultSpec, defaultDraftTokens, splitOptions, typedOption, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, fenceFor, langFor, attachText, formatText, imageType, checkImage, scaleSize, encodeType, buildContent, imageIds, visionResidency, visionMismatch, kib, parseMarkdown, parseInline, sortProfiles, fmtCount, compactTokens, fmtCost, approxCost, parsePrice, pricingFrom, usageCost, LIVE_STALE_MS, liveDecode, decodeTile, MEM_LOW_FRAC, memTile, hostTiles, MIN_PREFILL_TOKENS, prefillStats, prefillTile, REQUEST_PARTS, timeLine, trendLine, rateLine, proxyOff, invalidSettings, startWithWindowsHint, startupField, engineVersion, monitorGroups }
 })()
 
 if (typeof module !== "undefined") module.exports = ChatLib

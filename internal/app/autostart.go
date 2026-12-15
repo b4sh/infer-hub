@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"encoding/json"
 
 	"infer-hub/internal/autostart"
@@ -20,7 +21,7 @@ func splitStartWithWindows(patch []byte) (rest []byte, want *bool, e *Error) {
 		return patch, nil, nil
 	}
 	var on bool
-	if err := json.Unmarshal(raw, &on); err != nil {
+	if string(bytes.TrimSpace(raw)) == "null" || json.Unmarshal(raw, &on) != nil {
 		return nil, nil, errf(400, KindInvalid, "invalid settings: startWithWindows must be true or false")
 	}
 	delete(m, startWithWindowsKey)

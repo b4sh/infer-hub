@@ -680,14 +680,20 @@ function fillSettingsForm() {
 }
 
 // loadStartup fills "Start with Windows" from GET /api/settings (the Run value is not in status).
+// Until that answer (or a click) the state is unknown and Save leaves the Run value alone; an
+// answer older than the last load or click is dropped (ChatLib.startupField).
+const startupField = ChatLib.startupField()
 async function loadStartup() {
+  const seq = startupField.begin()
+  $("s-start-windows-hint").classList.add("hidden")
   try {
     const r = await api("GET", "/api/settings")
+    if (!startupField.loaded(seq)) return
     $("s-start-windows").checked = !!r.startWithWindows
     const hint = ChatLib.startWithWindowsHint(r)
     $("s-start-windows-hint").textContent = hint
     $("s-start-windows-hint").classList.toggle("hidden", !hint)
-  } catch (e) { /* the checkbox stays as it was */ }
+  } catch (e) { /* unknown: Save does not send startWithWindows */ }
 }
 
 async function saveSettings() {
@@ -700,7 +706,7 @@ async function saveSettings() {
   }
   settingsError("")
   const patch = { ...settingsPaths(), autostartProxy: $("s-autostart").checked,
-    openUIOnStart: $("s-open-ui").checked, startWithWindows: $("s-start-windows").checked }
+    openUIOnStart: $("s-open-ui").checked, ...startupField.patch($("s-start-windows").checked) }
   for (const k in adv) patch[k] = Number(adv[k])
   const btn = $("btn-settings-save")
   btn.disabled = true
@@ -2403,6 +2409,7 @@ async function init() {
     renderSetup()
   }
   $("btn-settings-save").onclick = saveSettings
+  $("s-start-windows").addEventListener("change", () => startupField.touched())
   for (const id of ["s-serve", "s-models", "s-basalt", "s-basalt-python"]) $(id).addEventListener("input", checkSettingsSoon)
   $("s-basalt").addEventListener("input", showPythonSection)
   for (const b of document.querySelectorAll("#setup-card [data-pick]")) b.onclick = () => browsePath(b)

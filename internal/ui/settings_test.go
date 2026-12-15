@@ -177,7 +177,7 @@ func TestPageSettingsLayout(t *testing.T) {
 	}
 	js := string(e.do(t, "GET", "/app.js", "").body)
 	for _, s := range []string{`api("POST", "/api/pick"`, "ChatLib.invalidSettings(", "ChatLib.proxyOff(", `$("s-adv").open = false`, `"proxy off"`,
-		"ChatLib.startWithWindowsHint(", `openUIOnStart: $("s-open-ui").checked`, `startWithWindows: $("s-start-windows").checked`} {
+		"ChatLib.startWithWindowsHint(", `openUIOnStart: $("s-open-ui").checked`, `...startupField.patch($("s-start-windows").checked)`, "startupField.loaded(seq)", "startupField.touched()"} {
 		if !strings.Contains(js, s) {
 			t.Fatalf("app.js has no %q", s)
 		}

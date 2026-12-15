@@ -1102,3 +1102,31 @@ test("startWithWindowsHint: only when the Run value starts another exe", () => {
   assert.equal(L.startWithWindowsHint({ startWithWindows: true, startWithWindowsCommand: '"D:\\old\\infer-hub.exe"', startWithWindowsOther: true }),
     'Now starts another copy: "D:\\old\\infer-hub.exe". Save to start this one instead.')
 })
+
+test("startWithWindowsHint: a Run entry that is not text", () => {
+  assert.equal(L.startWithWindowsHint({ startWithWindows: true, startWithWindowsCommand: "", startWithWindowsOther: true }),
+    "The Run entry is not a command line. Save to start this copy instead.")
+})
+
+test("startupField: Save sends startWithWindows only when the state is known", () => {
+  const f = L.startupField()
+  assert.deepEqual(f.patch(false), {}) // never loaded
+  const a = f.begin()
+  assert.deepEqual(f.patch(false), {}) // load pending: an unchecked box must not delete the entry
+  assert.equal(f.loaded(a), true)
+  assert.deepEqual(f.patch(true), { startWithWindows: true })
+  // failed load: unknown again
+  f.begin()
+  assert.deepEqual(f.patch(false), {})
+  // a click while loading wins over the late answer
+  const b = f.begin()
+  f.touched()
+  assert.deepEqual(f.patch(false), { startWithWindows: false })
+  assert.equal(f.loaded(b), false)
+  // an older load's answer is dropped
+  const c = f.begin()
+  const d = f.begin()
+  assert.equal(f.loaded(c), false)
+  assert.deepEqual(f.patch(true), {})
+  assert.equal(f.loaded(d), true)
+})

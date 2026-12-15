@@ -18,7 +18,11 @@ type fakeRun struct {
 	writes int
 }
 
-func (f *fakeRun) Get() (string, bool, error) { f.mu.Lock(); defer f.mu.Unlock(); return f.cmd, f.ok, nil }
+func (f *fakeRun) Get() (string, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.cmd, f.ok, nil
+}
 func (f *fakeRun) Set(c string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -97,6 +101,7 @@ func TestStartWithWindows(t *testing.T) {
 	// a bad value and an invalid setting change nothing
 	run.setErr = nil
 	kindOf(t, func() *Error { _, e := put(map[string]any{"startWithWindows": "yes"}); return e }(), 400, KindInvalid)
+	kindOf(t, func() *Error { _, e := put(map[string]any{"startWithWindows": nil}); return e }(), 400, KindInvalid)
 	kindOf(t, func() *Error { _, e := put(map[string]any{"startWithWindows": true, "proxyPort": 0}); return e }(), 400, KindInvalid)
 	if run.ok {
 		t.Fatal("Run value written although the settings were invalid")

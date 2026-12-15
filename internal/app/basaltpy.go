@@ -98,7 +98,9 @@ func (a *App) refreshBasaltPy() {
 	a.setup.Basalt = c
 	setup := a.setup
 	a.mu.Unlock()
-	a.emit(SrcApp, EvSettings, &SettingsResult{Settings: st, Setup: setup})
+	res := &SettingsResult{Settings: st, Setup: setup}
+	a.fillStartWithWindows(res)
+	a.emit(SrcApp, EvSettings, res)
 }
 
 // BasaltPythonState resolves the Python for the current settings and lists the environments.
