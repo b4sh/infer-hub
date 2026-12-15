@@ -49,8 +49,9 @@ type Settings struct {
 	LastProfileID     string `json:"lastProfileId"`
 	AutostartProxy    bool   `json:"autostartProxy"` // the proxy's on/off switch (§5)
 	FailuresKeep      int    `json:"failuresKeep"`
-	BasaltExe         string `json:"basaltExe"`    // basalt.exe (§3.4); "" = .basalt models cannot start
-	BasaltPython      string `json:"basaltPython"` // "" = BasaltDefaultPython when it exists
+	BasaltExe         string `json:"basaltExe"`     // basalt.exe (§3.4); "" = .basalt models cannot start
+	BasaltPython      string `json:"basaltPython"`  // "" = BasaltDefaultPython when it exists
+	OpenUIOnStart     bool   `json:"openUIOnStart"` // open the UI in the browser when the app starts (§5)
 }
 
 // BasaltExeName is the file name basaltExe must have.
@@ -94,6 +95,7 @@ func DefaultSettings() Settings {
 		StartupTimeoutSec: 120,
 		AutostartProxy:    true,
 		FailuresKeep:      50,
+		OpenUIOnStart:     true,
 	}
 }
 

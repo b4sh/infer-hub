@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"infer-hub/internal/autostart"
 	"infer-hub/internal/config"
 	"infer-hub/internal/engine"
 	"infer-hub/internal/failures"
@@ -115,6 +116,10 @@ type Options struct {
 	UsageInterval time.Duration
 	// Pick shows the native folder / file dialog (default picker.Pick).
 	Pick func(ctx context.Context, r picker.Request) (string, error)
+	// Autostart is the "Start with Windows" Run value (nil: not available, tests).
+	Autostart autostart.Store
+	// AutostartCommand is what the Run value is set to: this program and its config dir.
+	AutostartCommand string
 }
 
 // PathCheck is the validation result of one configured path.
@@ -483,6 +488,10 @@ type SettingsResult struct {
 	Settings config.Settings `json:"settings"`
 	Setup    Setup           `json:"setup"`
 	Created  []string        `json:"created,omitempty"` // default profiles made for new models
+	// The Run value (§5 Startup); not in settings.json.
+	StartWithWindows        bool   `json:"startWithWindows"`
+	StartWithWindowsCommand string `json:"startWithWindowsCommand"`
+	StartWithWindowsOther   bool   `json:"startWithWindowsOther"` // it starts another exe
 }
 
 // UpdateSettings applies a JSON patch (a subset of settings.json fields). A changed path must
@@ -507,6 +516,10 @@ func normalizePaths(s *config.Settings) {
 // CheckSettings validates the paths of the current settings with a patch applied, without
 // saving anything (the Settings form checks while typing).
 func (a *App) CheckSettings(ctx context.Context, patch []byte) (*SettingsResult, *Error) {
+	patch, _, e := splitStartWithWindows(patch)
+	if e != nil {
+		return nil, e
+	}
 	next := a.Settings()
 	dec := json.NewDecoder(bytes.NewReader(patch))
 	dec.DisallowUnknownFields()
@@ -520,6 +533,10 @@ func (a *App) CheckSettings(ctx context.Context, patch []byte) (*SettingsResult,
 func (a *App) UpdateSettings(ctx context.Context, patch []byte) (*SettingsResult, *Error) {
 	a.opMu.Lock()
 	defer a.opMu.Unlock()
+	patch, wantStart, e := splitStartWithWindows(patch)
+	if e != nil {
+		return nil, e
+	}
 	cur := a.Settings()
 	next := cur
 	dec := json.NewDecoder(bytes.NewReader(patch))
@@ -546,7 +563,14 @@ func (a *App) UpdateSettings(ctx context.Context, patch []byte) (*SettingsResult
 	if (next.BasaltExe != cur.BasaltExe || next.BasaltPython != cur.BasaltPython) && next.BasaltExe != "" && !setup.Basalt.OK {
 		return nil, errf(400, KindInvalid, "basaltExe: %s", setup.Basalt.Error)
 	}
+	undoStart := func() {}
+	if wantStart != nil {
+		if undoStart, e = a.applyStartWithWindows(*wantStart); e != nil {
+			return nil, e
+		}
+	}
 	if err := a.store.SaveSettings(next); err != nil {
+		undoStart()
 		return nil, errf(500, "", "cannot save settings: %v", err)
 	}
 	a.sup.SetServeExe(next.NinferServe)
@@ -571,6 +595,7 @@ func (a *App) UpdateSettings(ctx context.Context, patch []byte) (*SettingsResult
 			res.Created = r.Created
 		}
 	}
+	a.fillStartWithWindows(res)
 	a.emit(SrcApp, EvSettings, res)
 	return res, nil
 }

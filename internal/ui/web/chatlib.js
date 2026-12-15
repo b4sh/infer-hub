@@ -1028,6 +1028,13 @@ const ChatLib = (() => {
   // proxyOff(status): the proxy is switched off in Settings (not: it failed to listen).
   const proxyOff = (status) => !!(status && status.settings && status.settings.autostartProxy === false && !(status.proxy && status.proxy.listening))
 
+  // startWithWindowsHint(GET /api/settings) -> the hint under "Start with Windows": set only when
+  // the Run value starts another exe (SPEC §5 Startup)
+  function startWithWindowsHint(r) {
+    if (!r || !r.startWithWindows || !r.startWithWindowsOther) return ""
+    return `Now starts another copy: ${r.startWithWindowsCommand}. Save to start this one instead.`
+  }
+
   // invalidSettings(values) -> [{ key, message }] for the number fields of Settings > Advanced
   // (the texts of the inputs), with the limits of config.Settings.Validate.
   function invalidSettings(v) {
@@ -1112,7 +1119,7 @@ const ChatLib = (() => {
     ]
   }
 
-  return { MAX_TEXT_BYTES, COMMON, SERVER_KEYS, BASALT_COMMON, BASALT_KEYS, engineOf, commonKeys, serverKeys, familyLabel, engineLabel, newProfileOptions, fieldKeys, defaultVisionResidency, visionResidencyFix, defaultSpec, defaultDraftTokens, splitOptions, typedOption, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, fenceFor, langFor, attachText, formatText, imageType, checkImage, scaleSize, encodeType, buildContent, imageIds, visionResidency, visionMismatch, kib, parseMarkdown, parseInline, sortProfiles, fmtCount, compactTokens, fmtCost, approxCost, parsePrice, pricingFrom, usageCost, LIVE_STALE_MS, liveDecode, decodeTile, MEM_LOW_FRAC, memTile, hostTiles, MIN_PREFILL_TOKENS, prefillStats, prefillTile, REQUEST_PARTS, timeLine, trendLine, rateLine, proxyOff, invalidSettings, engineVersion, monitorGroups }
+  return { MAX_TEXT_BYTES, COMMON, SERVER_KEYS, BASALT_COMMON, BASALT_KEYS, engineOf, commonKeys, serverKeys, familyLabel, engineLabel, newProfileOptions, fieldKeys, defaultVisionResidency, visionResidencyFix, defaultSpec, defaultDraftTokens, splitOptions, typedOption, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, fenceFor, langFor, attachText, formatText, imageType, checkImage, scaleSize, encodeType, buildContent, imageIds, visionResidency, visionMismatch, kib, parseMarkdown, parseInline, sortProfiles, fmtCount, compactTokens, fmtCost, approxCost, parsePrice, pricingFrom, usageCost, LIVE_STALE_MS, liveDecode, decodeTile, MEM_LOW_FRAC, memTile, hostTiles, MIN_PREFILL_TOKENS, prefillStats, prefillTile, REQUEST_PARTS, timeLine, trendLine, rateLine, proxyOff, invalidSettings, startWithWindowsHint, engineVersion, monitorGroups }
 })()
 
 if (typeof module !== "undefined") module.exports = ChatLib

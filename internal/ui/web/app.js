@@ -673,8 +673,21 @@ function fillSettingsForm() {
   $("s-timeout").value = s.startupTimeoutSec
   $("s-keep").value = s.failuresKeep
   $("s-autostart").checked = s.autostartProxy
+  $("s-open-ui").checked = s.openUIOnStart !== false
+  loadStartup()
   showPythonSection()
   loadPyEnvs()
+}
+
+// loadStartup fills "Start with Windows" from GET /api/settings (the Run value is not in status).
+async function loadStartup() {
+  try {
+    const r = await api("GET", "/api/settings")
+    $("s-start-windows").checked = !!r.startWithWindows
+    const hint = ChatLib.startWithWindowsHint(r)
+    $("s-start-windows-hint").textContent = hint
+    $("s-start-windows-hint").classList.toggle("hidden", !hint)
+  } catch (e) { /* the checkbox stays as it was */ }
 }
 
 async function saveSettings() {
@@ -686,7 +699,8 @@ async function saveSettings() {
     return settingsError(bad.map((b) => b.message).join("\n"))
   }
   settingsError("")
-  const patch = { ...settingsPaths(), autostartProxy: $("s-autostart").checked }
+  const patch = { ...settingsPaths(), autostartProxy: $("s-autostart").checked,
+    openUIOnStart: $("s-open-ui").checked, startWithWindows: $("s-start-windows").checked }
   for (const k in adv) patch[k] = Number(adv[k])
   const btn = $("btn-settings-save")
   btn.disabled = true

@@ -288,3 +288,59 @@ func TestReplaySubcommand(t *testing.T) {
 		t.Fatalf("help exit %d", c)
 	}
 }
+
+func TestOpenUIAtStart(t *testing.T) {
+	for _, c := range []struct{ noBrowser, setting, ready, want bool }{
+		{false, true, true, true},
+		{false, false, true, false},
+		{false, false, false, true}, // first run opens anyway
+		{true, true, true, false},
+		{true, false, false, false},
+	} {
+		if got := openUIAtStart(c.noBrowser, c.setting, c.ready); got != c.want {
+			t.Errorf("%+v: got %v", c, got)
+		}
+	}
+}
+
+// TestRunAppOpenUIOnStartOff: with openUIOnStart false the start opens no browser, but a second
+// start still opens the running instance's UI.
+func TestRunAppOpenUIOnStartOff(t *testing.T) {
+	dir, st := readySettings(t)
+	if !st.OpenUIOnStart {
+		t.Fatal("openUIOnStart must default to true")
+	}
+	store, _ := config.Open(dir)
+	st.OpenUIOnStart = false
+	if err := store.SaveSettings(st); err != nil {
+		t.Fatal(err)
+	}
+	var first recorder
+	out, stop := startApp(t, dir, cliOptions{uiPort: 0}, hooks{serveEnv: testsrv.Env(), openBrowser: first.open})
+	in, err := readInstance(dir)
+	if err != nil || !strings.Contains(out.String(), "UI: ") {
+		t.Fatal(err)
+	}
+	var second recorder
+	if c := runApp(context.Background(), cliOptions{uiPort: 0, configDir: dir}, &syncBuf{}, &syncBuf{}, hooks{openBrowser: second.open}); c != 0 ||
+		len(second.get()) != 1 || second.get()[0] != in.URL {
+		t.Fatalf("second start: exit %d, opened %v", c, second.get())
+	}
+	if got := first.get(); len(got) != 0 { // checked late: the start opens it after "UI:"
+		t.Fatalf("browser opened at start: %v", got)
+	}
+	if c := stop(); c != 0 {
+		t.Fatalf("exit %d", c)
+	}
+}
+
+func TestAutostartCommand(t *testing.T) {
+	exe, _ := os.Executable()
+	def, _ := config.ResolveDir("")
+	if got := autostartCommand(def); got != `"`+exe+`"` {
+		t.Fatalf("default dir: %s", got)
+	}
+	if got := autostartCommand(`D:\cfg`); got != `"`+exe+`" --config-dir "D:\cfg"` {
+		t.Fatalf("other dir: %s", got)
+	}
+}

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Settings > Startup: "Start with Windows" (a Run entry for the current user) and "Open the web UI
+  at start" (on by default; `--no-browser` still wins, the first run always opens it).
+
+### Changed
+- New app icon for the exe, the tray and the browser tab; the tray icon shows a green dot while a
+  model is served. The UI accent follows the icon's blue in both themes.
+
 ## 1.5.0 — 2026-12-08
 
 ### Added

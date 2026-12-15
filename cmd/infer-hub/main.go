@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"infer-hub/internal/app"
+	"infer-hub/internal/autostart"
 	"infer-hub/internal/config"
 	"infer-hub/internal/failures"
 	"infer-hub/internal/proxy"
@@ -237,6 +239,25 @@ func firstLine(s string) string {
 	return l
 }
 
+// autostartCommand is the "Start with Windows" command: this exe, plus --config-dir when dir is
+// not the default config dir.
+func autostartCommand(dir string) string {
+	exe, err := os.Executable()
+	if err != nil {
+		exe = os.Args[0]
+	}
+	if def, err := config.ResolveDir(""); err == nil && strings.EqualFold(filepath.Clean(def), filepath.Clean(dir)) {
+		dir = ""
+	}
+	return autostart.Command(exe, dir)
+}
+
+// openUIAtStart tells whether a start opens the UI: --no-browser wins, the first run (setup not
+// complete) always opens it, otherwise the openUIOnStart setting decides (SPEC §5).
+func openUIAtStart(noBrowser, setting, setupReady bool) bool {
+	return !noBrowser && (setting || !setupReady)
+}
+
 // runApp runs the app until ctx is cancelled, then stops the server and returns the exit code.
 func runApp(ctx context.Context, o cliOptions, stdout, stderr io.Writer, h hooks) int {
 	dir, err := config.ResolveDir(o.configDir)
@@ -262,7 +283,8 @@ func runApp(ctx context.Context, o cliOptions, stdout, stderr io.Writer, h hooks
 	// Init, so a second start waits for this instance's file instead of reading the old URL
 	removeInstance(dir)
 	con := &console{w: stdout, date: h.logDate}
-	a, err := app.New(app.Options{Store: store, Version: version, ServeEnv: h.serveEnv, OnEvent: con.onEvent})
+	a, err := app.New(app.Options{Store: store, Version: version, ServeEnv: h.serveEnv, OnEvent: con.onEvent,
+		Autostart: autostart.Registry{Name: autostart.ValueName}, AutostartCommand: autostartCommand(dir)})
 	if err != nil {
 		fmt.Fprintln(stderr, "infer-hub:", err)
 		return 1
@@ -298,7 +320,7 @@ func runApp(ctx context.Context, o cliOptions, stdout, stderr io.Writer, h hooks
 			con.printf("cannot start %q: %s", o.start, e.Message)
 		}
 	}
-	if !o.noBrowser {
+	if openUIAtStart(o.noBrowser, a.Settings().OpenUIOnStart, a.SetupState().Ready) {
 		open := h.openBrowser
 		if open == nil {
 			open = openBrowser

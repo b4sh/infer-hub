@@ -1094,3 +1094,11 @@ test("engineVersion shows only while a server runs", () => {
   assert.equal(L.engineVersion(nov, "basalt"), "Basalt")
   assert.equal(L.engineVersion(null, "ninfer"), "")
 })
+
+test("startWithWindowsHint: only when the Run value starts another exe", () => {
+  assert.equal(L.startWithWindowsHint(null), "")
+  assert.equal(L.startWithWindowsHint({ startWithWindows: false, startWithWindowsOther: false }), "")
+  assert.equal(L.startWithWindowsHint({ startWithWindows: true, startWithWindowsCommand: '"C:\\a\\infer-hub.exe"', startWithWindowsOther: false }), "")
+  assert.equal(L.startWithWindowsHint({ startWithWindows: true, startWithWindowsCommand: '"D:\\old\\infer-hub.exe"', startWithWindowsOther: true }),
+    'Now starts another copy: "D:\\old\\infer-hub.exe". Save to start this one instead.')
+})

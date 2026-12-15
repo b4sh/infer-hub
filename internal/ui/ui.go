@@ -99,7 +99,7 @@ func (s *Server) Handler() http.Handler {
 		writeJSON(w, 200, s.app.Status(r.Context(), true))
 	})
 	mux.HandleFunc("GET /api/settings", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, app.SettingsResult{Settings: s.app.Settings(), Setup: s.app.SetupState()})
+		writeJSON(w, 200, s.app.SettingsView())
 	})
 	mux.HandleFunc("PUT /api/settings", func(w http.ResponseWriter, r *http.Request) {
 		body, ok := readBody(w, r)

@@ -191,6 +191,7 @@ p.hint { margin: 0 0 10px; }
 .seg button.on { background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
 .check { display: flex; align-items: center; gap: 10px; cursor: pointer; font-size: 13.5px; }
 .check-line { font-size: 12.5px; min-height: 16px; }
+.check > input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 .check-line.ok { color: var(--ok); }
 .check-line.bad { color: var(--bad); }
 /* Settings dialog: head and Save bar fixed, the sections scroll */

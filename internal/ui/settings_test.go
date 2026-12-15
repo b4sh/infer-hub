@@ -162,6 +162,7 @@ func TestPageSettingsLayout(t *testing.T) {
 		"<h3>Engines</h3>", `id="s-serve"`, `data-pick="ninfer"`, `id="s-serve-check"`,
 		`id="s-basalt"`, `data-pick="basalt"`, `id="s-basalt-check"`,
 		`id="s-python"`, "<h3>Python environment", `id="s-basalt-python"`, `data-pick="python"`, `id="btn-py-prepare"`,
+		"<h3>Startup</h3>", `id="s-start-windows" type="checkbox"`, `id="s-start-windows-hint"`, `id="s-open-ui" type="checkbox"`, // Stage 35
 		`<details id="s-adv" class="set-adv">`, // collapsed
 		`id="s-autostart"`, `id="s-proxy-port"`, `id="s-server-port"`, `id="s-ui-port"`, `id="s-timeout"`, `id="s-keep"`,
 		`id="s-error"`, `id="btn-settings-save"`} {
@@ -175,7 +176,8 @@ func TestPageSettingsLayout(t *testing.T) {
 		t.Fatalf("%d Browse buttons, want 4", n)
 	}
 	js := string(e.do(t, "GET", "/app.js", "").body)
-	for _, s := range []string{`api("POST", "/api/pick"`, "ChatLib.invalidSettings(", "ChatLib.proxyOff(", `$("s-adv").open = false`, `"proxy off"`} {
+	for _, s := range []string{`api("POST", "/api/pick"`, "ChatLib.invalidSettings(", "ChatLib.proxyOff(", `$("s-adv").open = false`, `"proxy off"`,
+		"ChatLib.startWithWindowsHint(", `openUIOnStart: $("s-open-ui").checked`, `startWithWindows: $("s-start-windows").checked`} {
 		if !strings.Contains(js, s) {
 			t.Fatalf("app.js has no %q", s)
 		}

@@ -28,12 +28,12 @@ func TestBasaltSettingsAPI(t *testing.T) {
 	if gs.Settings.BasaltExe != exe || gs.Settings.BasaltPython != "" || !gs.Setup.Basalt.OK || gs.Setup.Basalt.Python != py {
 		t.Fatalf("%+v", gs)
 	}
-	var raw map[string]map[string]any
+	var raw struct{ Settings, Setup map[string]any }
 	e.do(t, "GET", "/api/settings", "").json(t, &raw)
-	if _, ok := raw["settings"]["basaltPython"]; !ok {
-		t.Fatalf("basaltPython missing: %v", raw["settings"])
+	if _, ok := raw.Settings["basaltPython"]; !ok {
+		t.Fatalf("basaltPython missing: %v", raw.Settings)
 	}
-	if _, ok := raw["setup"]["basalt"]; !ok {
-		t.Fatalf("setup.basalt missing: %v", raw["setup"])
+	if _, ok := raw.Setup["basalt"]; !ok {
+		t.Fatalf("setup.basalt missing: %v", raw.Setup)
 	}
 }
