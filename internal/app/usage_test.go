@@ -51,6 +51,8 @@ func TestUsageCounting(t *testing.T) {
 	if u.Run == nil || u.Run.ProfileID != "m-default" || u.Run.Requests != 5 || u.Run.OutputTokens != 2000 || u.Run.Cost == nil {
 		t.Fatalf("run: %+v", u.Run)
 	}
+	// the event is emitted after the counter changes: wait for the fifth one too
+	waitFor(t, "5 usage events", func() bool { return len(e.events.find(SrcApp, EvUsage)) >= 5 })
 	evs := e.events.find(SrcApp, EvUsage)
 	if len(evs) != 5 {
 		t.Fatalf("usage events %d", len(evs))
