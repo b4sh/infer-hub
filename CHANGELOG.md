@@ -9,6 +9,31 @@
 ### Changed
 - New app icon for the exe, the tray and the browser tab; the tray icon shows a green dot while a
   model is served. The UI accent follows the icon's blue in both themes.
+- The header shows the engine version only while a server runs.
+- Engine badges look alike: `ninfer` is outlined in green like `basalt`, and `basalt` is lowercase.
+- Profiles no longer show the misleading "default" source badge.
+- A `basalt.exe` left on the server port after a crash is offered as an orphan with a Kill button,
+  like `ninfer-serve.exe`; it is also found by its `python.exe` listener.
+- Console and proxy messages name the server without assuming the engine.
+
+### Fixed
+- The VRAM tile reads the GPU the profile selects, not always GPU 0.
+- A saved default profile is no longer marked as new.
+- Chat refuses to send while the proxy is not listening, instead of talking to another program
+  that holds the proxy port.
+- Switching profiles checks the new profile before it stops the running server, so a refused switch
+  no longer leaves no server running.
+- The launch file no longer gets a max-context the profile does not set.
+- Deleting a profile no longer races with starting or stopping it.
+- The proxy counts streamed tool calls in responses larger than its 8 MiB capture.
+- A `usage.json` that cannot be read or has a newer schema is never overwritten, so token usage is
+  not lost; invalid JSON is moved to `usage.json.bad`.
+- An `instance.json` left by a crash no longer makes a second start open a stale URL.
+- Profile ids ending in `.totals` are refused: a Basalt profile's launch file could clash with
+  another profile's counters file, and deleting one removed the other's file.
+- Cancelling the tuner just before a probe starts stops that probe.
+- The command line picks console mode from flag names only: a value such as `--start console` no
+  longer switches to console mode.
 
 ## 1.5.0 — 2026-12-08
 
