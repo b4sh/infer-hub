@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/icon.png" alt="infer-hub icon" width="256" height="256">
+</p>
+
 # infer-hub
 
 A local launcher for local LLM servers on Windows with NVIDIA GPUs, shipped as one `.exe`: model
