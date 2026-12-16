@@ -14,6 +14,8 @@ It runs one of two engines, chosen by the model file:
 
 infer-hub does not include either engine; download them separately.
 
+![infer-hub Monitor tab](assets/screenshot-monitor.png)
+
 ## Build
 
 Needs Go (standard library only, no CGO):
