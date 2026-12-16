@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.6.0 — 2026-12-16
 
 ### Added
 - Settings > Startup: "Start with Windows" (a Run entry for the current user) and "Open the web UI
