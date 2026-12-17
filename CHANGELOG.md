@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Plugins for coding agents in `plugins/`, both named `local-8080`: for OpenCode
+  (`plugins/opencode/local-8080.js`) and Pi (`plugins/pi/local-8080.ts`). They connect to Infer Hub
+  on port 8080 and register a provider `local` with the served model's name, context window,
+  reasoning levels and image support. The README says where to copy them.
+
 ## 1.6.0 — 2026-12-16
 
 ### Added
