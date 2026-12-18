@@ -712,7 +712,7 @@ async function saveSettings() {
   btn.disabled = true
   try {
     const r = await api("PUT", "/api/settings", patch)
-    banner("info", r.created && r.created.length ? `Saved. Default profiles created: ${r.created.join(", ")}` : "Settings saved.")
+    banner("info", "Settings saved.") // models it found: the new-models banner (after loadAll)
     if (r.setup.ready) S.settingsOpen = false
     await refreshStatus()
     fillSettingsForm()
@@ -1232,7 +1232,11 @@ async function rescan() {
     S.tables = r.tables || []
     renderModels()
     if (S.draft && !S.dirty) renderEditor() // model select and n-gram table select
-    banner("info", r.created.length ? `New models found; default profiles created: ${r.created.join(", ")}` : `${r.models.length} model file(s), nothing new.`)
+    // new models: the new-models banner (redrawn from the profiles) says so; a second one would repeat it
+    const msg = ChatLib.rescanMessage(r)
+    if (msg) banner("info", msg, { key: "rescan" })
+    else clearBanner("rescan")
+    newModelsBanner()
   } catch (e) {
     banner("error", `Rescan: ${e.message}`)
   }

@@ -576,6 +576,21 @@ func TestPageHasMemorySection(t *testing.T) {
 	}
 }
 
+// New models found by Rescan or a settings save are reported once, by the new-models banner
+// (§3.1): the Rescan and Save banners do not list them again.
+func TestNewModelsReportedOnce(t *testing.T) {
+	e := newEnv(t, false)
+	js := string(e.do(t, "GET", "/app.js", "").body)
+	for _, s := range []string{"New models found; default profiles created", "Saved. Default profiles created"} {
+		if strings.Contains(js, s) {
+			t.Fatalf("app.js still has %q", s)
+		}
+	}
+	if !strings.Contains(js, "ChatLib.rescanMessage(r)") {
+		t.Fatal("rescan does not use ChatLib.rescanMessage")
+	}
+}
+
 // Stage 18 (§5.1): the editor shows only the VRAM-saving options (+ Custom options);
 // the removed fields are gone, and the catalog serves the new entries to the page.
 func TestEditorVRAMSavingFields(t *testing.T) {

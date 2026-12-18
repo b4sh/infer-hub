@@ -1130,3 +1130,9 @@ test("startupField: Save sends startWithWindows only when the state is known", (
   assert.deepEqual(f.patch(true), {})
   assert.equal(f.loaded(d), true)
 })
+
+test("rescanMessage leaves new models to the new-models banner", () => {
+  assert.equal(L.rescanMessage({ models: [{}, {}], created: ["a-default"] }), null)
+  assert.equal(L.rescanMessage({ models: [{}, {}], created: [] }), "2 model file(s), nothing new.")
+  assert.equal(L.rescanMessage({ models: [] }), "0 model file(s), nothing new.")
+})
