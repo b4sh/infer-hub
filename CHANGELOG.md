@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.6.1 — 2026-12-19
 
 ### Added
 - Plugins for coding agents in `plugins/`, both named `local-8080`: for OpenCode
@@ -15,6 +15,7 @@
   `pyproject.toml`'s dependencies, from a Python that meets its `requires-python` (3.12+ for
   Basalt 0.9.0). Nothing is written into the Basalt install. Settings shows the requirements file
   and installer, also for each environment in the list.
+- A Rescan or a settings save that finds new models shows one banner, not two.
 
 ## 1.6.0 — 2026-12-16
 
