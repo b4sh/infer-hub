@@ -8,6 +8,14 @@
   on port 8080 and register a provider `local` with the served model's name, context window,
   reasoning levels and image support. The README says where to copy them.
 
+### Fixed
+- Basalt 0.8.0 and newer (`pyproject.toml` and `uv.lock`, no `requirements.txt`) get their Python
+  environment again: before, none was made and `basalt serve` stopped on the system Python's
+  missing packages. The app makes it with `uv sync` when `uv` is on `PATH`, else with pip from
+  `pyproject.toml`'s dependencies, from a Python that meets its `requires-python` (3.12+ for
+  Basalt 0.9.0). Nothing is written into the Basalt install. Settings shows the requirements file
+  and installer, also for each environment in the list.
+
 ## 1.6.0 — 2026-12-16
 
 ### Added
