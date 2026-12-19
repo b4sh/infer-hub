@@ -1135,6 +1135,18 @@ const ChatLib = (() => {
     ]
   }
 
+  // pythonMethod(method) -> how a runner environment for Basalt is made (§3.5): its requirements
+  // file and installer; "" and unknown methods are the requirements.txt one (older markers).
+  function pythonMethod(method) {
+    switch (method) {
+      case "uv":
+        return "uv.lock · uv"
+      case "pip-pyproject":
+        return "pyproject.toml · pip"
+    }
+    return "requirements.txt · pip"
+  }
+
   // rescanMessage(rescan result) -> the Rescan banner text, or null when new models were found:
   // those are reported by the new-models banner, built from the profile list (§3.1).
   function rescanMessage(r) {
@@ -1142,7 +1154,7 @@ const ChatLib = (() => {
     return `${(r.models || []).length} model file(s), nothing new.`
   }
 
-  return { MAX_TEXT_BYTES, COMMON, SERVER_KEYS, BASALT_COMMON, BASALT_KEYS, engineOf, commonKeys, serverKeys, familyLabel, engineLabel, newProfileOptions, fieldKeys, defaultVisionResidency, visionResidencyFix, defaultSpec, defaultDraftTokens, splitOptions, typedOption, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, fenceFor, langFor, attachText, formatText, imageType, checkImage, scaleSize, encodeType, buildContent, imageIds, visionResidency, visionMismatch, kib, parseMarkdown, parseInline, sortProfiles, fmtCount, compactTokens, fmtCost, approxCost, parsePrice, pricingFrom, usageCost, LIVE_STALE_MS, liveDecode, decodeTile, MEM_LOW_FRAC, memTile, hostTiles, MIN_PREFILL_TOKENS, prefillStats, prefillTile, REQUEST_PARTS, timeLine, trendLine, rateLine, proxyOff, invalidSettings, startWithWindowsHint, startupField, engineVersion, monitorGroups, rescanMessage }
+  return { MAX_TEXT_BYTES, COMMON, SERVER_KEYS, BASALT_COMMON, BASALT_KEYS, engineOf, commonKeys, serverKeys, familyLabel, engineLabel, newProfileOptions, fieldKeys, defaultVisionResidency, visionResidencyFix, defaultSpec, defaultDraftTokens, splitOptions, typedOption, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, fenceFor, langFor, attachText, formatText, imageType, checkImage, scaleSize, encodeType, buildContent, imageIds, visionResidency, visionMismatch, kib, parseMarkdown, parseInline, sortProfiles, fmtCount, compactTokens, fmtCost, approxCost, parsePrice, pricingFrom, usageCost, LIVE_STALE_MS, liveDecode, decodeTile, MEM_LOW_FRAC, memTile, hostTiles, MIN_PREFILL_TOKENS, prefillStats, prefillTile, REQUEST_PARTS, timeLine, trendLine, rateLine, proxyOff, invalidSettings, startWithWindowsHint, startupField, engineVersion, monitorGroups, rescanMessage, pythonMethod }
 })()
 
 if (typeof module !== "undefined") module.exports = ChatLib

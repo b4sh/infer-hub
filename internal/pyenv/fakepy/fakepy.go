@@ -8,9 +8,15 @@
 //	python.exe -m pip ...   prints a few lines, sleeps FAKE_PIP_SLEEP_MS, exits FAKE_PIP_EXIT
 //	                        (non-zero: an "ERROR: …" line first); appends a line to
 //	                        FAKE_PIP_LOG when set
+//	uv.exe sync ...         a fake uv: appends a JSON line {args, cwd, env} (env =
+//	                        UV_PROJECT_ENVIRONMENT) to FAKE_UV_LOG when set, prints a few lines,
+//	                        sleeps FAKE_UV_SLEEP_MS, exits FAKE_UV_EXIT (non-zero: "error: …",
+//	                        "  cause: …" and "hint: …" lines), else makes
+//	                        UV_PROJECT_ENVIRONMENT\Scripts\python.exe
 package fakepy
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -117,6 +123,49 @@ func run(args []string) int {
 		fmt.Println("Successfully installed jinja2-3.1.6 markupsafe-3.0.3")
 		return 0
 	}
+	if len(args) >= 1 && args[0] == "sync" {
+		return uvSync(args)
+	}
 	fmt.Fprintf(os.Stderr, "fakepy: unexpected arguments %q\n", args)
 	return 2
+}
+
+// UVCall is one line of FAKE_UV_LOG.
+type UVCall struct {
+	Args []string `json:"args"`
+	Cwd  string   `json:"cwd"`
+	Env  string   `json:"env"` // UV_PROJECT_ENVIRONMENT
+}
+
+func uvSync(args []string) int {
+	env := os.Getenv("UV_PROJECT_ENVIRONMENT")
+	if f := os.Getenv("FAKE_UV_LOG"); f != "" {
+		cwd, _ := os.Getwd()
+		b, _ := json.Marshal(UVCall{Args: args, Cwd: cwd, Env: env})
+		if fh, err := os.OpenFile(f, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+			fmt.Fprintln(fh, string(b))
+			fh.Close()
+		}
+	}
+	fmt.Fprintln(os.Stderr, "Using CPython 3.13.1 interpreter at: python.exe")
+	fmt.Fprintln(os.Stderr, "Creating virtual environment at: "+env)
+	fmt.Fprintln(os.Stderr, "Downloading numpy (12.0MiB)")
+	time.Sleep(time.Duration(envInt("FAKE_UV_SLEEP_MS", 0)) * time.Millisecond)
+	if c := envInt("FAKE_UV_EXIT", 0); c != 0 {
+		fmt.Fprintln(os.Stderr, "error: Failed to download `psutil==7.2.2`")
+		fmt.Fprintln(os.Stderr, "  cause: tcp connect error")
+		fmt.Fprintln(os.Stderr, "")
+		fmt.Fprintln(os.Stderr, "hint: `psutil` (v7.2.2) was included because `basalt` (v0) depends on `psutil`")
+		return c
+	}
+	if env == "" {
+		fmt.Fprintln(os.Stderr, "fakepy: no UV_PROJECT_ENVIRONMENT")
+		return 2
+	}
+	if _, err := Install(filepath.Join(env, "Scripts", "python.exe")); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	fmt.Fprintln(os.Stderr, "Installed 10 packages in 254ms")
+	return 0
 }

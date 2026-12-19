@@ -371,7 +371,7 @@
         <div class="field"><label for="s-basalt-python">Python <span class="sub">python.exe (optional)</span></label>
           <div class="pick"><input id="s-basalt-python" class="input mono" type="text" spellcheck="false" placeholder="Automatic">
             <button class="btn" type="button" data-pick="python"><svg class="i"><use href="#i-folder"/></svg>Browse…</button></div>
-          <span class="hint">Leave empty to use the install's <code>.venv</code>, or an environment made by the app (needs Python 3.10+ and the network once).</span></div>
+          <span class="hint">Leave empty to use the install's <code>.venv</code>, or an environment made by the app from the install's <code>requirements.txt</code> or <code>pyproject.toml</code> (needs Python 3.10+, 3.12+ for Basalt 0.8.0+, and the network once; uses uv when it is on <code>PATH</code>).</span></div>
         <div id="s-pyenv" class="field hidden"><span class="label">Environments made by the app</span>
           <div class="py-row"><div id="s-pyenv-list"></div>
             <button id="btn-py-prepare" class="btn sm" type="button">Prepare Python</button></div>

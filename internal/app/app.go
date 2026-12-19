@@ -134,6 +134,9 @@ type PathCheck struct {
 	PythonSource  string `json:"pythonSource,omitempty"`
 	PythonVersion string `json:"pythonVersion,omitempty"`
 	PythonReady   bool   `json:"pythonReady,omitempty"`
+	// runner environment: the requirements file it is made from and how (config.PyMethod*)
+	PythonRequirements string `json:"pythonRequirements,omitempty"`
+	PythonMethod       string `json:"pythonMethod,omitempty"`
 }
 
 // Setup tells whether both paths are valid (the rest of the UI is disabled until then). Basalt
@@ -985,12 +988,12 @@ func (a *App) prepareStart(id string) (*pendingStart, *Error) {
 	if eng == engine.Basalt {
 		py, err := a.store.ResolveBasaltPython(st)
 		if err != nil {
-			return nil, errf(500, "", "Basalt's requirements.txt: %v", err)
+			return nil, errf(500, "", "Basalt's Python requirements: %v", err)
 		}
 		req.Python = py.Path
 		if py.Source == config.PySourceRunner && !py.Ready {
 			req.Prepare = func(ctx context.Context, log func(string)) (string, error) {
-				err := a.pyMaker.Make(ctx, pyenv.Request{Dir: py.EnvDir, Requirements: py.Requirements, SHA256: py.SHA256}, log)
+				err := a.pyMaker.Make(ctx, pyenv.RequestFor(py), log)
 				if err == nil {
 					a.refreshBasaltPy()
 				}

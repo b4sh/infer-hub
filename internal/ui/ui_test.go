@@ -1014,14 +1014,17 @@ func TestBasaltPythonRoutesAndPage(t *testing.T) {
 	want(t, e.do(t, "POST", "/api/basalt/python/prepare", "{}", "Origin", "http://evil.example"), 403)
 	want(t, e.do(t, "DELETE", "/api/basalt/python/envs/0123456789ab", ""), 404)
 	page := string(e.do(t, "GET", "/", "").body)
-	for _, s := range []string{`id="s-pyenv"`, `id="btn-py-prepare"`, "Prepare Python", `id="s-pyenv-log"`, `id="s-pyenv-list"`} {
+	for _, s := range []string{`id="s-pyenv"`, `id="btn-py-prepare"`, "Prepare Python", `id="s-pyenv-log"`, `id="s-pyenv-list"`,
+		"<code>pyproject.toml</code>", "3.12+ for Basalt 0.8.0+"} {
 		if !strings.Contains(page, s) {
 			t.Fatalf("index.html has no %q", s)
 		}
 	}
 	js := string(e.do(t, "GET", "/app.js", "").body)
 	for _, s := range []string{`api("GET", "/api/basalt/python")`, `api("POST", "/api/basalt/python/prepare", {})`, "/api/basalt/python/envs/",
-		`e.type === "python-prepare"`, "function pythonText(", "from the install's .venv", "will be made at the first start"} {
+		`e.type === "python-prepare"`, "function pythonText(", "from the install's .venv", "at the first start",
+		"no requirements.txt or pyproject.toml in the install", "ChatLib.pythonMethod(c.pythonMethod)", "pythonMethod: st.method",
+		"ChatLib.pythonMethod(e.marker.method)"} {
 		if !strings.Contains(strings.ReplaceAll(js, "`", `"`), strings.ReplaceAll(s, "`", `"`)) {
 			t.Fatalf("app.js has no %q", s)
 		}

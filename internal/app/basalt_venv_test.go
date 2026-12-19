@@ -217,3 +217,95 @@ func TestBasaltPythonPrepareListDelete(t *testing.T) {
 	_, e = v.app.PreparePython()
 	kindOf(t, e, 409, KindConflict)
 }
+
+// Stage 37.6: a Basalt 0.8.0+ install (pyproject.toml + uv.lock, no requirements.txt): the setup
+// check and /api/basalt/python name the file and method; a start makes the environment with uv
+// (fake), or with pip from pyproject.toml when uv is not found; an invalid pyproject.toml is the
+// check's error.
+func TestBasaltPythonFromPyproject(t *testing.T) {
+	e := basaltEnv(t, "FAKE_ARGS_FILE="+filepath.Join(t.TempDir(), "args.jsonl"))
+	st := e.app.Settings()
+	top := config.BasaltTop(st.BasaltExe)
+	os.WriteFile(filepath.Join(top, "pyproject.toml"), []byte("[project]\nrequires-python = \">=3.12\"\ndependencies = [\"numpy==2.5.3\"]\n"), 0o644)
+	os.WriteFile(filepath.Join(top, "uv.lock"), []byte("version = 1\n"), 0o644)
+	dir := t.TempDir()
+	py, _ := fakepy.Install(filepath.Join(dir, "Python313", "python.exe"))
+	launcher, _ := fakepy.Install(filepath.Join(dir, "py.exe"))
+	uv, _ := fakepy.Install(filepath.Join(dir, "uv", "uv.exe"))
+	uvLog, pipLog := filepath.Join(dir, "uv.log"), filepath.Join(dir, "pip.log")
+	env := fakepy.Env("FAKE_PY_SELF="+py, "FAKE_PIP_LOG="+pipLog, "FAKE_UV_LOG="+uvLog)
+	e.app.pyMaker = &pyenv.Maker{Finder: pyenv.Finder{Env: env, PyLaunch: launcher, Python: filepath.Join(dir, "none.exe")}, Env: env}
+	found := uv
+	e.store.LookUV = func() string { return found }
+	e.app.refreshBasaltPy()
+
+	c := e.app.SetupState().Basalt
+	if !c.OK || c.PythonSource != config.PySourceRunner || c.PythonReady || c.PythonMethod != config.PyMethodUV ||
+		c.PythonRequirements != filepath.Join(top, "uv.lock") {
+		t.Fatalf("setup check %+v", c)
+	}
+	b, _ := json.Marshal(e.app.BasaltPythonState(context.Background()))
+	if !strings.Contains(string(b), `"method":"uv"`) || !strings.Contains(string(b), `"minMinor":12`) || strings.Contains(string(b), "numpy") {
+		t.Fatalf("state %s", b)
+	}
+	if err := e.app.StartServer("b-default"); err != nil {
+		t.Fatal(err)
+	}
+	var s supervisor.Status
+	waitFor(t, "start", func() bool {
+		s = e.app.sup.Status()
+		return s.State == supervisor.Ready || s.State == supervisor.Failed
+	})
+	if s.State != supervisor.Ready {
+		t.Fatalf("%+v\n%s", s.LastError, strings.Join(e.app.LogTail(30), "\n"))
+	}
+	r, _ := e.store.ResolveBasaltPython(st)
+	if i := slices.Index(s.Run.Argv, "--python"); i < 0 || s.Run.Argv[i+1] != config.VenvPython(r.EnvDir) || !r.Ready {
+		t.Fatalf("argv %v, resolved %+v", s.Run.Argv, r)
+	}
+	if ub, _ := os.ReadFile(uvLog); strings.Count(string(ub), "\n") != 1 {
+		t.Fatalf("uv runs %q", ub)
+	}
+	if _, err := os.Stat(pipLog); !os.IsNotExist(err) {
+		t.Fatal("pip ran")
+	}
+	if !slices.ContainsFunc(e.app.LogTail(-1), func(l string) bool { return strings.Contains(l, "uv, uv.lock") }) {
+		t.Fatal("uv lines not in the log")
+	}
+	e.app.StopServer()
+	envs := e.app.BasaltPythonState(context.Background()).Envs
+	if len(envs) != 1 || envs[0].Marker == nil || envs[0].Marker.Method != config.PyMethodUV || !envs[0].InUse {
+		t.Fatalf("envs %+v", envs)
+	}
+	if c := e.app.SetupState().Basalt; !c.PythonReady || c.PythonMethod != config.PyMethodUV {
+		t.Fatalf("setup check after %+v", c)
+	}
+
+	// uv gone: pip from pyproject.toml, another environment
+	found = ""
+	e.app.refreshBasaltPy()
+	if c := e.app.SetupState().Basalt; c.PythonReady || c.PythonMethod != config.PyMethodPipPyproject || c.PythonRequirements != filepath.Join(top, "pyproject.toml") {
+		t.Fatalf("pip-pyproject check %+v", c)
+	}
+	if _, e2 := e.app.PreparePython(); e2 != nil {
+		t.Fatal(e2.Message)
+	}
+	waitFor(t, "prepare", func() bool { p := e.app.BasaltPythonState(context.Background()).Prepare; return p != nil && !p.Running })
+	ps := e.app.BasaltPythonState(context.Background())
+	if !ps.Ready || ps.Prepare.Error != "" || ps.Method != config.PyMethodPipPyproject || len(ps.Envs) != 2 {
+		t.Fatalf("after pip prepare %+v", ps)
+	}
+	if pb, _ := os.ReadFile(pipLog); !strings.Contains(string(pb), pyenv.PyprojectRequirements) {
+		t.Fatalf("pip args %q", pb)
+	}
+
+	// invalid pyproject.toml: the check's error
+	os.WriteFile(filepath.Join(top, "pyproject.toml"), []byte("[project]\ndependencies = 5\n"), 0o644)
+	e.app.refreshBasaltPy()
+	if c := e.app.SetupState().Basalt; c.OK || !strings.HasPrefix(c.Error, "Python requirements: ") || !strings.Contains(c.Error, "pyproject.toml") {
+		t.Fatalf("invalid check %+v", c)
+	}
+	if s := e.app.BasaltPythonState(context.Background()); !strings.Contains(s.Error, "project.dependencies must be an array of strings") {
+		t.Fatalf("invalid state %+v", s)
+	}
+}

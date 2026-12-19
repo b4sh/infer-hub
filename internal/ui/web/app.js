@@ -522,9 +522,11 @@ function pythonText(c) {
     case "install":
       return `${v} from the install's .venv: ${c.python}`
     case "runner":
-      return c.pythonReady ? `${v} from the app's environment: ${c.python}` : "Python environment will be made at the first start (or with Prepare Python below)"
+      return c.pythonReady
+        ? `${v} from the app's environment (${ChatLib.pythonMethod(c.pythonMethod)}): ${c.python}`
+        : `Python environment will be made from ${ChatLib.pythonMethod(c.pythonMethod)} at the first start (or with Prepare Python below)`
   }
-  return "Python found by Basalt (no requirements.txt in the install)"
+  return "Python found by Basalt (no requirements.txt or pyproject.toml in the install)"
 }
 
 const fmtSize = (b) => (b >= 1 << 30 ? `${(b / (1 << 30)).toFixed(1)} GiB` : `${Math.round(b / (1 << 20))} MiB`)
@@ -543,7 +545,7 @@ async function loadPyEnvs() {
   // the stored setup check is from the last settings change; this answer is current
   const bc = S.status.setup.basalt || {}
   if (!S.formCheck && bc.ok) {
-    const live = { ...bc, python: st.path, pythonSource: st.source, pythonReady: st.ready, pythonVersion: st.version }
+    const live = { ...bc, python: st.path, pythonSource: st.source, pythonReady: st.ready, pythonVersion: st.version, pythonMethod: st.method }
     $("s-basalt-check").textContent = `✓ basalt.exe${bc.version ? ` ${bc.version}` : ""} · ${pythonText(live)}`
   }
   const p = st.prepare
@@ -566,7 +568,7 @@ async function loadPyEnvs() {
       "div",
       { class: "row pyenv" },
       el("span", { class: "mono", textContent: e.hash }),
-      el("span", { class: "hint", textContent: `${fmtSize(e.bytes)}${e.marker ? ` · Python ${e.marker.python_version}` : ""}${e.pending ? " · unfinished" : e.ready ? "" : " · broken"}` }),
+      el("span", { class: "hint", textContent: `${fmtSize(e.bytes)}${e.marker ? ` · Python ${e.marker.python_version} · ${ChatLib.pythonMethod(e.marker.method)}` : ""}${e.pending ? " · unfinished" : e.ready ? "" : " · broken"}` }),
       e.inUse && !e.pending ? el("span", { class: "badge", textContent: "in use" }) : null,
       el("button", {
         class: "btn ghost icon sm",

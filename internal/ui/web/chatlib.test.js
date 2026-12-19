@@ -1136,3 +1136,11 @@ test("rescanMessage leaves new models to the new-models banner", () => {
   assert.equal(L.rescanMessage({ models: [{}, {}], created: [] }), "2 model file(s), nothing new.")
   assert.equal(L.rescanMessage({ models: [] }), "0 model file(s), nothing new.")
 })
+
+test("pythonMethod names the requirements file and installer (Stage 37.6)", () => {
+  assert.equal(L.pythonMethod("uv"), "uv.lock · uv")
+  assert.equal(L.pythonMethod("pip-pyproject"), "pyproject.toml · pip")
+  assert.equal(L.pythonMethod("pip-requirements"), "requirements.txt · pip")
+  assert.equal(L.pythonMethod(""), "requirements.txt · pip")
+  assert.equal(L.pythonMethod(undefined), "requirements.txt · pip")
+})

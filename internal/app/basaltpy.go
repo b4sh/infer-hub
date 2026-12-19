@@ -40,7 +40,7 @@ type PythonEnv struct {
 type BasaltPython struct {
 	config.BasaltPy
 	Version string         `json:"version,omitempty"`
-	Error   string         `json:"error,omitempty"` // requirements.txt unreadable
+	Error   string         `json:"error,omitempty"` // requirements.txt / pyproject.toml / uv.lock unreadable or invalid
 	Envs    []PythonEnv    `json:"envs"`
 	Prepare *PythonPrepare `json:"prepare,omitempty"`
 }
@@ -77,10 +77,11 @@ func (a *App) basaltPyCheck(ctx context.Context, st config.Settings, c *PathChec
 	}
 	py, err := a.store.ResolveBasaltPython(st)
 	if err != nil {
-		*c = PathCheck{Error: "requirements.txt: " + err.Error()}
+		*c = PathCheck{Error: "Python requirements: " + err.Error()}
 		return
 	}
 	c.Python, c.PythonSource, c.PythonReady, c.PythonVersion = py.Path, py.Source, py.Ready, ""
+	c.PythonRequirements, c.PythonMethod = py.Requirements, py.Method
 	if py.Ready {
 		c.PythonVersion = pythonVersion(ctx, py.Path, a.pyMaker.Env)
 	}
@@ -109,7 +110,7 @@ func (a *App) BasaltPythonState(ctx context.Context) BasaltPython {
 	res := BasaltPython{Envs: []PythonEnv{}}
 	py, err := a.store.ResolveBasaltPython(st)
 	if err != nil {
-		res.Error = "requirements.txt: " + err.Error()
+		res.Error = "Python requirements: " + err.Error()
 	} else {
 		res.BasaltPy = py
 		if py.Ready {
@@ -153,7 +154,7 @@ func (a *App) PreparePython() (*BasaltPython, *Error) {
 	}
 	py, err := a.store.ResolveBasaltPython(st)
 	if err != nil {
-		return nil, errf(500, "", "Basalt's requirements.txt: %v", err)
+		return nil, errf(500, "", "Basalt's Python requirements: %v", err)
 	}
 	if py.Source != config.PySourceRunner {
 		return nil, errf(409, KindConflict, "this Basalt install does not use a Python environment of the runner (%s)", sourceText(py.Source))
@@ -173,7 +174,7 @@ func (a *App) PreparePython() (*BasaltPython, *Error) {
 		go func() {
 			defer close(run.done)
 			defer cancel()
-			err := a.pyMaker.Make(ctx, pyenv.Request{Dir: py.EnvDir, Requirements: py.Requirements, SHA256: py.SHA256}, func(l string) {
+			err := a.pyMaker.Make(ctx, pyenv.RequestFor(py), func(l string) {
 				a.mu.Lock()
 				s := &run.state
 				s.Lines = append(s.Lines, l)
@@ -244,5 +245,5 @@ func sourceText(s string) string {
 	case config.PySourceInstall:
 		return "the install has its own .venv"
 	}
-	return "no requirements.txt in the install"
+	return "no requirements.txt or pyproject.toml in the install"
 }
