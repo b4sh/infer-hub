@@ -3,7 +3,8 @@
 //
 //	py.exe -0p              prints FAKE_PY_LIST ("\n" separated; "none": "No installed Pythons
 //	                        found!" and exit 1); default one 3.13 line naming FAKE_PY_SELF
-//	python.exe --version    prints "Python <FAKE_PY_VERSION>" (default 3.13.1)
+//	python.exe --version    prints "Python <v>": v from version.txt next to the exe, else
+//	                        FAKE_PY_VERSION (default 3.13.1)
 //	python.exe -m venv DIR  makes DIR\Scripts\python.exe (a copy of itself); FAKE_VENV_EXIT
 //	python.exe -m pip ...   prints a few lines, sleeps FAKE_PIP_SLEEP_MS, exits FAKE_PIP_EXIT
 //	                        (non-zero: an "ERROR: …" line first); appends a line to
@@ -90,6 +91,11 @@ func run(args []string) int {
 		return 0
 	case len(args) == 1 && args[0] == "--version":
 		v := os.Getenv("FAKE_PY_VERSION")
+		if exe, err := os.Executable(); err == nil {
+			if b, err := os.ReadFile(filepath.Join(filepath.Dir(exe), "version.txt")); err == nil {
+				v = strings.TrimSpace(string(b))
+			}
+		}
 		if v == "" {
 			v = "3.13.1"
 		}

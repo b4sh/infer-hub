@@ -144,11 +144,13 @@ type BasaltPy struct {
 	SHA256       string `json:"sha256,omitempty"`
 	Method       string `json:"method,omitempty"` // PyMethod*
 	// What making it needs: the Python 3 minor range (max exclusive, 0 = none), pyproject.toml's
-	// dependencies (pip-pyproject) and uv.exe (uv).
-	MinMinor     int      `json:"minMinor,omitempty"`
-	MaxMinor     int      `json:"maxMinor,omitempty"`
-	Dependencies []string `json:"-"`
-	UV           string   `json:"-"`
+	// requires-python (the full check of the base's version, PythonAllows), its dependencies
+	// (pip-pyproject) and uv.exe (uv; "" when a ready uv environment is used without uv).
+	MinMinor       int      `json:"minMinor,omitempty"`
+	MaxMinor       int      `json:"maxMinor,omitempty"`
+	RequiresPython string   `json:"-"`
+	Dependencies   []string `json:"-"`
+	UV             string   `json:"-"`
 }
 
 // lookUV is uv.exe from s.LookUV or PATH ("" when none).
@@ -166,7 +168,7 @@ func (s *Store) lookUV() string {
 // ResolveBasaltPython picks the Python for st's Basalt install, first match wins: basaltPython;
 // <top>\.venv\Scripts\python.exe when it exists; the runner environment for the install's
 // requirements (Ready false when it still has to be made): requirements.txt (pip), else
-// pyproject.toml with uv.lock and uv.exe found (uv), else pyproject.toml with a non-empty
+// pyproject.toml with uv.lock and uv.exe found or the uv environment already made (uv), else pyproject.toml with a non-empty
 // dependencies list (pip from it). With none of them the result is PySourceNone (Basalt finds its own Python). An
 // unreadable or invalid file is an error naming it.
 func (s *Store) ResolveBasaltPython(st Settings) (BasaltPy, error) {
@@ -205,14 +207,15 @@ func (s *Store) ResolveBasaltPython(st Settings) (BasaltPy, error) {
 	minor, maxMinor := PythonRange(pp.RequiresPython)
 	lock := filepath.Join(top, "uv.lock")
 	if isFile(lock) {
-		if uv := s.lookUV(); uv != "" {
-			sha, err := UVLockSHA256(lock)
-			if err != nil {
-				return BasaltPy{}, err
-			}
+		// a made uv environment needs no uv.exe to run: it stays in use when uv is gone from PATH
+		sha, err := UVLockSHA256(lock)
+		uv := s.lookUV()
+		if err == nil && (uv != "" || VenvReady(s.BasaltVenvDir(sha), sha)) {
 			r := runner(lock, PyMethodUV, sha, minor)
-			r.MaxMinor, r.UV = maxMinor, uv
+			r.MaxMinor, r.UV, r.RequiresPython = maxMinor, uv, pp.RequiresPython
 			return r, nil
+		} else if err != nil && uv != "" {
+			return BasaltPy{}, err
 		}
 	}
 	if len(pp.Dependencies) == 0 {
@@ -220,7 +223,7 @@ func (s *Store) ResolveBasaltPython(st Settings) (BasaltPy, error) {
 		return BasaltPy{Source: PySourceNone}, nil
 	}
 	r := runner(ppFile, PyMethodPipPyproject, PyprojectSHA256(pp), minor)
-	r.MaxMinor, r.Dependencies = maxMinor, pp.Dependencies
+	r.MaxMinor, r.Dependencies, r.RequiresPython = maxMinor, pp.Dependencies, pp.RequiresPython
 	return r, nil
 }
 

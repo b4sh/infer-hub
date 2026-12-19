@@ -281,8 +281,14 @@ func TestBasaltPythonFromPyproject(t *testing.T) {
 		t.Fatalf("setup check after %+v", c)
 	}
 
-	// uv gone: pip from pyproject.toml, another environment
+	// uv gone: the made uv environment stays in use (it needs no uv to run)
 	found = ""
+	e.app.refreshBasaltPy()
+	if c := e.app.SetupState().Basalt; !c.PythonReady || c.PythonMethod != config.PyMethodUV || c.Python != config.VenvPython(r.EnvDir) {
+		t.Fatalf("uv env without uv %+v", c)
+	}
+	// ... and once it is gone too: pip from pyproject.toml, another environment
+	os.RemoveAll(r.EnvDir)
 	e.app.refreshBasaltPy()
 	if c := e.app.SetupState().Basalt; c.PythonReady || c.PythonMethod != config.PyMethodPipPyproject || c.PythonRequirements != filepath.Join(top, "pyproject.toml") {
 		t.Fatalf("pip-pyproject check %+v", c)
@@ -292,7 +298,7 @@ func TestBasaltPythonFromPyproject(t *testing.T) {
 	}
 	waitFor(t, "prepare", func() bool { p := e.app.BasaltPythonState(context.Background()).Prepare; return p != nil && !p.Running })
 	ps := e.app.BasaltPythonState(context.Background())
-	if !ps.Ready || ps.Prepare.Error != "" || ps.Method != config.PyMethodPipPyproject || len(ps.Envs) != 2 {
+	if !ps.Ready || ps.Prepare.Error != "" || ps.Method != config.PyMethodPipPyproject || len(ps.Envs) != 1 {
 		t.Fatalf("after pip prepare %+v", ps)
 	}
 	if pb, _ := os.ReadFile(pipLog); !strings.Contains(string(pb), pyenv.PyprojectRequirements) {

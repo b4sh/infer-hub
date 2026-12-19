@@ -142,6 +142,17 @@ func TestResolveBasaltPythonMethods(t *testing.T) {
 		t.Fatalf("uv env not ready: %+v", r2)
 	}
 
+	if r.RequiresPython != ">=3.12" {
+		t.Fatalf("requires-python: %+v", r)
+	}
+	// uv gone from PATH: the made uv environment stays in use (it needs no uv to run)
+	uv = ""
+	if r2, err := s.ResolveBasaltPython(Settings{BasaltExe: exe}); err != nil || r2.Method != PyMethodUV || !r2.Ready ||
+		r2.EnvDir != r.EnvDir || r2.UV != "" {
+		t.Fatalf("ready uv env without uv: %+v %v", r2, err)
+	}
+	os.RemoveAll(r.EnvDir)
+
 	// uv absent → pip-pyproject
 	uv = ""
 	p, err := s.ResolveBasaltPython(Settings{BasaltExe: exe})

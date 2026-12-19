@@ -116,6 +116,46 @@ func TestFinder(t *testing.T) {
 	}
 }
 
+// Stage 37 review: requires-python is checked on the full version; a candidate it excludes (patch
+// bound, !=) gives way to the next one of the launcher, then python.exe.
+func TestFinderRequiresPython(t *testing.T) {
+	f := newFx(t)
+	ctx := context.Background()
+	missing := filepath.Join(f.dir, "missing.exe")
+	p314, _ := fakepy.Install(filepath.Join(f.dir, "P314", "python.exe"))
+	p312, _ := fakepy.Install(filepath.Join(f.dir, "P312", "python.exe"))
+	os.WriteFile(filepath.Join(f.dir, "P314", "version.txt"), []byte("3.14.2"), 0o644)
+	os.WriteFile(filepath.Join(f.dir, "P312", "version.txt"), []byte("3.12.1"), 0o644)
+	list := `FAKE_PY_LIST= -V:3.14 *  ` + p314 + `\n -V:3.12    ` + p312
+	// != 3.14.*: the 3.14 default gives way to 3.12
+	b, err := Finder{Env: f.env(list), PyLaunch: f.py, Python: missing, MinMinor: 12, RequiresPython: ">=3.12,!=3.14.*"}.Find(ctx)
+	if err != nil || b.Path != p312 || b.Version != "3.12.1" {
+		t.Fatalf("!=: %+v %v", b, err)
+	}
+	// a patch bound 3.12.1 does not meet; with 3.14 excluded too nothing is left
+	_, err = Finder{Env: f.env(list), PyLaunch: f.py, Python: missing, MinMinor: 12, RequiresPython: ">=3.12.4,<3.14"}.Find(ctx)
+	if !errors.Is(err, ErrNoPython) || !strings.Contains(err.Error(), `(requires-python ">=3.12.4,<3.14")`) {
+		t.Fatalf("patch bound: %v", err)
+	}
+	// ... python.exe on PATH (3.13.1) is the fallback
+	b, err = Finder{Env: f.env(list), PyLaunch: f.py, Python: f.python, MinMinor: 12, RequiresPython: ">=3.12.4,<3.14"}.Find(ctx)
+	if err != nil || b.From != "PATH" || b.Version != "3.13.1" {
+		t.Fatalf("PATH fallback: %+v %v", b, err)
+	}
+}
+
+func TestParsePyCandidates(t *testing.T) {
+	out := " -V:3.12          C:\\A\\python.exe\n -V:3.14          C:\\B\\python.exe\n -V:3.12 *        C:\\C\\python.exe\n -V:3.9  C:\\D\\python.exe\n"
+	c := ParsePyCandidates(out, 10, 0)
+	var got []string
+	for _, x := range c {
+		got = append(got, x.Path)
+	}
+	if strings.Join(got, ",") != `C:\B\python.exe,C:\C\python.exe,C:\A\python.exe` {
+		t.Fatalf("%v", got)
+	}
+}
+
 // Stage 37.3: the minimum on recorded launcher outputs.
 func TestParsePyListMinimum(t *testing.T) {
 	out := " -V:3.13 *        C:\\P313\\python.exe\n -V:3.11          C:\\P311\\python.exe\n"
@@ -634,6 +674,27 @@ func TestRequestFor(t *testing.T) {
 	r := RequestFor(py)
 	if r.Dir != py.EnvDir || r.Requirements != py.Requirements || r.SHA256 != "ab" || r.Method != config.PyMethodUV ||
 		r.MinMinor != 12 || len(r.Dependencies) != 1 || r.UV != py.UV {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// Stage 37 review: a uv environment to make with no uv.exe fails with a clear text, nothing left.
+func TestMakeUVWithoutUV(t *testing.T) {
+	f := newFx(t)
+	dir := filepath.Join(t.TempDir(), "basalt-venv", "0123456789ab")
+	m := &Maker{Finder: Finder{Env: f.env(), PyLaunch: f.py}, Env: f.env()}
+	err := m.Make(context.Background(), Request{Dir: dir, Requirements: filepath.Join(f.dir, "uv.lock"), SHA256: "ab", Method: config.PyMethodUV}, nil)
+	if err == nil || !strings.Contains(err.Error(), "uv.exe is not on PATH") {
+		t.Fatalf("%v", err)
+	}
+	if _, err := os.Stat(dir + config.VenvTmpSuffix); !os.IsNotExist(err) {
+		t.Fatal(".tmp left")
+	}
+}
+
+func TestRequestForRequiresPython(t *testing.T) {
+	r := RequestFor(config.BasaltPy{RequiresPython: ">=3.12.4", MinMinor: 12, Method: config.PyMethodUV, UV: "uv.exe"})
+	if r.RequiresPython != ">=3.12.4" || r.MinMinor != 12 || r.UV != "uv.exe" {
 		t.Fatalf("%+v", r)
 	}
 }

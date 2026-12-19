@@ -73,6 +73,105 @@ func PythonRangeError(requiresPython string) error {
 	return nil
 }
 
+var pySpecRE = regexp.MustCompile(`^(===|~=|==|!=|>=|<=|>|<)\s*(\d+(?:\.\d+)*)(\.\*)?$`)
+
+// PythonAllows tells whether a Python version ("3.12.1", also "3.14.0rc1": only its release
+// numbers count) satisfies requiresPython (§3.5): every clause >=, >, <, <=, ==, !=, ~= and ===
+// (also == / != X.Y.*) is checked on the release numbers; clauses it cannot read are ignored.
+func PythonAllows(requiresPython, version string) bool {
+	v := releaseOf(version)
+	if v == nil {
+		return false
+	}
+	for _, c := range strings.Split(requiresPython, ",") {
+		m := pySpecRE.FindStringSubmatch(strings.TrimSpace(c))
+		if m == nil {
+			continue
+		}
+		spec := releaseOf(m[2])
+		wild := m[3] != ""
+		cmp := cmpRelease(v, spec)
+		ok := true
+		switch m[1] {
+		case ">=":
+			ok = cmp >= 0
+		case ">":
+			ok = cmp > 0
+		case "<=":
+			ok = cmp <= 0
+		case "<":
+			ok = cmp < 0
+		case "==", "===":
+			ok = (wild && hasPrefix(v, spec)) || (!wild && cmp == 0)
+		case "!=":
+			ok = !((wild && hasPrefix(v, spec)) || (!wild && cmp == 0))
+		case "~=":
+			ok = len(spec) >= 2 && cmp >= 0 && hasPrefix(v, spec[:len(spec)-1])
+		}
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// releaseOf is the leading release numbers of a version ("3.14.0rc1" → [3 14 0]), nil when none.
+func releaseOf(s string) []int {
+	var out []int
+	for _, p := range strings.Split(s, ".") {
+		end := 0
+		for end < len(p) && p[end] >= '0' && p[end] <= '9' {
+			end++
+		}
+		if end == 0 {
+			break
+		}
+		n, err := strconv.Atoi(p[:end])
+		if err != nil {
+			return nil
+		}
+		out = append(out, n)
+		if end < len(p) {
+			break
+		}
+	}
+	return out
+}
+
+// cmpRelease compares release numbers, missing ones being 0.
+func cmpRelease(a, b []int) int {
+	for i := 0; i < max(len(a), len(b)); i++ {
+		x, y := 0, 0
+		if i < len(a) {
+			x = a[i]
+		}
+		if i < len(b) {
+			y = b[i]
+		}
+		if x != y {
+			if x < y {
+				return -1
+			}
+			return 1
+		}
+	}
+	return 0
+}
+
+// hasPrefix tells whether v starts with the release numbers p (missing ones in v being 0).
+func hasPrefix(v, p []int) bool {
+	for i, n := range p {
+		x := 0
+		if i < len(v) {
+			x = v[i]
+		}
+		if x != n {
+			return false
+		}
+	}
+	return true
+}
+
 // ReadPyproject reads path with a TOML-subset reader (§3.5): tables, array tables, dotted and
 // quoted keys, basic / literal / multi-line strings, arrays (also multi-line, with comments and a
 // trailing comma), inline tables and bare scalars; only project.dependencies (array of strings)
@@ -141,6 +240,12 @@ func ParsePyproject(b []byte) (Pyproject, error) {
 			deps, ok := v.strings()
 			if !ok {
 				return Pyproject{}, fmt.Errorf("line %d: project.dependencies must be an array of strings", line)
+			}
+			for _, d := range deps {
+				// each entry becomes one line of a pip requirements file: no pip options, no extra lines
+				if strings.ContainsAny(d, "\r\n") || strings.HasPrefix(strings.TrimSpace(d), "-") {
+					return Pyproject{}, fmt.Errorf("line %d: project.dependencies entry %q is not a requirement", line, d)
+				}
 			}
 			out.Dependencies = deps
 		case "project.requires-python":
