@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -197,6 +198,9 @@ func (s *Store) ResolveBasaltPython(st Settings) (BasaltPy, error) {
 		return BasaltPy{Source: PySourceNone}, nil
 	} else if err != nil {
 		return BasaltPy{}, err
+	}
+	if err := PythonRangeError(pp.RequiresPython); err != nil {
+		return BasaltPy{}, fmt.Errorf("%s: %w", ppFile, err)
 	}
 	minor, maxMinor := PythonRange(pp.RequiresPython)
 	lock := filepath.Join(top, "uv.lock")

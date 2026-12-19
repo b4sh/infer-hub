@@ -199,6 +199,14 @@ func TestResolveBasaltPythonMethods(t *testing.T) {
 		!strings.Contains(err.Error(), "project.dependencies must be an array of strings") {
 		t.Fatalf("invalid: %v", err)
 	}
+	// a requires-python no Python satisfies → error naming the file, also with uv.lock and uv
+	os.WriteFile(filepath.Join(BasaltTop(exe3), "pyproject.toml"), []byte("[project]\nrequires-python = \">=3.13,<3.13\"\ndependencies = [\"a==1\"]\n"), 0o644)
+	os.WriteFile(filepath.Join(BasaltTop(exe3), "uv.lock"), []byte("version = 1\n"), 0o644)
+	if _, err := s.ResolveBasaltPython(Settings{BasaltExe: exe3}); err == nil || !strings.Contains(err.Error(), "pyproject.toml") ||
+		!strings.Contains(err.Error(), "allows no Python 3.10 or newer") {
+		t.Fatalf("empty range: %v", err)
+	}
+	os.Remove(filepath.Join(BasaltTop(exe3), "uv.lock"))
 	os.Remove(filepath.Join(BasaltTop(exe3), "pyproject.toml"))
 	os.Mkdir(filepath.Join(BasaltTop(exe3), "pyproject.toml"), 0o755) // a folder: unreadable
 	if _, err := s.ResolveBasaltPython(Settings{BasaltExe: exe3}); err == nil {

@@ -1144,3 +1144,13 @@ test("pythonMethod names the requirements file and installer (Stage 37.6)", () =
   assert.equal(L.pythonMethod(""), "requirements.txt · pip")
   assert.equal(L.pythonMethod(undefined), "requirements.txt · pip")
 })
+
+test("pythonRequirementsTitle names the runner environment's file (Stage 37.6)", () => {
+  assert.equal(
+    L.pythonRequirementsTitle({ pythonSource: "runner", pythonRequirements: "C:\\b\\uv.lock" }),
+    "Python environment made from C:\\b\\uv.lock",
+  )
+  assert.equal(L.pythonRequirementsTitle({ pythonSource: "install", pythonRequirements: "x" }), "")
+  assert.equal(L.pythonRequirementsTitle({ pythonSource: "runner" }), "")
+  assert.equal(L.pythonRequirementsTitle(undefined), "")
+})
