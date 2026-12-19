@@ -243,7 +243,7 @@ func ParsePyproject(b []byte) (Pyproject, error) {
 			}
 			for _, d := range deps {
 				// each entry becomes one line of a pip requirements file: no pip options, no extra lines
-				if strings.ContainsAny(d, "\r\n") || strings.HasPrefix(strings.TrimSpace(d), "-") {
+				if !pipSafeRequirement(d) {
 					return Pyproject{}, fmt.Errorf("line %d: project.dependencies entry %q is not a requirement", line, d)
 				}
 			}
@@ -255,6 +255,19 @@ func ParsePyproject(b []byte) (Pyproject, error) {
 			out.RequiresPython = v.s
 		}
 	}
+}
+
+// pipOptionRE is a pip option after a requirement on a requirements-file line ("x --hash=…").
+var pipOptionRE = regexp.MustCompile(`\s-`)
+
+// pipSafeRequirement tells whether d, written as one line of a pip requirements file, means to
+// pip what it means as a PEP 508 string: none of the pip syntax PEP 508 never uses — no line
+// break, no leading option, no option after the requirement, no ${VAR} expansion, no trailing
+// backslash joining the next line.
+func pipSafeRequirement(d string) bool {
+	t := strings.TrimSpace(d)
+	return !strings.ContainsAny(d, "\r\n") && !strings.HasPrefix(t, "-") && !pipOptionRE.MatchString(t) &&
+		!strings.Contains(d, "${") && !strings.HasSuffix(t, `\`)
 }
 
 type tomlKind int

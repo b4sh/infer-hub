@@ -107,6 +107,10 @@ func TestParsePyprojectErrors(t *testing.T) {
 		{"[project]\ndependencies = [\"a\\n--index-url https://x\"]\n", "line 2: project.dependencies entry"},
 		{"[project]\ndependencies = [\n \"a\",\n \" --extra-index-url https://x\",\n]\n", "is not a requirement"},
 		{"[project]\ndependencies = [\"-r other.txt\"]\n", "is not a requirement"},
+		{"[project]\ndependencies = [\"foo==1 --config-settings=x=y\"]\n", "is not a requirement"},
+		{"[project]\ndependencies = [\"foo==1\\t--hash=sha256:00\"]\n", "is not a requirement"},
+		{"[project]\ndependencies = [\"pkg @ file:///${USERPROFILE}/x.whl\"]\n", "is not a requirement"},
+		{"[project]\ndependencies = [\"foo \\\\\", \"bar\"]\n", "is not a requirement"},
 	} {
 		_, err := ParsePyproject([]byte(c.in))
 		if err == nil || !strings.Contains(err.Error(), c.want) {
@@ -129,6 +133,21 @@ func TestPythonAllows(t *testing.T) {
 		{">=3.12", "nonsense", false}} {
 		if got := PythonAllows(c.spec, c.v); got != c.ok {
 			t.Errorf("%q %q: %v", c.spec, c.v, got)
+		}
+	}
+}
+
+// PEP 508 forms (extras, markers, direct URLs) stay valid pip requirement lines.
+func TestPipSafeRequirementAcceptsPEP508(t *testing.T) {
+	for _, d := range []string{
+		"numpy==2.5.3",
+		"uvicorn[standard]>=0.30,<1",
+		`pywin32>=306; sys_platform == "win32" and python_version >= "3.12"`,
+		"pkg @ https://example.com/pkg-1.0-py3-none-any.whl#sha256=00",
+		"my-package ~= 1.2",
+	} {
+		if !pipSafeRequirement(d) {
+			t.Errorf("%q rejected", d)
 		}
 	}
 }
