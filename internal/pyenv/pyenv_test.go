@@ -34,7 +34,7 @@ func TestParsePyList(t *testing.T) {
 		{" -V:3.13 *        C:\\a\\python.exe\n -V:2.7  C:\\p27\\python.exe\n -V:Astral/CPython3.14 C:\\u\\python.exe\n", `C:\a\python.exe`, 13, true},
 		{"No installed Pythons found!\n", "", -1, false},
 	} {
-		path, minor, ok := ParsePyList(c.out, MinMinor)
+		path, minor, ok := ParsePyList(c.out, MinMinor, 0)
 		if path != c.path || minor != c.minor || ok != c.ok {
 			t.Errorf("%q: %q %d %v", c.out, path, minor, ok)
 		}
@@ -47,7 +47,7 @@ func TestParseVersion(t *testing.T) {
 		ok     bool
 	}{{"Python 3.13.14\r\n", "3.13.14", true}, {"Python 3.10.0", "3.10.0", true}, {"Python 3.9.19", "3.9.19", false},
 		{"Python was not found; run without arguments to install from the Microsoft Store", "", false}, {"", "", false}} {
-		if v, ok := ParseVersion(c.out, MinMinor); v != c.v || ok != c.ok {
+		if v, ok := ParseVersion(c.out, MinMinor, 0); v != c.v || ok != c.ok {
 			t.Errorf("%q: %q %v", c.out, v, ok)
 		}
 	}
@@ -119,17 +119,37 @@ func TestFinder(t *testing.T) {
 // Stage 37.3: the minimum on recorded launcher outputs.
 func TestParsePyListMinimum(t *testing.T) {
 	out := " -V:3.13 *        C:\\P313\\python.exe\n -V:3.11          C:\\P311\\python.exe\n"
-	if p, n, ok := ParsePyList(out, 12); !ok || n != 13 || p != `C:\P313\python.exe` {
+	if p, n, ok := ParsePyList(out, 12, 0); !ok || n != 13 || p != `C:\P313\python.exe` {
 		t.Errorf("%q %d %v", p, n, ok)
 	}
-	if _, _, ok := ParsePyList(" -V:3.11 *  C:\\P311\\python.exe\n", 12); ok {
+	if _, _, ok := ParsePyList(" -V:3.11 *  C:\\P311\\python.exe\n", 12, 0); ok {
 		t.Error("3.11 accepted with minimum 12")
 	}
-	if _, ok := ParseVersion("Python 3.11.9", 12); ok {
+	if _, ok := ParseVersion("Python 3.11.9", 12, 0); ok {
 		t.Error("3.11.9 accepted with minimum 12")
 	}
-	if v, ok := ParseVersion("Python 3.12.0", 12); !ok || v != "3.12.0" {
+	if v, ok := ParseVersion("Python 3.12.0", 12, 0); !ok || v != "3.12.0" {
 		t.Errorf("%q %v", v, ok)
+	}
+	// an upper bound (exclusive): the newest allowed one, not the newest installed
+	out = " -V:3.14 *        C:\\P314\\python.exe\n -V:3.13          C:\\P313\\python.exe\n -V:3.11          C:\\P311\\python.exe\n"
+	if p, n, ok := ParsePyList(out, 12, 14); !ok || n != 13 || p != `C:\P313\python.exe` {
+		t.Errorf("upper bound: %q %d %v", p, n, ok)
+	}
+	if _, _, ok := ParsePyList(out, 12, 13); ok {
+		t.Error("3.12 only accepted something")
+	}
+	if _, ok := ParseVersion("Python 3.14.0", 12, 14); ok {
+		t.Error("3.14.0 accepted below 3.14")
+	}
+	for _, c := range []struct {
+		e    NoPythonError
+		want string
+	}{{NoPythonError{Minor: 12}, "Python 3.12 or newer"}, {NoPythonError{Minor: 12, MaxMinor: 14}, "Python 3.12 to 3.13"},
+		{NoPythonError{Minor: 12, MaxMinor: 13}, "needs Python 3.12 to make"}} {
+		if !strings.Contains(c.e.Error(), c.want) {
+			t.Errorf("%+v: %q", c.e, c.e.Error())
+		}
 	}
 }
 

@@ -142,9 +142,10 @@ type BasaltPy struct {
 	Requirements string `json:"requirements,omitempty"`
 	SHA256       string `json:"sha256,omitempty"`
 	Method       string `json:"method,omitempty"` // PyMethod*
-	// What making it needs: the lowest Python 3 minor, pyproject.toml's dependencies (pip-pyproject)
-	// and uv.exe (uv).
+	// What making it needs: the Python 3 minor range (max exclusive, 0 = none), pyproject.toml's
+	// dependencies (pip-pyproject) and uv.exe (uv).
 	MinMinor     int      `json:"minMinor,omitempty"`
+	MaxMinor     int      `json:"maxMinor,omitempty"`
 	Dependencies []string `json:"-"`
 	UV           string   `json:"-"`
 }
@@ -164,8 +165,8 @@ func (s *Store) lookUV() string {
 // ResolveBasaltPython picks the Python for st's Basalt install, first match wins: basaltPython;
 // <top>\.venv\Scripts\python.exe when it exists; the runner environment for the install's
 // requirements (Ready false when it still has to be made): requirements.txt (pip), else
-// pyproject.toml with uv.lock and uv.exe found (uv), else pyproject.toml (pip from its
-// dependencies). With none of them the result is PySourceNone (Basalt finds its own Python). An
+// pyproject.toml with uv.lock and uv.exe found (uv), else pyproject.toml with a non-empty
+// dependencies list (pip from it). With none of them the result is PySourceNone (Basalt finds its own Python). An
 // unreadable or invalid file is an error naming it.
 func (s *Store) ResolveBasaltPython(st Settings) (BasaltPy, error) {
 	if st.BasaltPython != "" {
@@ -197,7 +198,7 @@ func (s *Store) ResolveBasaltPython(st Settings) (BasaltPy, error) {
 	} else if err != nil {
 		return BasaltPy{}, err
 	}
-	_, minor := MinPython(pp.RequiresPython)
+	minor, maxMinor := PythonRange(pp.RequiresPython)
 	lock := filepath.Join(top, "uv.lock")
 	if isFile(lock) {
 		if uv := s.lookUV(); uv != "" {
@@ -206,12 +207,16 @@ func (s *Store) ResolveBasaltPython(st Settings) (BasaltPy, error) {
 				return BasaltPy{}, err
 			}
 			r := runner(lock, PyMethodUV, sha, minor)
-			r.UV = uv
+			r.MaxMinor, r.UV = maxMinor, uv
 			return r, nil
 		}
 	}
+	if len(pp.Dependencies) == 0 {
+		// nothing for pip to install: an empty environment would only hide the missing packages
+		return BasaltPy{Source: PySourceNone}, nil
+	}
 	r := runner(ppFile, PyMethodPipPyproject, PyprojectSHA256(pp), minor)
-	r.Dependencies = pp.Dependencies
+	r.MaxMinor, r.Dependencies = maxMinor, pp.Dependencies
 	return r, nil
 }
 

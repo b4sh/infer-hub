@@ -164,6 +164,26 @@ func TestResolveBasaltPythonMethods(t *testing.T) {
 		t.Fatalf("CRLF pyproject: %+v", p2)
 	}
 
+	// no dependencies (none listed, dynamic, no [project]) and no usable uv.lock → no runner environment
+	for _, body := range []string{"[project]\ndependencies = []\n", "[project]\ndynamic = [\"dependencies\"]\n", "[tool.x]\na = 1\n"} {
+		exe4 := fakeInstall(t, "")
+		os.WriteFile(filepath.Join(BasaltTop(exe4), "pyproject.toml"), []byte(body), 0o644)
+		if p4, err := s.ResolveBasaltPython(Settings{BasaltExe: exe4}); err != nil || p4.Source != PySourceNone || p4.Path != "" {
+			t.Fatalf("%q: %+v %v", body, p4, err)
+		}
+		// with uv.lock and uv, uv decides
+		os.WriteFile(filepath.Join(BasaltTop(exe4), "uv.lock"), []byte("version = 1\n"), 0o644)
+		if p4, err := s.ResolveBasaltPython(Settings{BasaltExe: exe4}); err != nil || p4.Method != PyMethodUV {
+			t.Fatalf("%q with uv.lock: %+v %v", body, p4, err)
+		}
+	}
+	// an upper bound reaches BasaltPy
+	exe5 := fakeInstall(t, "")
+	os.WriteFile(filepath.Join(BasaltTop(exe5), "pyproject.toml"), []byte("[project]\nrequires-python = \">=3.12,<3.14\"\ndependencies = [\"a==1\"]\n"), 0o644)
+	if p5, _ := s.ResolveBasaltPython(Settings{BasaltExe: exe5}); p5.MinMinor != 12 || p5.MaxMinor != 14 {
+		t.Fatalf("range: %+v", p5)
+	}
+
 	// requirements.txt wins over pyproject.toml
 	os.WriteFile(filepath.Join(top, "requirements.txt"), []byte("jinja2==3.1.6\n"), 0o644)
 	q, err := s.ResolveBasaltPython(Settings{BasaltExe: exe})
