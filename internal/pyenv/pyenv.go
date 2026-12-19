@@ -66,11 +66,22 @@ func rename(ctx context.Context, from, to string, limit time.Duration) error {
 // ErrNoPython matches (errors.Is) the start failure when no base interpreter is found.
 var ErrNoPython = errors.New("no base Python")
 
-// NoPythonError is that failure; its text names the minimum version.
-type NoPythonError struct{ Minor int }
+// NoPythonError is that failure; its text names the allowed versions (MaxMinor exclusive, 0 = none).
+type NoPythonError struct{ Minor, MaxMinor int }
 
 func (e NoPythonError) Error() string {
-	return fmt.Sprintf("Basalt needs Python 3.%d or newer to make its environment; install it from python.org or set basaltPython in Settings", e.Minor)
+	want := fmt.Sprintf("Python 3.%d or newer", e.Minor)
+	if e.MaxMinor-1 == e.Minor {
+		want = fmt.Sprintf("Python 3.%d", e.Minor)
+	} else if e.MaxMinor > e.Minor {
+		want = fmt.Sprintf("Python 3.%d to 3.%d", e.Minor, e.MaxMinor-1)
+	}
+	return fmt.Sprintf("Basalt needs %s to make its environment; install it from python.org or set basaltPython in Settings", want)
+}
+
+// inRange tells whether 3.n is within [minMinor, maxMinor) (maxMinor 0 = no upper limit).
+func inRange(n, minMinor, maxMinor int) bool {
+	return n >= minMinor && (maxMinor <= 0 || n < maxMinor)
 }
 
 func (e NoPythonError) Is(target error) bool { return target == ErrNoPython }
@@ -85,9 +96,9 @@ type Base struct {
 // py -0p lines: " -V:3.13 *        C:\…\python.exe" (new launcher), " -3.13-64 *  C:\…" (old).
 var pyListRE = regexp.MustCompile(`^\s*-(?:V:)?3\.(\d+)(?:-(?:32|64|arm64))?\s+(\*\s+)?(\S.*?)\s*$`)
 
-// ParsePyList picks the newest 3.x (x >= minMinor) from `py -0p` output; the default (*) wins
-// between equal versions.
-func ParsePyList(out string, minMinor int) (path string, minor int, ok bool) {
+// ParsePyList picks the newest 3.x (minMinor <= x < maxMinor, maxMinor 0 = no limit) from
+// `py -0p` output; the default (*) wins between equal versions.
+func ParsePyList(out string, minMinor, maxMinor int) (path string, minor int, ok bool) {
 	best, bestDef := -1, false
 	for _, l := range strings.Split(out, "\n") {
 		m := pyListRE.FindStringSubmatch(strings.TrimRight(l, "\r"))
@@ -96,7 +107,7 @@ func ParsePyList(out string, minMinor int) (path string, minor int, ok bool) {
 		}
 		n, _ := strconv.Atoi(m[1])
 		def := m[2] != ""
-		if n < minMinor || n < best || (n == best && (bestDef || !def)) {
+		if !inRange(n, minMinor, maxMinor) || n < best || (n == best && (bestDef || !def)) {
 			continue
 		}
 		best, bestDef, path = n, def, m[3]
@@ -106,14 +117,15 @@ func ParsePyList(out string, minMinor int) (path string, minor int, ok bool) {
 
 var versionRE = regexp.MustCompile(`^Python (3)\.(\d+)(\.\d+)?\S*`)
 
-// ParseVersion reads `python --version` ("Python 3.13.14"): the version and whether it is >= 3.minMinor.
-func ParseVersion(out string, minMinor int) (version string, ok bool) {
+// ParseVersion reads `python --version` ("Python 3.13.14"): the version and whether its minor is
+// within [minMinor, maxMinor) (maxMinor 0 = no limit).
+func ParseVersion(out string, minMinor, maxMinor int) (version string, ok bool) {
 	m := versionRE.FindStringSubmatch(strings.TrimSpace(out))
 	if m == nil {
 		return "", false
 	}
 	n, _ := strconv.Atoi(m[2])
-	return strings.TrimPrefix(m[0], "Python "), n >= minMinor
+	return strings.TrimPrefix(m[0], "Python "), inRange(n, minMinor, maxMinor)
 }
 
 // Finder looks for the base interpreter.
@@ -122,6 +134,7 @@ type Finder struct {
 	PyLaunch string   // "" = "py" from PATH
 	Python   string   // "" = "python.exe" from PATH
 	MinMinor int      // lowest 3.x accepted; 0 = MinMinor
+	MaxMinor int      // first 3.x no longer accepted; 0 = no limit
 }
 
 func (f Finder) output(ctx context.Context, name string, args ...string) (string, error) {
@@ -133,8 +146,8 @@ func (f Finder) output(ctx context.Context, name string, args ...string) (string
 	return string(out), err
 }
 
-// Find returns the newest 3.x >= 3.MinMinor from the py launcher, else python.exe on PATH; a
-// NoPythonError when neither qualifies.
+// Find returns the newest 3.x in [3.MinMinor, 3.MaxMinor) from the py launcher, else python.exe
+// on PATH; a NoPythonError when neither qualifies.
 func (f Finder) Find(ctx context.Context) (Base, error) {
 	minMinor := f.MinMinor
 	if minMinor <= 0 {
@@ -146,9 +159,9 @@ func (f Finder) Find(ctx context.Context) (Base, error) {
 	}
 	if py != "" {
 		if out, err := f.output(ctx, py, "-0p"); err == nil {
-			if path, _, ok := ParsePyList(out, minMinor); ok {
+			if path, _, ok := ParsePyList(out, minMinor, f.MaxMinor); ok {
 				if v, err := f.output(ctx, path, "--version"); err == nil {
-					if ver, ok := ParseVersion(v, minMinor); ok {
+					if ver, ok := ParseVersion(v, minMinor, f.MaxMinor); ok {
 						return Base{Path: path, Version: ver, From: "py"}, nil
 					}
 				}
@@ -161,12 +174,12 @@ func (f Finder) Find(ctx context.Context) (Base, error) {
 	}
 	if python != "" {
 		if v, err := f.output(ctx, python, "--version"); err == nil {
-			if ver, ok := ParseVersion(v, minMinor); ok {
+			if ver, ok := ParseVersion(v, minMinor, f.MaxMinor); ok {
 				return Base{Path: python, Version: ver, From: "PATH"}, nil
 			}
 		}
 	}
-	return Base{}, NoPythonError{Minor: minMinor}
+	return Base{}, NoPythonError{Minor: minMinor, MaxMinor: f.MaxMinor}
 }
 
 // Request is one environment to make.
@@ -176,6 +189,7 @@ type Request struct {
 	SHA256       string   // of the input (config.RequirementsSHA256 / PyprojectSHA256 / UVLockSHA256)
 	Method       string   // config.PyMethod*; "" = pip-requirements
 	MinMinor     int      // lowest Python 3 minor; 0 = MinMinor
+	MaxMinor     int      // first Python 3 minor no longer allowed; 0 = no limit
 	Dependencies []string // pip-pyproject: the packages to install
 	UV           string   // uv: uv.exe
 }
@@ -183,7 +197,7 @@ type Request struct {
 // RequestFor is the Request that makes py's runner environment.
 func RequestFor(py config.BasaltPy) Request {
 	return Request{Dir: py.EnvDir, Requirements: py.Requirements, SHA256: py.SHA256, Method: py.Method,
-		MinMinor: py.MinMinor, Dependencies: py.Dependencies, UV: py.UV}
+		MinMinor: py.MinMinor, MaxMinor: py.MaxMinor, Dependencies: py.Dependencies, UV: py.UV}
 }
 
 // PyprojectRequirements is the file pip installs for a pip-pyproject environment, in its .tmp folder.
@@ -276,6 +290,9 @@ func (m *Maker) make(ctx context.Context, req Request, log func(string)) error {
 	finder := m.Finder
 	if req.MinMinor > 0 {
 		finder.MinMinor = req.MinMinor
+	}
+	if req.MaxMinor > 0 {
+		finder.MaxMinor = req.MaxMinor
 	}
 	base, err := finder.Find(ctx)
 	if err != nil {

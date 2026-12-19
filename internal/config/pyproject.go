@@ -19,18 +19,51 @@ type Pyproject struct {
 // DefaultMinPythonMinor is the lowest Python 3 minor version when requires-python says nothing usable.
 const DefaultMinPythonMinor = 10
 
-var minPythonRE = regexp.MustCompile(`^>=\s*(\d+)\.(\d+)(?:\.\d+)?$`)
+var pyClauseRE = regexp.MustCompile(`^(>=|<=|~=|==|>|<)\s*(\d+)(?:\.(\d+))?(?:\.(\d+))?(\.\*)?$`)
 
-// MinPython is the lowest Python a requires-python value allows (§3.5): its ">=X.Y[.Z]" clause;
-// other clauses are ignored; none, unparsable or not Python 3 → 3.10.
-func MinPython(requiresPython string) (major, minor int) {
-	for _, c := range strings.Split(requiresPython, ",") {
-		if m := minPythonRE.FindStringSubmatch(strings.TrimSpace(c)); m != nil && m[1] == "3" {
-			n, _ := strconv.Atoi(m[2])
-			return 3, n
+// PythonRange is the Python 3 minor versions a requires-python value allows (§3.5): min, and
+// max exclusive (0 = no upper limit). Clauses >=, >, <, <=, ~= and == (also X.Y.*) on 3.x narrow
+// the range; <4 and other clauses are ignored. No usable lower clause → min 3.10.
+func PythonRange(requiresPython string) (minMinor, maxMinor int) {
+	lo, hi := -1, 0
+	setLo := func(n int) { lo = max(lo, n) }
+	setHi := func(n int) {
+		if hi == 0 || n < hi {
+			hi = n
 		}
 	}
-	return 3, DefaultMinPythonMinor
+	for _, c := range strings.Split(requiresPython, ",") {
+		m := pyClauseRE.FindStringSubmatch(strings.TrimSpace(c))
+		if m == nil || m[2] != "3" || m[3] == "" {
+			continue
+		}
+		y, _ := strconv.Atoi(m[3])
+		patch := m[4] != "" && m[4] != "0"
+		switch m[1] {
+		case ">=", ">":
+			setLo(y)
+		case "<":
+			if patch {
+				setHi(y + 1)
+			} else {
+				setHi(y)
+			}
+		case "<=":
+			setHi(y + 1)
+		case "~=":
+			setLo(y)
+			if m[4] != "" {
+				setHi(y + 1)
+			}
+		case "==":
+			setLo(y)
+			setHi(y + 1)
+		}
+	}
+	if lo < 0 {
+		lo = DefaultMinPythonMinor
+	}
+	return lo, hi
 }
 
 // ReadPyproject reads path with a TOML-subset reader (§3.5): tables, array tables, dotted and
