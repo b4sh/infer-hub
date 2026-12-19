@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -20,7 +21,14 @@ const (
 	PySourceSetting = "setting" // basaltPython
 	PySourceInstall = "install" // <basalt top>\.venv
 	PySourceRunner  = "runner"  // <config>\basalt-venv\<req-hash>
-	PySourceNone    = ""        // no --python (no requirements.txt to make an environment from)
+	PySourceNone    = ""        // no --python (no requirements to make an environment from)
+)
+
+// How a runner environment is made (§3.5).
+const (
+	PyMethodPipRequirements = "pip-requirements" // pip -r <top>\requirements.txt (Basalt up to 0.7.x)
+	PyMethodPipPyproject    = "pip-pyproject"    // pip from pyproject.toml's [project].dependencies
+	PyMethodUV              = "uv"               // uv sync from pyproject.toml + uv.lock
 )
 
 // VenvMarkerName is written last into a runner environment; without it the folder is not ready.
@@ -32,8 +40,9 @@ const VenvTmpSuffix = ".tmp"
 // VenvMarker is basalt-venv.json.
 type VenvMarker struct {
 	RequirementsSHA256 string    `json:"requirements_sha256"`
-	Python             string    `json:"python"`         // the base interpreter it was made from
-	PythonVersion      string    `json:"python_version"` // e.g. "3.13.1"
+	Method             string    `json:"method,omitempty"` // PyMethod*; "" = pip-requirements
+	Python             string    `json:"python"`           // the base interpreter it was made from
+	PythonVersion      string    `json:"python_version"`   // e.g. "3.13.1"
 	Created            time.Time `json:"created"`
 }
 
@@ -43,10 +52,38 @@ func RequirementsSHA256(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return sha256Hex(lf(b)), nil
+}
+
+// PyprojectSHA256 is the hash of a pip-pyproject environment's input (§3.5).
+func PyprojectSHA256(pp Pyproject) string {
+	var b strings.Builder
+	b.WriteString("pyproject\n" + lfString(pp.RequiresPython) + "\n")
+	for _, d := range pp.Dependencies {
+		b.WriteString(lfString(d) + "\n")
+	}
+	return sha256Hex([]byte(b.String()))
+}
+
+// UVLockSHA256 is the hash of a uv environment's input: "uv.lock\n" + the file, LF-normalised.
+func UVLockSHA256(path string) (string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	return sha256Hex(append([]byte("uv.lock\n"), lf(b)...)), nil
+}
+
+func lf(b []byte) []byte {
 	b = bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
-	b = bytes.ReplaceAll(b, []byte("\r"), []byte("\n"))
+	return bytes.ReplaceAll(b, []byte("\r"), []byte("\n"))
+}
+
+func lfString(s string) string { return string(lf([]byte(s))) }
+
+func sha256Hex(b []byte) string {
 	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:]), nil
+	return hex.EncodeToString(sum[:])
 }
 
 // VenvHash is the folder name of an environment: the first 12 hex digits of the full SHA-256.
@@ -98,18 +135,38 @@ func VenvReady(dir, sha string) bool {
 type BasaltPy struct {
 	Path   string `json:"path,omitempty"` // passed as --python ("" = none)
 	Source string `json:"source"`         // PySource*
-	// Runner environments: whether it is made, its folder and the requirements it is for.
+	// Runner environments: whether it is made, its folder, the requirements file it is for
+	// (requirements.txt, pyproject.toml or uv.lock) and how it is made.
 	Ready        bool   `json:"ready"`
 	EnvDir       string `json:"envDir,omitempty"`
 	Requirements string `json:"requirements,omitempty"`
 	SHA256       string `json:"sha256,omitempty"`
+	Method       string `json:"method,omitempty"` // PyMethod*
+	// What making it needs: the lowest Python 3 minor, pyproject.toml's dependencies (pip-pyproject)
+	// and uv.exe (uv).
+	MinMinor     int      `json:"minMinor,omitempty"`
+	Dependencies []string `json:"-"`
+	UV           string   `json:"-"`
+}
+
+// lookUV is uv.exe from s.LookUV or PATH ("" when none).
+func (s *Store) lookUV() string {
+	if s.LookUV != nil {
+		return s.LookUV()
+	}
+	p, err := exec.LookPath("uv.exe")
+	if err != nil {
+		return ""
+	}
+	return p
 }
 
 // ResolveBasaltPython picks the Python for st's Basalt install, first match wins: basaltPython;
 // <top>\.venv\Scripts\python.exe when it exists; the runner environment for the install's
-// requirements.txt (Ready false when it still has to be made). With no requirements.txt the
-// result is PySourceNone (Basalt finds its own Python). An unreadable requirements.txt is an
-// error.
+// requirements (Ready false when it still has to be made): requirements.txt (pip), else
+// pyproject.toml with uv.lock and uv.exe found (uv), else pyproject.toml (pip from its
+// dependencies). With none of them the result is PySourceNone (Basalt finds its own Python). An
+// unreadable or invalid file is an error naming it.
 func (s *Store) ResolveBasaltPython(st Settings) (BasaltPy, error) {
 	if st.BasaltPython != "" {
 		return BasaltPy{Path: st.BasaltPython, Source: PySourceSetting, Ready: true}, nil
@@ -120,16 +177,42 @@ func (s *Store) ResolveBasaltPython(st Settings) (BasaltPy, error) {
 	if def := BasaltDefaultPython(st.BasaltExe); isFile(def) {
 		return BasaltPy{Path: def, Source: PySourceInstall, Ready: true}, nil
 	}
-	req := filepath.Join(BasaltTop(st.BasaltExe), "requirements.txt")
+	top := BasaltTop(st.BasaltExe)
+	runner := func(file, method, sha string, minor int) BasaltPy {
+		dir := s.BasaltVenvDir(sha)
+		return BasaltPy{Path: VenvPython(dir), Source: PySourceRunner, Ready: VenvReady(dir, sha), EnvDir: dir,
+			Requirements: file, SHA256: sha, Method: method, MinMinor: minor}
+	}
+	req := filepath.Join(top, "requirements.txt")
 	sha, err := RequirementsSHA256(req)
+	if err == nil {
+		return runner(req, PyMethodPipRequirements, sha, DefaultMinPythonMinor), nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return BasaltPy{}, err
+	}
+	ppFile := filepath.Join(top, "pyproject.toml")
+	pp, err := ReadPyproject(ppFile)
 	if errors.Is(err, os.ErrNotExist) {
 		return BasaltPy{Source: PySourceNone}, nil
 	} else if err != nil {
 		return BasaltPy{}, err
 	}
-	dir := s.BasaltVenvDir(sha)
-	return BasaltPy{Path: VenvPython(dir), Source: PySourceRunner, Ready: VenvReady(dir, sha), EnvDir: dir,
-		Requirements: req, SHA256: sha}, nil
+	_, minor := MinPython(pp.RequiresPython)
+	lock := filepath.Join(top, "uv.lock")
+	if isFile(lock) {
+		if uv := s.lookUV(); uv != "" {
+			sha, err := UVLockSHA256(lock)
+			if err != nil {
+				return BasaltPy{}, err
+			}
+			r := runner(lock, PyMethodUV, sha, minor)
+			r.UV = uv
+			return r, nil
+		}
+	}
+	r := runner(ppFile, PyMethodPipPyproject, PyprojectSHA256(pp), minor)
+	r.Dependencies = pp.Dependencies
+	return r, nil
 }
 
 // MarshalVenvMarker is the marker's file content.

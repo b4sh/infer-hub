@@ -2,6 +2,7 @@ package pyenv
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -33,7 +34,7 @@ func TestParsePyList(t *testing.T) {
 		{" -V:3.13 *        C:\\a\\python.exe\n -V:2.7  C:\\p27\\python.exe\n -V:Astral/CPython3.14 C:\\u\\python.exe\n", `C:\a\python.exe`, 13, true},
 		{"No installed Pythons found!\n", "", -1, false},
 	} {
-		path, minor, ok := ParsePyList(c.out)
+		path, minor, ok := ParsePyList(c.out, MinMinor)
 		if path != c.path || minor != c.minor || ok != c.ok {
 			t.Errorf("%q: %q %d %v", c.out, path, minor, ok)
 		}
@@ -46,7 +47,7 @@ func TestParseVersion(t *testing.T) {
 		ok     bool
 	}{{"Python 3.13.14\r\n", "3.13.14", true}, {"Python 3.10.0", "3.10.0", true}, {"Python 3.9.19", "3.9.19", false},
 		{"Python was not found; run without arguments to install from the Microsoft Store", "", false}, {"", "", false}} {
-		if v, ok := ParseVersion(c.out); v != c.v || ok != c.ok {
+		if v, ok := ParseVersion(c.out, MinMinor); v != c.v || ok != c.ok {
 			t.Errorf("%q: %q %v", c.out, v, ok)
 		}
 	}
@@ -100,6 +101,35 @@ func TestFinder(t *testing.T) {
 	}
 	if _, err := (Finder{Env: f.env(), PyLaunch: missing, Python: missing}).Find(ctx); !errors.Is(err, ErrNoPython) {
 		t.Fatalf("missing: %v", err)
+	}
+	// Stage 37.3: a minimum from requires-python
+	if _, err := (Finder{Env: f.env("FAKE_PY_VERSION=3.11.9", `FAKE_PY_LIST= -V:3.11 *  `+f.python), PyLaunch: f.py, Python: f.python, MinMinor: 12}).Find(ctx); !errors.Is(err, ErrNoPython) ||
+		err.Error() != "Basalt needs Python 3.12 or newer to make its environment; install it from python.org or set basaltPython in Settings" {
+		t.Fatalf("3.11 with minimum 3.12: %v", err)
+	}
+	b, err = Finder{Env: f.env(), PyLaunch: f.py, Python: missing, MinMinor: 12}.Find(ctx)
+	if err != nil || b.Version != "3.13.1" || b.From != "py" {
+		t.Fatalf("3.13 with minimum 3.12: %+v %v", b, err)
+	}
+	if _, err := (Finder{Env: f.env(), PyLaunch: missing, Python: missing}).Find(ctx); err == nil || !strings.Contains(err.Error(), "Python 3.10 or newer") {
+		t.Fatalf("default minimum text: %v", err)
+	}
+}
+
+// Stage 37.3: the minimum on recorded launcher outputs.
+func TestParsePyListMinimum(t *testing.T) {
+	out := " -V:3.13 *        C:\\P313\\python.exe\n -V:3.11          C:\\P311\\python.exe\n"
+	if p, n, ok := ParsePyList(out, 12); !ok || n != 13 || p != `C:\P313\python.exe` {
+		t.Errorf("%q %d %v", p, n, ok)
+	}
+	if _, _, ok := ParsePyList(" -V:3.11 *  C:\\P311\\python.exe\n", 12); ok {
+		t.Error("3.11 accepted with minimum 12")
+	}
+	if _, ok := ParseVersion("Python 3.11.9", 12); ok {
+		t.Error("3.11.9 accepted with minimum 12")
+	}
+	if v, ok := ParseVersion("Python 3.12.0", 12); !ok || v != "3.12.0" {
+		t.Errorf("%q %v", v, ok)
 	}
 }
 
@@ -373,5 +403,217 @@ func TestMakeWhileListed(t *testing.T) {
 		if err := RemoveAll(r.Dir); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// Stage 37.5: pip-pyproject and uv.
+
+// installTree makes a fake Basalt top with pyproject.toml and uv.lock; snapshot lists its files.
+func installTree(t *testing.T) string {
+	t.Helper()
+	top := filepath.Join(t.TempDir(), "basalt")
+	os.MkdirAll(filepath.Join(top, "bin"), 0o755)
+	os.WriteFile(filepath.Join(top, "bin", "basalt.exe"), []byte("exe"), 0o644)
+	os.WriteFile(filepath.Join(top, "pyproject.toml"), []byte("[project]\ndependencies = [\"numpy==2.5.3\"]\n"), 0o644)
+	os.WriteFile(filepath.Join(top, "uv.lock"), []byte("version = 1\n"), 0o644)
+	return top
+}
+
+func snapshot(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	m := map[string]string{}
+	filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			b, _ := os.ReadFile(p)
+			rel, _ := filepath.Rel(dir, p)
+			m[rel] = string(b)
+		}
+		return nil
+	})
+	return m
+}
+
+func sameTree(t *testing.T, top string, before map[string]string) {
+	t.Helper()
+	after := snapshot(t, top)
+	if len(after) != len(before) {
+		t.Fatalf("install changed: %v", after)
+	}
+	for k, v := range before {
+		if after[k] != v {
+			t.Fatalf("install file %s changed", k)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(top, ".venv")); !os.IsNotExist(err) {
+		t.Fatal(".venv made in the install")
+	}
+}
+
+func (f *fx) uvMaker(t *testing.T, kv ...string) (*Maker, Request, string, string) {
+	t.Helper()
+	top := installTree(t)
+	uv, err := fakepy.Install(filepath.Join(f.dir, "uv", "uv.exe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	uvLog := filepath.Join(f.dir, "uv.log")
+	env := f.env(append([]string{"FAKE_UV_LOG=" + uvLog}, kv...)...)
+	lock := filepath.Join(top, "uv.lock")
+	sha, _ := config.UVLockSHA256(lock)
+	return &Maker{Finder: Finder{Env: env, PyLaunch: f.py, Python: filepath.Join(f.dir, "missing.exe")}, Env: env},
+		Request{Dir: filepath.Join(f.dir, "cfg", "basalt-venv", config.VenvHash(sha)), Requirements: lock, SHA256: sha,
+			Method: config.PyMethodUV, MinMinor: 12, UV: uv}, top, uvLog
+}
+
+func uvCalls(t *testing.T, log string) []fakepy.UVCall {
+	t.Helper()
+	b, _ := os.ReadFile(log)
+	var out []fakepy.UVCall
+	for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		if l == "" {
+			continue
+		}
+		var c fakepy.UVCall
+		if err := json.Unmarshal([]byte(l), &c); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+func TestMakePipPyproject(t *testing.T) {
+	f := newFx(t)
+	top := installTree(t)
+	before := snapshot(t, top)
+	env := f.env()
+	pp := config.Pyproject{Dependencies: []string{"numpy==2.5.3", "jinja2==3.1.6"}, RequiresPython: ">=3.12"}
+	sha := config.PyprojectSHA256(pp)
+	m := &Maker{Finder: Finder{Env: env, PyLaunch: f.py, Python: filepath.Join(f.dir, "missing.exe")}, Env: env}
+	r := Request{Dir: filepath.Join(f.dir, "cfg", "basalt-venv", config.VenvHash(sha)), Requirements: filepath.Join(top, "pyproject.toml"),
+		SHA256: sha, Method: config.PyMethodPipPyproject, MinMinor: 12, Dependencies: pp.Dependencies}
+	var l lines
+	if err := m.Make(context.Background(), r, l.add); err != nil {
+		t.Fatal(err)
+	}
+	mk, _ := config.ReadVenvMarker(r.Dir)
+	if !config.VenvReady(r.Dir, sha) || mk.Method != config.PyMethodPipPyproject || !l.has("pip, pyproject.toml") {
+		t.Fatalf("marker %+v, lines %v", mk, l.l)
+	}
+	b, _ := os.ReadFile(filepath.Join(r.Dir, PyprojectRequirements))
+	if string(b) != "numpy==2.5.3\njinja2==3.1.6\n" {
+		t.Fatalf("requirements file %q", b)
+	}
+	pl, _ := os.ReadFile(f.pipLog)
+	if !strings.Contains(string(pl), "-r "+filepath.Join(r.Dir+config.VenvTmpSuffix, PyprojectRequirements)) {
+		t.Fatalf("pip args %q", pl)
+	}
+	noTmp(t, r)
+	sameTree(t, top, before)
+}
+
+func TestMakeUV(t *testing.T) {
+	f := newFx(t)
+	m, r, top, uvLog := f.uvMaker(t)
+	before := snapshot(t, top)
+	var l lines
+	if err := m.Make(context.Background(), r, l.add); err != nil {
+		t.Fatal(err)
+	}
+	mk, _ := config.ReadVenvMarker(r.Dir)
+	if !config.VenvReady(r.Dir, r.SHA256) || mk.Method != config.PyMethodUV || mk.PythonVersion != "3.13.1" ||
+		!l.has("uv, uv.lock") || !l.has("Installed 10 packages") {
+		t.Fatalf("marker %+v, lines %v", mk, l.l)
+	}
+	calls := uvCalls(t, uvLog)
+	want := []string{"sync", "--frozen", "--no-dev", "--no-install-project", "--no-python-downloads", "--python", f.python}
+	if len(calls) != 1 || strings.Join(calls[0].Args, " ") != strings.Join(want, " ") ||
+		!strings.EqualFold(filepath.Clean(calls[0].Cwd), filepath.Clean(top)) || calls[0].Env != r.Dir+config.VenvTmpSuffix {
+		t.Fatalf("uv calls %+v", calls)
+	}
+	if f.pipRuns() != 0 {
+		t.Fatal("pip ran for uv")
+	}
+	noTmp(t, r)
+	sameTree(t, top, before)
+	// ready: no second run
+	if err := m.Make(context.Background(), r, nil); err != nil || len(uvCalls(t, uvLog)) != 1 {
+		t.Fatalf("%v, uv runs %d", err, len(uvCalls(t, uvLog)))
+	}
+}
+
+func TestMakeUVFailure(t *testing.T) {
+	f := newFx(t)
+	m, r, top, _ := f.uvMaker(t, "FAKE_UV_EXIT=2")
+	before := snapshot(t, top)
+	err := m.Make(context.Background(), r, nil)
+	if err == nil || err.Error() != "uv sync failed: error: Failed to download `psutil==7.2.2`" {
+		t.Fatalf("err %v", err)
+	}
+	if _, err := os.Stat(r.Dir); !os.IsNotExist(err) {
+		t.Fatal("environment made")
+	}
+	noTmp(t, r)
+	sameTree(t, top, before)
+}
+
+func TestMakeUVCancelAndTimeout(t *testing.T) {
+	f := newFx(t)
+	m, r, top, _ := f.uvMaker(t, "FAKE_UV_SLEEP_MS=20000")
+	before := snapshot(t, top)
+	ctx, cancel := context.WithCancel(context.Background())
+	var l lines
+	errc := make(chan error, 1)
+	go func() { errc <- m.Make(ctx, r, l.add) }()
+	deadline := time.Now().Add(15 * time.Second)
+	for !l.has("Downloading numpy") {
+		if time.Now().After(deadline) {
+			t.Fatal("uv did not start")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t0 := time.Now()
+	cancel()
+	select {
+	case err := <-errc:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("cancel did not stop uv")
+	}
+	if d := time.Since(t0); d > 5*time.Second {
+		t.Fatalf("cancel took %s", d)
+	}
+	noTmp(t, r)
+
+	m.PipTimeout = 500 * time.Millisecond
+	if err := m.Make(context.Background(), r, nil); err == nil || !strings.Contains(err.Error(), "uv sync failed: no result after 500ms") {
+		t.Fatalf("timeout err %v", err)
+	}
+	noTmp(t, r)
+	sameTree(t, top, before)
+}
+
+func TestMakeMinimumFromRequest(t *testing.T) {
+	f := newFx(t)
+	m, r, _, uvLog := f.uvMaker(t)
+	r.MinMinor = 14
+	if err := m.Make(context.Background(), r, nil); !errors.Is(err, ErrNoPython) || !strings.Contains(err.Error(), "Python 3.14 or newer") {
+		t.Fatalf("err %v", err)
+	}
+	if len(uvCalls(t, uvLog)) != 0 {
+		t.Fatal("uv ran")
+	}
+	noTmp(t, r)
+}
+
+func TestRequestFor(t *testing.T) {
+	py := config.BasaltPy{EnvDir: `C:\e`, Requirements: `C:\b\uv.lock`, SHA256: "ab", Method: config.PyMethodUV, MinMinor: 12,
+		Dependencies: []string{"a"}, UV: `C:\uv.exe`}
+	r := RequestFor(py)
+	if r.Dir != py.EnvDir || r.Requirements != py.Requirements || r.SHA256 != "ab" || r.Method != config.PyMethodUV ||
+		r.MinMinor != 12 || len(r.Dependencies) != 1 || r.UV != py.UV {
+		t.Fatalf("%+v", r)
 	}
 }

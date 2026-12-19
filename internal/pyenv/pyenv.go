@@ -1,5 +1,6 @@
-// Package pyenv finds a base Python and makes Basalt's Python environments (§3.5): venv, pip
-// install of the install's requirements.txt, marker, rename.
+// Package pyenv finds a base Python and makes Basalt's Python environments (§3.5): venv and pip
+// install of the install's requirements.txt or pyproject.toml dependencies, or uv sync of its
+// uv.lock; then marker, rename.
 package pyenv
 
 import (
@@ -23,10 +24,10 @@ import (
 	"infer-hub/internal/winproc"
 )
 
-// MinMinor is the lowest Python 3 minor version Basalt runs on.
-const MinMinor = 10
+// MinMinor is the lowest Python 3 minor version when the install names none (requirements.txt).
+const MinMinor = config.DefaultMinPythonMinor
 
-// DefaultPipTimeout is pip's own limit.
+// DefaultPipTimeout is pip's (and uv's) own limit.
 const DefaultPipTimeout = 10 * time.Minute
 
 // DefaultRenameTimeout is how long the finished folder's rename is retried while another
@@ -62,8 +63,17 @@ func rename(ctx context.Context, from, to string, limit time.Duration) error {
 	}
 }
 
-// ErrNoPython is the start failure when no base interpreter is found.
-var ErrNoPython = errors.New("Basalt needs Python 3.10 or newer to make its environment; install it from python.org or set basaltPython in Settings")
+// ErrNoPython matches (errors.Is) the start failure when no base interpreter is found.
+var ErrNoPython = errors.New("no base Python")
+
+// NoPythonError is that failure; its text names the minimum version.
+type NoPythonError struct{ Minor int }
+
+func (e NoPythonError) Error() string {
+	return fmt.Sprintf("Basalt needs Python 3.%d or newer to make its environment; install it from python.org or set basaltPython in Settings", e.Minor)
+}
+
+func (e NoPythonError) Is(target error) bool { return target == ErrNoPython }
 
 // Base is the interpreter an environment is made from.
 type Base struct {
@@ -75,9 +85,9 @@ type Base struct {
 // py -0p lines: " -V:3.13 *        C:\…\python.exe" (new launcher), " -3.13-64 *  C:\…" (old).
 var pyListRE = regexp.MustCompile(`^\s*-(?:V:)?3\.(\d+)(?:-(?:32|64|arm64))?\s+(\*\s+)?(\S.*?)\s*$`)
 
-// ParsePyList picks the newest 3.x (x >= MinMinor) from `py -0p` output; the default (*) wins
+// ParsePyList picks the newest 3.x (x >= minMinor) from `py -0p` output; the default (*) wins
 // between equal versions.
-func ParsePyList(out string) (path string, minor int, ok bool) {
+func ParsePyList(out string, minMinor int) (path string, minor int, ok bool) {
 	best, bestDef := -1, false
 	for _, l := range strings.Split(out, "\n") {
 		m := pyListRE.FindStringSubmatch(strings.TrimRight(l, "\r"))
@@ -86,7 +96,7 @@ func ParsePyList(out string) (path string, minor int, ok bool) {
 		}
 		n, _ := strconv.Atoi(m[1])
 		def := m[2] != ""
-		if n < MinMinor || n < best || (n == best && (bestDef || !def)) {
+		if n < minMinor || n < best || (n == best && (bestDef || !def)) {
 			continue
 		}
 		best, bestDef, path = n, def, m[3]
@@ -96,14 +106,14 @@ func ParsePyList(out string) (path string, minor int, ok bool) {
 
 var versionRE = regexp.MustCompile(`^Python (3)\.(\d+)(\.\d+)?\S*`)
 
-// ParseVersion reads `python --version` ("Python 3.13.14"): the version and whether it is >= 3.10.
-func ParseVersion(out string) (version string, ok bool) {
+// ParseVersion reads `python --version` ("Python 3.13.14"): the version and whether it is >= 3.minMinor.
+func ParseVersion(out string, minMinor int) (version string, ok bool) {
 	m := versionRE.FindStringSubmatch(strings.TrimSpace(out))
 	if m == nil {
 		return "", false
 	}
 	n, _ := strconv.Atoi(m[2])
-	return strings.TrimPrefix(m[0], "Python "), n >= MinMinor
+	return strings.TrimPrefix(m[0], "Python "), n >= minMinor
 }
 
 // Finder looks for the base interpreter.
@@ -111,6 +121,7 @@ type Finder struct {
 	Env      []string // nil = inherit
 	PyLaunch string   // "" = "py" from PATH
 	Python   string   // "" = "python.exe" from PATH
+	MinMinor int      // lowest 3.x accepted; 0 = MinMinor
 }
 
 func (f Finder) output(ctx context.Context, name string, args ...string) (string, error) {
@@ -122,18 +133,22 @@ func (f Finder) output(ctx context.Context, name string, args ...string) (string
 	return string(out), err
 }
 
-// Find returns the newest 3.x >= 3.10 from the py launcher, else python.exe on PATH; ErrNoPython
-// when neither qualifies.
+// Find returns the newest 3.x >= 3.MinMinor from the py launcher, else python.exe on PATH; a
+// NoPythonError when neither qualifies.
 func (f Finder) Find(ctx context.Context) (Base, error) {
+	minMinor := f.MinMinor
+	if minMinor <= 0 {
+		minMinor = MinMinor
+	}
 	py := f.PyLaunch
 	if py == "" {
 		py, _ = exec.LookPath("py")
 	}
 	if py != "" {
 		if out, err := f.output(ctx, py, "-0p"); err == nil {
-			if path, _, ok := ParsePyList(out); ok {
+			if path, _, ok := ParsePyList(out, minMinor); ok {
 				if v, err := f.output(ctx, path, "--version"); err == nil {
-					if ver, ok := ParseVersion(v); ok {
+					if ver, ok := ParseVersion(v, minMinor); ok {
 						return Base{Path: path, Version: ver, From: "py"}, nil
 					}
 				}
@@ -146,26 +161,39 @@ func (f Finder) Find(ctx context.Context) (Base, error) {
 	}
 	if python != "" {
 		if v, err := f.output(ctx, python, "--version"); err == nil {
-			if ver, ok := ParseVersion(v); ok {
+			if ver, ok := ParseVersion(v, minMinor); ok {
 				return Base{Path: python, Version: ver, From: "PATH"}, nil
 			}
 		}
 	}
-	return Base{}, ErrNoPython
+	return Base{}, NoPythonError{Minor: minMinor}
 }
 
 // Request is one environment to make.
 type Request struct {
-	Dir          string // final folder (<config>\basalt-venv\<hash>)
-	Requirements string // the install's requirements.txt
-	SHA256       string // of Requirements, LF-normalised (config.RequirementsSHA256)
+	Dir          string   // final folder (<config>\basalt-venv\<hash>)
+	Requirements string   // the install's requirements.txt, pyproject.toml or uv.lock
+	SHA256       string   // of the input (config.RequirementsSHA256 / PyprojectSHA256 / UVLockSHA256)
+	Method       string   // config.PyMethod*; "" = pip-requirements
+	MinMinor     int      // lowest Python 3 minor; 0 = MinMinor
+	Dependencies []string // pip-pyproject: the packages to install
+	UV           string   // uv: uv.exe
 }
+
+// RequestFor is the Request that makes py's runner environment.
+func RequestFor(py config.BasaltPy) Request {
+	return Request{Dir: py.EnvDir, Requirements: py.Requirements, SHA256: py.SHA256, Method: py.Method,
+		MinMinor: py.MinMinor, Dependencies: py.Dependencies, UV: py.UV}
+}
+
+// PyprojectRequirements is the file pip installs for a pip-pyproject environment, in its .tmp folder.
+const PyprojectRequirements = "basalt-requirements.txt"
 
 // Maker makes environments one at a time; a caller asking for a folder that is being made
 // waits for that run and gets its result.
 type Maker struct {
 	Finder        Finder
-	Env           []string      // venv / pip environment; nil = inherit
+	Env           []string      // venv / pip / uv environment; nil = inherit
 	PipTimeout    time.Duration // 0 = DefaultPipTimeout
 	RenameTimeout time.Duration // 0 = DefaultRenameTimeout
 
@@ -190,7 +218,7 @@ func (c *call) line(l string) {
 	}
 }
 
-// Make makes req.Dir unless it is ready. log gets pip's and venv's lines. Cancelling ctx kills
+// Make makes req.Dir unless it is ready. log gets pip's, uv's and venv's lines. Cancelling ctx kills
 // the running process tree and removes the .tmp folder (a waiting caller's cancel only stops
 // its own wait). The error text is the failure text for the UI.
 func (m *Maker) Make(ctx context.Context, req Request, log func(string)) error {
@@ -245,26 +273,54 @@ func (m *Maker) make(ctx context.Context, req Request, log func(string)) error {
 			RemoveAll(tmp)
 		}
 	}()
-	base, err := m.Finder.Find(ctx)
+	finder := m.Finder
+	if req.MinMinor > 0 {
+		finder.MinMinor = req.MinMinor
+	}
+	base, err := finder.Find(ctx)
 	if err != nil {
 		return err
 	}
-	log(fmt.Sprintf("Python environment for Basalt: %s (Python %s from %s)", req.Dir, base.Version, base.From))
+	how := "pip, " + filepath.Base(req.Requirements)
+	if req.Method == config.PyMethodUV {
+		how = "uv, " + filepath.Base(req.Requirements)
+	}
+	log(fmt.Sprintf("Python environment for Basalt: %s (Python %s from %s; %s)", req.Dir, base.Version, base.From, how))
 	if err := os.MkdirAll(filepath.Dir(req.Dir), 0o755); err != nil {
 		return err
-	}
-	if err := m.run(ctx, 0, log, base.Path, "-m", "venv", tmp); err != nil {
-		return fmt.Errorf("python -m venv failed: %w", err)
 	}
 	limit := m.PipTimeout
 	if limit <= 0 {
 		limit = DefaultPipTimeout
 	}
-	if err := m.run(ctx, limit, log, config.VenvPython(tmp), "-m", "pip", "install", "--disable-pip-version-check",
-		"--no-input", "-r", req.Requirements); err != nil {
-		return fmt.Errorf("pip install failed: %w", err)
+	if req.Method == config.PyMethodUV {
+		// uv makes the venv itself, outside the install; nothing is written to the install
+		env := append(append([]string{}, m.env()...), "UV_PROJECT_ENVIRONMENT="+tmp)
+		if err := m.runIn(ctx, limit, log, filepath.Dir(req.Requirements), env, req.UV, "sync", "--frozen", "--no-dev",
+			"--no-install-project", "--no-python-downloads", "--python", base.Path); err != nil {
+			return fmt.Errorf("uv sync failed: %w", err)
+		}
+	} else {
+		if err := m.run(ctx, 0, log, base.Path, "-m", "venv", tmp); err != nil {
+			return fmt.Errorf("python -m venv failed: %w", err)
+		}
+		file := req.Requirements
+		if req.Method == config.PyMethodPipPyproject {
+			file = filepath.Join(tmp, PyprojectRequirements)
+			var b strings.Builder
+			for _, d := range req.Dependencies {
+				b.WriteString(d + "\n")
+			}
+			if err := os.WriteFile(file, []byte(b.String()), 0o644); err != nil {
+				return err
+			}
+		}
+		if err := m.run(ctx, limit, log, config.VenvPython(tmp), "-m", "pip", "install", "--disable-pip-version-check",
+			"--no-input", "-r", file); err != nil {
+			return fmt.Errorf("pip install failed: %w", err)
+		}
 	}
-	mk := config.VenvMarker{RequirementsSHA256: req.SHA256, Python: base.Path, PythonVersion: base.Version, Created: time.Now()}
+	mk := config.VenvMarker{RequirementsSHA256: req.SHA256, Method: req.Method, Python: base.Path, PythonVersion: base.Version, Created: time.Now()}
 	if err := os.WriteFile(filepath.Join(tmp, config.VenvMarkerName), config.MarshalVenvMarker(mk), 0o644); err != nil {
 		return err
 	}
@@ -281,7 +337,8 @@ func (m *Maker) make(ctx context.Context, req Request, log func(string)) error {
 	return nil
 }
 
-// errLine is the failure text of a process: its last "ERROR:" line, else its last line.
+// errLine is the failure text of a process: its last "ERROR:" (pip) or "error:" (uv) line, else
+// its last line.
 type errLine struct {
 	mu        sync.Mutex
 	last, err string
@@ -294,7 +351,7 @@ func (e *errLine) add(l string) {
 	}
 	e.mu.Lock()
 	e.last = t
-	if strings.HasPrefix(t, "ERROR:") {
+	if strings.HasPrefix(t, "ERROR:") || strings.HasPrefix(t, "error:") {
 		e.err = t
 	}
 	e.mu.Unlock()
@@ -309,11 +366,23 @@ func (e *errLine) text() string {
 	return e.last
 }
 
+func (m *Maker) env() []string {
+	if m.Env != nil {
+		return m.Env
+	}
+	return os.Environ()
+}
+
 // run starts name with args, sends its output lines to log and waits. ctx cancel or the limit
 // kills the process tree.
 func (m *Maker) run(ctx context.Context, limit time.Duration, log func(string), name string, args ...string) error {
+	return m.runIn(ctx, limit, log, "", m.Env, name, args...)
+}
+
+// runIn is run with a working folder ("" = inherit) and an environment (nil = inherit).
+func (m *Maker) runIn(ctx context.Context, limit time.Duration, log func(string), dir string, env []string, name string, args ...string) error {
 	cmd := winproc.HideWindow(exec.Command(name, args...))
-	cmd.Env = m.Env
+	cmd.Env, cmd.Dir = env, dir
 	r, w := io.Pipe()
 	cmd.Stdout, cmd.Stderr = w, w
 	if err := cmd.Start(); err != nil {

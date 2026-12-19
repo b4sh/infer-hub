@@ -295,9 +295,11 @@ var ErrNotFound = errors.New("profile not found")
 
 // Store reads and writes the config directory. Methods are safe for concurrent use.
 type Store struct {
-	Dir   string
-	mu    sync.Mutex
-	kinds []ModelKind // model file kinds of the engines; nil = ninfer only
+	Dir string
+	// LookUV returns uv.exe for Basalt environments (§3.5), "" when there is none; nil = PATH.
+	LookUV func() string
+	mu     sync.Mutex
+	kinds  []ModelKind // model file kinds of the engines; nil = ninfer only
 }
 
 // SetModelKinds sets the engines' model kinds the scan and default profiles use (package engine).
