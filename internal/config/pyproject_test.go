@@ -104,10 +104,31 @@ func TestParsePyprojectErrors(t *testing.T) {
 		{"\xff = 1\n", "not UTF-8"},
 		{"project = { dependencies = [\"numpy\"] }\n", "line 1: project must be a [project] table"},
 		{"name = \"x\"\nproject = 5\n", "line 2: project must be a [project] table"},
+		{"[project]\ndependencies = [\"a\\n--index-url https://x\"]\n", "line 2: project.dependencies entry"},
+		{"[project]\ndependencies = [\n \"a\",\n \" --extra-index-url https://x\",\n]\n", "is not a requirement"},
+		{"[project]\ndependencies = [\"-r other.txt\"]\n", "is not a requirement"},
 	} {
 		_, err := ParsePyproject([]byte(c.in))
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%q: %v, want %q", c.in, err, c.want)
+		}
+	}
+}
+
+// Stage 37 review: the full requires-python check of a base's version.
+func TestPythonAllows(t *testing.T) {
+	for _, c := range []struct {
+		spec, v string
+		ok      bool
+	}{{"", "3.12.1", true}, {">=3.12", "3.12.0", true}, {">=3.12.4", "3.12.1", false}, {">=3.12.4", "3.13.0", true},
+		{">=3.12,!=3.13.*", "3.13.5", false}, {">=3.12,!=3.13.*", "3.14.0", true}, {"!=3.12.1", "3.12.1", false},
+		{"!=3.12.1", "3.12.2", true}, {">3.12", "3.12.1", true}, {">3.12", "3.12", false}, {"<3.14", "3.14.0rc1", false},
+		{"<3.14", "3.13.9", true}, {"<=3.13", "3.13.0", true}, {"<=3.13", "3.13.1", false}, {"==3.13.*", "3.13.2", true},
+		{"==3.13.*", "3.14.0", false}, {"==3.13", "3.13.0", true}, {"~=3.12", "3.14.1", true}, {"~=3.12.1", "3.13.0", false},
+		{"~=3.12.1", "3.12.5", true}, {"~=3.12.1", "3.12.0", false}, {">=3.12, <4", "3.13.1", true}, {"garbage", "3.13.1", true},
+		{">=3.12", "nonsense", false}} {
+		if got := PythonAllows(c.spec, c.v); got != c.ok {
+			t.Errorf("%q %q: %v", c.spec, c.v, got)
 		}
 	}
 }
