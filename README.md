@@ -109,11 +109,14 @@ opens this folder and the log.
 
 **Ports.** UI 8090, proxy 8080 (for clients), engine 8081. Change them in Settings > Advanced.
 
-**Basalt and Python.** `basalt serve` needs Python 3.10+ with the packages of its
-`requirements.txt`. Infer Hub uses, in this order: the Python set in Settings, the `.venv` of the
+**Basalt and Python.** `basalt serve` needs Python with the packages the Basalt install names:
+`pyproject.toml` and `uv.lock` from Basalt 0.8.0 on (Python 3.12+), `requirements.txt` before
+(Python 3.10+). Infer Hub uses, in this order: the Python set in Settings, the `.venv` of the
 Basalt install, or an environment it makes itself (with **Prepare Python** in Settings or at the
-first start of a Basalt profile). Making that environment needs the network once and about 90 MB
-of disk.
+first start of a Basalt profile). It makes that environment with
+[uv](https://docs.astral.sh/uv/) from `uv.lock` when `uv` is on `PATH`, else with pip; the Python
+it starts from comes from the `py` launcher or `python.exe` on `PATH`. Making it needs the network
+once and 60–90 MB of disk; Settings shows which file and installer it uses.
 
 **Command line.**
 
