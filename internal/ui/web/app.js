@@ -511,6 +511,7 @@ function renderChecks(setup, settings) {
   const bc = setup.basalt || {}
   if (!settings.basaltExe) todo("s-basalt-check", "Not set: *.basalt models are listed but cannot start")
   else check("s-basalt-check", bc, `✓ basalt.exe${bc.version ? ` ${bc.version}` : ""} · ${pythonText(bc)}`)
+  $("s-basalt-check").title = settings.basaltExe && bc.ok ? ChatLib.pythonRequirementsTitle(bc) : ""
 }
 
 // Which Python a Basalt start uses and where it comes from (§3.5).
@@ -545,8 +546,9 @@ async function loadPyEnvs() {
   // the stored setup check is from the last settings change; this answer is current
   const bc = S.status.setup.basalt || {}
   if (!S.formCheck && bc.ok) {
-    const live = { ...bc, python: st.path, pythonSource: st.source, pythonReady: st.ready, pythonVersion: st.version, pythonMethod: st.method }
+    const live = { ...bc, python: st.path, pythonSource: st.source, pythonReady: st.ready, pythonVersion: st.version, pythonMethod: st.method, pythonRequirements: st.requirements }
     $("s-basalt-check").textContent = `✓ basalt.exe${bc.version ? ` ${bc.version}` : ""} · ${pythonText(live)}`
+    $("s-basalt-check").title = ChatLib.pythonRequirementsTitle(live)
   }
   const p = st.prepare
   const running = !!(p && p.running)

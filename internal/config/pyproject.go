@@ -23,7 +23,8 @@ var pyClauseRE = regexp.MustCompile(`^(>=|<=|~=|==|>|<)\s*(\d+)(?:\.(\d+))?(?:\.
 
 // PythonRange is the Python 3 minor versions a requires-python value allows (§3.5): min, and
 // max exclusive (0 = no upper limit). Clauses >=, >, <, <=, ~= and == (also X.Y.*) on 3.x narrow
-// the range; <4 and other clauses are ignored. No usable lower clause → min 3.10.
+// the range; <4 and other clauses are ignored. The minimum is never below 3.10 (also with no
+// usable lower clause). The range may be empty (maxMinor <= minMinor): see PythonRangeError.
 func PythonRange(requiresPython string) (minMinor, maxMinor int) {
 	lo, hi := -1, 0
 	setLo := func(n int) { lo = max(lo, n) }
@@ -60,10 +61,16 @@ func PythonRange(requiresPython string) (minMinor, maxMinor int) {
 			setHi(y + 1)
 		}
 	}
-	if lo < 0 {
-		lo = DefaultMinPythonMinor
+	return max(lo, DefaultMinPythonMinor), hi
+}
+
+// PythonRangeError is the error for a requires-python value that allows no Python 3 version the
+// runner uses (PythonRange gives an empty range), nil otherwise.
+func PythonRangeError(requiresPython string) error {
+	if lo, hi := PythonRange(requiresPython); hi > 0 && hi <= lo {
+		return fmt.Errorf("requires-python %q allows no Python 3.%d or newer", requiresPython, DefaultMinPythonMinor)
 	}
-	return lo, hi
+	return nil
 }
 
 // ReadPyproject reads path with a TOML-subset reader (§3.5): tables, array tables, dotted and
@@ -127,6 +134,9 @@ func ParsePyproject(b []byte) (Pyproject, error) {
 			full = table + "." + key
 		}
 		switch full {
+		case "project":
+			// project = { … } would hide dependencies from this reader: say so instead of skipping it
+			return Pyproject{}, fmt.Errorf("line %d: project must be a [project] table, not a value", line)
 		case "project.dependencies":
 			deps, ok := v.strings()
 			if !ok {

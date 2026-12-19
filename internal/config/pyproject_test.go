@@ -65,9 +65,23 @@ func TestPythonRange(t *testing.T) {
 		{"garbage", 10, 0}, {">=2.7", 10, 0}, {">3.12", 12, 0}, {"==3.13.*", 13, 14}, {"==3.13.2", 13, 14},
 		{">=3.12,<3.14", 12, 14}, {">=3.12,<3.14.1", 12, 15}, {">=3.12,<3.14.0", 12, 14}, {">=3.12,<=3.13", 12, 14},
 		{"~=3.12", 12, 0}, {"~=3.12.1", 12, 13}, {"<3.13", 10, 13}, {">=3.11, >=3.12, <3.15, <3.14", 12, 14},
-		{">=3.12,!=3.13.0", 12, 0}, {">=3", 10, 0}} {
+		{">=3.12,!=3.13.0", 12, 0}, {">=3", 10, 0},
+		{">=3.9", 10, 0}, {">3.8,<3.12", 10, 12}, {">=3.13,<3.13", 13, 13}, {"<3.10", 10, 10}} {
 		if min, max := PythonRange(c.in); min != c.min || max != c.max {
 			t.Errorf("%q: [%d, %d), want [%d, %d)", c.in, min, max, c.min, c.max)
+		}
+	}
+}
+
+func TestPythonRangeError(t *testing.T) {
+	for _, in := range []string{">=3.13,<3.13", "<3.10", "==3.9.*", ">=3.14,<3.12"} {
+		if err := PythonRangeError(in); err == nil || !strings.Contains(err.Error(), "allows no Python 3.10 or newer") {
+			t.Errorf("%q: %v", in, err)
+		}
+	}
+	for _, in := range []string{"", ">=3.12", ">=3.12,<3.13", "<3.11", "garbage"} {
+		if err := PythonRangeError(in); err != nil {
+			t.Errorf("%q: %v", in, err)
 		}
 	}
 }
@@ -88,6 +102,8 @@ func TestParsePyprojectErrors(t *testing.T) {
 		{"[project]\ndependencies = [\"a\" \"b\"]\n", "expected , or ]"},
 		{"x = \"\"\"never closed\n", "unterminated string"},
 		{"\xff = 1\n", "not UTF-8"},
+		{"project = { dependencies = [\"numpy\"] }\n", "line 1: project must be a [project] table"},
+		{"name = \"x\"\nproject = 5\n", "line 2: project must be a [project] table"},
 	} {
 		_, err := ParsePyproject([]byte(c.in))
 		if err == nil || !strings.Contains(err.Error(), c.want) {
