@@ -209,7 +209,10 @@ var basaltNameRE = regexp.MustCompile(`^\s*<function=([^>\s]+)>`)
 func AnalyzeMarkup(content string) *Analysis {
 	i := strings.Index(content, proxy.Marker)
 	if i < 0 {
-		return analyzeBasalt(content)
+		if a := analyzeBasalt(content); a != nil {
+			return a
+		}
+		return analyzeMessage(content)
 	}
 	rest := content[i+len(proxy.Marker):]
 	j := strings.Index(rest, EndMarker)
@@ -259,6 +262,30 @@ func analyzeBasalt(content string) *Analysis {
 		a.ToolName = &m[1]
 	}
 	countOdd(a, body)
+	return a
+}
+
+// messageNameRE is a recipient in Muse Glimmer's channel markup; self, commentary, analysis and
+// final are channels, not tools.
+var messageNameRE = regexp.MustCompile(`to=([^\s<]+)<\|message\|>`)
+
+// analyzeMessage: Muse Glimmer's markup on llama.cpp (Stage 36.1): from the first `<|message|>`
+// on, the tool name from the last `to=NAME<|message|>` that is not a channel. No end marker.
+func analyzeMessage(content string) *Analysis {
+	i := strings.Index(content, proxy.MessageMarker)
+	if i < 0 {
+		return nil
+	}
+	a := &Analysis{Markup: content[i:]}
+	for _, m := range messageNameRE.FindAllStringSubmatch(content, -1) {
+		switch m[1] {
+		case "self", "commentary", "analysis", "final":
+		default:
+			name := m[1]
+			a.ToolName = &name
+		}
+	}
+	countOdd(a, content[i:])
 	return a
 }
 

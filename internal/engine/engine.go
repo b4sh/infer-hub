@@ -52,8 +52,14 @@ type Engine interface {
 	// HealthPath is polled while starting; a 200 whose JSON body has no `"loaded": false` means
 	// ready ("" = ready only from the log).
 	HealthPath() string
-	// ToolMarker starts raw tool-call markup returned as text (the proxy looks for it).
-	ToolMarker() string
+	// ToolMarker starts raw tool-call markup returned as text (the proxy looks for it), for a
+	// model family.
+	ToolMarker(family string) string
+	// ContextKey is the option holding the context size ("max-context"; llama.cpp "ctx-size").
+	ContextKey() string
+	// StepDown: the runner's context step-down may run for these options (llama.cpp: only with
+	// fit off, §3.8).
+	StepDown(opts map[string]any) bool
 	// LogsToolCalls: the "done" line counts tool calls (ninfer); otherwise the proxy counts
 	// them from the responses (Basalt logs `end=stop` for a tool-call answer, §3.4).
 	LogsToolCalls() bool

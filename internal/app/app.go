@@ -1073,8 +1073,8 @@ func (a *App) launchLocked(ps *pendingStart) *Error {
 	}
 	a.mu.Unlock()
 	a.proxy.SetStrict(proxy.Strict{Enabled: p.StrictTools.Enabled, Only: p.StrictTools.Only})
-	a.proxy.SetMarker(eng.ToolMarker())
-	a.proxy.SetLiveMode(liveMode(eng == engine.Basalt, p.Options["spec"]))
+	a.proxy.SetMarker(eng.ToolMarker(eng.Family(p.ModelPath(st.ModelsDir))))
+	a.proxy.SetLiveMode(liveMode(eng != engine.Ninfer, p.Options["spec"]))
 	if st.LastProfileID != id {
 		if next, err := a.store.UpdateSettings(func(s *config.Settings) { s.LastProfileID = id }); err == nil {
 			a.mu.Lock()

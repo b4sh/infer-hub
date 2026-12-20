@@ -53,5 +53,7 @@ func (basaltEngine) Parse(line string) *logparse.Event { return basalt.Parse(lin
 // 200 with `"loaded": true` (§3.4, 21.10).
 func (basaltEngine) HealthPath() string { return "/health" }
 
-func (basaltEngine) ToolMarker() string  { return proxy.BasaltMarker }
-func (basaltEngine) LogsToolCalls() bool { return false }
+func (basaltEngine) ToolMarker(string) string     { return proxy.BasaltMarker }
+func (basaltEngine) ContextKey() string           { return "max-context" }
+func (basaltEngine) StepDown(map[string]any) bool { return true }
+func (basaltEngine) LogsToolCalls() bool          { return false }

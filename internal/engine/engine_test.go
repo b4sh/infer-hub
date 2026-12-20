@@ -56,7 +56,7 @@ func TestNinferDelegates(t *testing.T) {
 	if e.ModelExt() != config.ModelExt || e.ExeName() != "ninfer-serve.exe" || e.LaunchExt() != ".ini" {
 		t.Fatal("names")
 	}
-	if e.ToolMarker() != "<|content_invoke_tool_json|>" {
+	if e.ToolMarker("") != "<|content_invoke_tool_json|>" {
 		t.Fatal("marker")
 	}
 	if e.Family("Qwen4-35B-A3B.ninfer") != memopts.FamilyFlashNext || len(e.Catalog(memopts.FamilyFlashNext)) != len(memopts.For(memopts.FamilyFlashNext)) {
@@ -150,7 +150,7 @@ func TestBasaltDelegates(t *testing.T) {
 	if got := Basalt.Env(env); strings.Join(got, "|") != strings.Join(env, "|") {
 		t.Fatalf("env %v", got)
 	}
-	if Basalt.ExeName() != "basalt.exe" || Basalt.LaunchExt() != ".json" || Basalt.ToolMarker() != "<tool_call>" ||
+	if Basalt.ExeName() != "basalt.exe" || Basalt.LaunchExt() != ".json" || Basalt.ToolMarker("") != "<tool_call>" ||
 		len(Basalt.Catalog("qwen4exp")) == 0 || Basalt.Parse("[server] ready") != nil {
 		t.Fatal("basalt engine fields")
 	}

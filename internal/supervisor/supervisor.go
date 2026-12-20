@@ -393,14 +393,14 @@ func (s *Supervisor) Restart(req Request) (*Result, error) {
 
 // contextOf returns the profile's max-context; set is false when the profile has none, in which
 // case DefaultContext is returned and the launch file gets no max-context until a step-down.
-func contextOf(p *config.Profile) (n int, set, ok bool) {
-	n, ok = contextValue(p)
-	_, set = p.Options["max-context"]
+func contextOf(p *config.Profile, key string) (n int, set, ok bool) {
+	n, ok = contextValue(p, key)
+	_, set = p.Options[key]
 	return n, set, ok
 }
 
-func contextValue(p *config.Profile) (int, bool) {
-	v, ok := p.Options["max-context"]
+func contextValue(p *config.Profile, key string) (int, bool) {
+	v, ok := p.Options[key]
 	if !ok {
 		return DefaultContext, true
 	}
@@ -431,9 +431,10 @@ func (s *Supervisor) startAttempts(req Request, quit <-chan struct{}) (*Result, 
 		}
 		return nil, nil, &Error{Kind: KindInvalidProfile, Message: err.Error()}
 	}
-	ctxTokens, ctxSet, ok := contextOf(p)
+	ctxKey := eng.ContextKey()
+	ctxTokens, ctxSet, ok := contextOf(p, ctxKey)
 	if !ok {
-		return nil, nil, &Error{Kind: KindInvalidProfile, Message: "max-context must be an integer"}
+		return nil, nil, &Error{Kind: KindInvalidProfile, Message: ctxKey + " must be an integer"}
 	}
 	if !ports.IsFree(req.Port) {
 		e := &Error{Kind: KindPortBusy, Message: fmt.Sprintf("port %d is in use", req.Port)}
@@ -484,7 +485,7 @@ func (s *Supervisor) startAttempts(req Request, quit <-chan struct{}) (*Result, 
 		if ctxSet || ctxTokens != initialCtx {
 			// without a max-context the file matches the preview (the engine's default) until a
 			// step-down needs an explicit value
-			in.Overrides = map[string]any{"max-context": ctxTokens}
+			in.Overrides = map[string]any{ctxKey: ctxTokens}
 		}
 		if _, err := eng.Build(in); err != nil {
 			var le *launch.Error
@@ -510,7 +511,7 @@ func (s *Supervisor) startAttempts(req Request, quit <-chan struct{}) (*Result, 
 			s.mu.Unlock()
 			return res, pr, nil
 		}
-		if err.Kind == KindOOM && sd.Enabled && ctxTokens-sd.Step >= sd.Min {
+		if err.Kind == KindOOM && sd.Enabled && eng.StepDown(p.Options) && ctxTokens-sd.Step >= sd.Min {
 			step := StepDown{From: ctxTokens, To: ctxTokens - sd.Step}
 			if err.OOM != nil {
 				step.ShortMiB = err.OOM.ShortMiB
@@ -776,8 +777,9 @@ func (s *Supervisor) onLine(p *proc, line string) {
 		switch ev.Kind {
 		case logparse.KindCapacity:
 			r.KVTokens = ev.Capacity.KVTokens
-			f := ev.Capacity.FreeMiB
-			r.FreeMiB = &f
+			if f := ev.Capacity.FreeMiB; f >= 0 { // llama.cpp does not log it (-1)
+				r.FreeMiB = &f
+			}
 		case logparse.KindRequestDone:
 			r.Requests++
 			r.ToolCalls += ev.Request.ToolCalls

@@ -15,8 +15,12 @@ const Marker = "<|content_invoke_tool_json|>"
 // (`<tool_call><function=NAME>…</tool_call>`, Basalt serve/frontend.py; §3.4, Stage 21.8).
 const BasaltMarker = "<tool_call>"
 
+// MessageMarker is in the raw channel markup of Muse Glimmer on llama.cpp when its tool call
+// was not parsed (`<|start|>assistant to=NAME<|message|>{…}`, §3.8, Stage 36.1).
+const MessageMarker = "<|message|>"
+
 // Markers are the markers of all engines (replay and failure analysis look for any).
-var Markers = []string{Marker, BasaltMarker}
+var Markers = []string{Marker, BasaltMarker, MessageMarker}
 
 const (
 	maxContent   = 256 << 10 // accumulated delta.content per SSE choice

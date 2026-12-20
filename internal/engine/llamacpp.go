@@ -47,9 +47,14 @@ func (llamaEngine) Dir(exe string) string { return llamacpp.Dir(exe) }
 // Env: unchanged (§3.8).
 func (llamaEngine) Env(base []string) []string { return base }
 
-func (llamaEngine) Parse(line string) *logparse.Event { return nil }
+func (llamaEngine) Parse(line string) *logparse.Event { return llamacpp.Parse(line) }
 
 func (llamaEngine) HealthPath() string { return "/health" }
 
-func (llamaEngine) ToolMarker() string  { return "" }
-func (llamaEngine) LogsToolCalls() bool { return false }
+// ToolMarker: Muse Glimmer's `<|message|>`, else Hermes / Qwen's `<tool_call>` (36.1).
+func (llamaEngine) ToolMarker(family string) string { return llamacpp.ToolMarker(family) }
+func (llamaEngine) ContextKey() string              { return "ctx-size" }
+
+// StepDown: only with fit off; fit (on by default) fits the model itself (§3.8).
+func (llamaEngine) StepDown(opts map[string]any) bool { return llamacpp.FitOff(opts) }
+func (llamaEngine) LogsToolCalls() bool               { return false }
