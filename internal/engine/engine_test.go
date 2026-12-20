@@ -14,13 +14,13 @@ import (
 
 func TestEngines(t *testing.T) {
 	es := All()
-	if len(es) != 2 || es[0].Name() != "ninfer" || es[1].Name() != "basalt" {
+	if len(es) != 3 || es[0].Name() != "ninfer" || es[1].Name() != "basalt" || es[2].Name() != "llamacpp" {
 		t.Fatalf("engines: %v", es)
 	}
 	if len(ModelKinds()) != len(es) {
 		t.Fatal("ModelKinds does not match All")
 	}
-	if ByName("ninfer") != Ninfer || ByName("basalt") != Basalt || ByName("x") != nil {
+	if ByName("ninfer") != Ninfer || ByName("basalt") != Basalt || ByName("llamacpp") != Llama || ByName("x") != nil {
 		t.Fatal("ByName")
 	}
 }
@@ -29,18 +29,21 @@ func TestExtensionMapping(t *testing.T) {
 	for _, c := range []struct {
 		ext  string
 		want Engine
-	}{{".ninfer", Ninfer}, {".NINFER", Ninfer}, {".basalt", Basalt}, {".Basalt", Basalt}, {".gguf", nil}, {"", nil}} {
+	}{{".ninfer", Ninfer}, {".NINFER", Ninfer}, {".basalt", Basalt}, {".Basalt", Basalt}, {".gguf", Llama}, {".GGUF", Llama}, {".bin", nil}, {"", nil}} {
 		if got := ByExt(c.ext); got != c.want {
 			t.Errorf("ByExt(%q) = %v, want %v", c.ext, got, c.want)
 		}
 	}
-	for _, m := range []string{"a.ninfer", `C:\m\B.Ninfer`, "noext", "x.gguf"} {
+	for _, m := range []string{"a.ninfer", `C:\m\B.Ninfer`, "noext", "x.bin"} {
 		if ForModel(m) != Ninfer {
 			t.Errorf("ForModel(%q) is not ninfer", m)
 		}
 	}
 	if ForModel(`pack\x.basalt`) != Basalt || ForProfile(&config.Profile{Model: "m.basalt"}) != Basalt {
 		t.Error("basalt by extension")
+	}
+	if ForModel(`C:\m\sub\x.gguf`) != Llama || ByLaunchExt(".args") != Llama {
+		t.Error("llama.cpp by extension")
 	}
 	if ForProfile(&config.Profile{Model: "m.ninfer"}) != Ninfer {
 		t.Error("ForProfile")
@@ -99,7 +102,7 @@ func TestNinferDelegates(t *testing.T) {
 
 func TestNinferModels(t *testing.T) {
 	dir := t.TempDir()
-	for _, f := range []string{"b.ninfer", "A.ninfer", "x.gguf"} {
+	for _, f := range []string{"b.ninfer", "A.ninfer", "x.bin"} {
 		os.WriteFile(filepath.Join(dir, f), []byte("x"), 0o644)
 	}
 	ms, _, err := config.ScanKinds(dir, ModelKinds())
@@ -155,9 +158,9 @@ func TestBasaltDelegates(t *testing.T) {
 
 func TestLaunchFiles(t *testing.T) {
 	ps := []config.Profile{config.NewProfile("n", "m.ninfer"), config.NewProfile("b", `sub\m.basalt`),
-		config.NewProfile("legacy", "m.gguf")}
+		config.NewProfile("legacy", "m.bin"), config.NewProfile("l", `sub\m.gguf`)}
 	got := strings.Join(KeepLaunchFiles(ps), " ")
-	if got != "n.ini b.json b.totals.json legacy.ini" {
+	if got != "n.ini b.json b.totals.json legacy.ini l.args" {
 		t.Fatalf("keep %q", got)
 	}
 }

@@ -171,6 +171,9 @@ func sleepForever() {
 
 // Main runs the fake server with the given arguments and returns its exit code.
 func Main(argv []string, out io.Writer) int {
+	if isLlama() { // llama-server.exe (§3.8)
+		return mainLlama(argv, out)
+	}
 	if len(argv) > 0 && argv[0] == "serve" { // basalt.exe serve --config <json> (§3.4)
 		return mainBasalt(argv[1:], out)
 	}

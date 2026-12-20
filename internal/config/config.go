@@ -49,10 +49,14 @@ type Settings struct {
 	LastProfileID     string `json:"lastProfileId"`
 	AutostartProxy    bool   `json:"autostartProxy"` // the proxy's on/off switch (§5)
 	FailuresKeep      int    `json:"failuresKeep"`
-	BasaltExe         string `json:"basaltExe"`     // basalt.exe (§3.4); "" = .basalt models cannot start
-	BasaltPython      string `json:"basaltPython"`  // "" = BasaltDefaultPython when it exists
-	OpenUIOnStart     bool   `json:"openUIOnStart"` // open the UI in the browser when the app starts (§5)
+	BasaltExe         string `json:"basaltExe"`      // basalt.exe (§3.4); "" = .basalt models cannot start
+	BasaltPython      string `json:"basaltPython"`   // "" = BasaltDefaultPython when it exists
+	OpenUIOnStart     bool   `json:"openUIOnStart"`  // open the UI in the browser when the app starts (§5)
+	LlamaServerExe    string `json:"llamaServerExe"` // llama-server.exe (§3.8); "" = .gguf models cannot start
 }
+
+// LlamaServerExeName is the file name llamaServerExe must have.
+const LlamaServerExeName = "llama-server.exe"
 
 // BasaltExeName is the file name basaltExe must have.
 const BasaltExeName = "basalt.exe"
@@ -134,6 +138,13 @@ func (s Settings) Validate() error {
 	}
 	if s.BasaltPython != "" && !filepath.IsAbs(s.BasaltPython) {
 		errs = append(errs, "basaltPython must be an absolute path")
+	}
+	if s.LlamaServerExe != "" {
+		if !filepath.IsAbs(s.LlamaServerExe) {
+			errs = append(errs, "llamaServerExe must be an absolute path")
+		} else if !strings.EqualFold(filepath.Base(s.LlamaServerExe), LlamaServerExeName) {
+			errs = append(errs, "llamaServerExe must name "+LlamaServerExeName)
+		}
 	}
 	return joinErrs("invalid settings", errs)
 }

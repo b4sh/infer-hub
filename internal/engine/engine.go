@@ -68,7 +68,7 @@ type Cmd struct {
 // Ninfer is the ninfer engine (ninfer-serve).
 var Ninfer Engine = ninfer{}
 
-var all = []Engine{Ninfer, Basalt}
+var all = []Engine{Ninfer, Basalt, Llama}
 
 // All lists the engines.
 func All() []Engine { return append([]Engine(nil), all...) }

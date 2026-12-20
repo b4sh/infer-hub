@@ -146,6 +146,7 @@ type Setup struct {
 	NinferServe PathCheck `json:"ninferServe"`
 	ModelsDir   PathCheck `json:"modelsDir"`
 	Basalt      PathCheck `json:"basalt"`
+	Llama       PathCheck `json:"llama"`
 }
 
 // App is the running application.
@@ -351,7 +352,7 @@ func (a *App) SetupState() Setup {
 
 func (a *App) checkAll(ctx context.Context, st config.Settings) Setup {
 	s := Setup{NinferServe: checkServe(ctx, st.NinferServe, a.opt.ServeEnv), ModelsDir: checkModelsDir(st.ModelsDir),
-		Basalt: checkBasalt(ctx, st, a.opt.ServeEnv)}
+		Basalt: checkBasalt(ctx, st, a.opt.ServeEnv), Llama: checkLlama(ctx, st.LlamaServerExe, a.opt.ServeEnv)}
 	a.basaltPyCheck(ctx, st, &s.Basalt)
 	s.Ready = s.NinferServe.OK && s.ModelsDir.OK
 	return s
@@ -445,6 +446,51 @@ func basaltVersion(ctx context.Context, exe string, env []string) string {
 	return first
 }
 
+// checkLlama checks llamaServerExe (a file named llama-server.exe, §3.8). The version is the
+// `version:` line of `llama-server.exe --version` (stderr, cwd = its folder); a probe that fails
+// leaves it empty and does not fail the check.
+func checkLlama(ctx context.Context, exe string, env []string) PathCheck {
+	if exe == "" {
+		return PathCheck{Error: "not set"}
+	}
+	if !filepath.IsAbs(exe) {
+		return PathCheck{Error: "must be an absolute path"}
+	}
+	if !strings.EqualFold(filepath.Base(exe), config.LlamaServerExeName) {
+		return PathCheck{Error: "must name " + config.LlamaServerExeName}
+	}
+	info, err := os.Stat(exe)
+	if err != nil {
+		return PathCheck{Error: "not found: " + exe}
+	}
+	if !info.Mode().IsRegular() {
+		return PathCheck{Error: "not a file: " + exe}
+	}
+	return PathCheck{OK: true, Version: llamaVersion(ctx, exe, env)}
+}
+
+// llamaVersion runs `llama-server.exe --version` and returns its version line without the
+// `version:` prefix ("1.2.0-dev (build 13516, commit 8f3abefc7)"; "" on failure).
+func llamaVersion(ctx context.Context, exe string, env []string) string {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	cmd := winproc.HideWindow(exec.CommandContext(ctx, exe, "--version"))
+	cmd.Dir = filepath.Dir(exe)
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return ""
+	}
+	for _, l := range strings.Split(string(out), "\n") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(l), "version:"); ok {
+			if v = strings.TrimSpace(v); len(v) <= 80 {
+				return v
+			}
+		}
+	}
+	return ""
+}
+
 func checkModelsDir(dir string) PathCheck {
 	if dir == "" {
 		return PathCheck{Error: "not set"}
@@ -514,6 +560,12 @@ func normalizePaths(s *config.Settings) {
 			s.BasaltExe = filepath.Join(s.BasaltExe, config.BasaltExeName)
 		}
 	}
+	s.LlamaServerExe = cleanPath(s.LlamaServerExe)
+	if s.LlamaServerExe != "" && filepath.IsAbs(s.LlamaServerExe) {
+		if info, err := os.Stat(s.LlamaServerExe); err == nil && info.IsDir() {
+			s.LlamaServerExe = filepath.Join(s.LlamaServerExe, config.LlamaServerExeName)
+		}
+	}
 }
 
 // CheckSettings validates the paths of the current settings with a patch applied, without
@@ -553,8 +605,9 @@ func (a *App) UpdateSettings(ctx context.Context, patch []byte) (*SettingsResult
 		return nil, errf(400, KindInvalid, "%v", err)
 	}
 	if a.serverBusy() && (next.ServerPort != cur.ServerPort || next.NinferServe != cur.NinferServe ||
-		next.ModelsDir != cur.ModelsDir || next.BasaltExe != cur.BasaltExe || next.BasaltPython != cur.BasaltPython) {
-		return nil, errf(409, KindConflict, "stop the server before changing serverPort, ninferServe, modelsDir, basaltExe or basaltPython")
+		next.ModelsDir != cur.ModelsDir || next.BasaltExe != cur.BasaltExe || next.BasaltPython != cur.BasaltPython ||
+		next.LlamaServerExe != cur.LlamaServerExe) {
+		return nil, errf(409, KindConflict, "stop the server before changing serverPort, ninferServe, modelsDir, basaltExe, basaltPython or llamaServerExe")
 	}
 	setup := a.checkAll(ctx, next)
 	if next.NinferServe != cur.NinferServe && next.NinferServe != "" && !setup.NinferServe.OK {
@@ -565,6 +618,9 @@ func (a *App) UpdateSettings(ctx context.Context, patch []byte) (*SettingsResult
 	}
 	if (next.BasaltExe != cur.BasaltExe || next.BasaltPython != cur.BasaltPython) && next.BasaltExe != "" && !setup.Basalt.OK {
 		return nil, errf(400, KindInvalid, "basaltExe: %s", setup.Basalt.Error)
+	}
+	if next.LlamaServerExe != cur.LlamaServerExe && next.LlamaServerExe != "" && !setup.Llama.OK {
+		return nil, errf(400, KindInvalid, "llamaServerExe: %s", setup.Llama.Error)
 	}
 	undoStart := func() {}
 	if wantStart != nil {
