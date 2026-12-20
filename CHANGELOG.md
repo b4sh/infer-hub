@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.7.0 — 2026-12-20
 
 ### Added
 - llama.cpp as a third engine: `*.gguf` models run on `llama-server.exe` (Settings > Engines,
@@ -14,6 +14,9 @@
   of memory steps the context down only with `fit off`. The tuner is for ninfer profiles only.
   The model id in `/v1/models` is the GGUF file name (without `.gguf` and the split suffix)
   unless the profile sets `alias`.
+
+### Changed
+- The editor's model list names the engine of every model, ninfer too.
 
 ### Fixed
 - The OpenCode plugin shows a model's file name, not its whole Windows path.
