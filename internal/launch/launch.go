@@ -59,6 +59,7 @@ type Launch struct {
 	Ini       string
 	ModelPath string
 	Options   map[string]any // effective options after overrides (without model/structured-output)
+	Args      []string       // the argv after the exe, for engines that take options there (llama.cpp)
 }
 
 // Error lists every validation problem.

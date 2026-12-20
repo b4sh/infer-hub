@@ -968,7 +968,7 @@ func (a *App) Preview(p config.Profile) Preview {
 		}
 	}
 	ini := a.store.LaunchPathExt(p.ID, eng.LaunchExt())
-	c.LaunchPath, c.Port = ini, st.ServerPort
+	c.LaunchPath, c.Port, c.Args = ini, st.ServerPort, l.Args
 	argv := eng.Argv(c)
 	return Preview{OK: true, Ini: l.Ini, IniPath: ini, Argv: argv, CommandLine: CommandLine(argv)}
 }

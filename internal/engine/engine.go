@@ -62,7 +62,8 @@ type Cmd struct {
 	Exe        string
 	LaunchPath string
 	Port       int
-	Python     string // Basalt's --python ("" = none)
+	Python     string   // Basalt's --python ("" = none)
+	Args       []string // the launch's argv after the exe (launch.Launch.Args; llama.cpp)
 }
 
 // Ninfer is the ninfer engine (ninfer-serve).

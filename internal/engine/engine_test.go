@@ -164,3 +164,41 @@ func TestLaunchFiles(t *testing.T) {
 		t.Fatalf("keep %q", got)
 	}
 }
+
+// The llama.cpp engine delegates to internal/llamacpp: .args file, argv = exe + its lines, cwd
+// = the exe's folder.
+func TestLlamaDelegates(t *testing.T) {
+	dir := t.TempDir()
+	p := config.DefaultProfile("m-default", "m.gguf")
+	Llama.ApplyDefaults(&p, dir, nil)
+	if err := Llama.Validate(&p, dir); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "m.args")
+	l, err := Llama.Write(launch.Input{Profile: &p, ModelsDir: dir, Port: 8090}, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != l.Ini {
+		t.Fatal("written file differs from Build")
+	}
+	st := config.Settings{LlamaServerExe: `C:\l\llama-server.exe`}
+	c := Llama.Command(st)
+	if c.Exe != st.LlamaServerExe {
+		t.Fatalf("command %+v", c)
+	}
+	c.LaunchPath, c.Port, c.Args = path, 8090, l.Args
+	argv := Llama.Argv(c)
+	if argv[0] != st.LlamaServerExe || strings.Join(argv[1:], "\n")+"\n" != l.Ini || !strings.Contains(l.Ini, "--port\n8090\n") {
+		t.Fatalf("argv %v", argv)
+	}
+	if Llama.Dir(st.LlamaServerExe) != `C:\l` || Llama.ExeName() != "llama-server.exe" || Llama.LaunchExt() != ".args" ||
+		Llama.HealthPath() != "/health" || len(Llama.Catalog("")) == 0 {
+		t.Fatal("llama engine fields")
+	}
+	bad := p
+	bad.Options = map[string]any{"host": "0.0.0.0"}
+	if err := Llama.Validate(&bad, dir); err == nil {
+		t.Fatal("reserved option accepted")
+	}
+}

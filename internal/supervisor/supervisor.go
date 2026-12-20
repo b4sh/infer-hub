@@ -493,10 +493,11 @@ func (s *Supervisor) startAttempts(req Request, quit <-chan struct{}) (*Result, 
 			}
 			return nil, nil, &Error{Kind: KindInvalidProfile, Message: err.Error()}
 		}
-		if _, err := eng.Write(in, req.IniPath); err != nil {
-			return nil, nil, &Error{Kind: KindLaunchFile, Message: "cannot write launch file: " + err.Error()}
+		l, werr := eng.Write(in, req.IniPath)
+		if werr != nil {
+			return nil, nil, &Error{Kind: KindLaunchFile, Message: "cannot write launch file: " + werr.Error()}
 		}
-		argv := eng.Argv(engine.Cmd{Exe: exe, LaunchPath: req.IniPath, Port: req.Port, Python: req.Python})
+		argv := eng.Argv(engine.Cmd{Exe: exe, LaunchPath: req.IniPath, Port: req.Port, Python: req.Python, Args: l.Args})
 		s.mu.Lock()
 		s.run.Argv, s.run.Context = argv, ctxTokens
 		s.mu.Unlock()

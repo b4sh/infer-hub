@@ -34,20 +34,20 @@ func launchNames(t *testing.T, s *Store) []string {
 func TestSweepLaunch(t *testing.T) {
 	s := newStore(t)
 	for _, n := range []string{"a.ini", "a.json", "A-B.json", "a-b.totals.json", "a-b.ini", "a.totals.json",
-		"tuner-16384.ini", "tuner-32768.json", "gone.ini", "gone.totals.json", "notes.txt"} {
+		"tuner-16384.ini", "tuner-32768.json", "gone.ini", "gone.totals.json", "notes.txt", "l.args", "gone.args"} {
 		touch(t, filepath.Join(s.LaunchDir(), n))
 	}
 	touch(t, filepath.Join(s.LaunchDir(), "sub", "x.ini"))
 	// keep: ninfer profile "a" (no totals), Basalt profile "a-b" (case differs on disk)
-	removed, failed, err := s.SweepLaunch([]string{"a.ini", "a-b.json", "a-b.totals.json"})
+	removed, failed, err := s.SweepLaunch([]string{"a.ini", "a-b.json", "a-b.totals.json", "l.args"})
 	if err != nil || len(failed) != 0 {
 		t.Fatalf("err %v failed %v", err, failed)
 	}
-	if got := launchNames(t, s); !slices.Equal(got, []string{"A-B.json", "a-b.totals.json", "a.ini"}) {
+	if got := launchNames(t, s); !slices.Equal(got, []string{"A-B.json", "a-b.totals.json", "a.ini", "l.args"}) {
 		t.Fatalf("kept %v", got)
 	}
 	slices.Sort(removed)
-	want := []string{"a-b.ini", "a.json", "a.totals.json", "gone.ini", "gone.totals.json", "notes.txt", "sub",
+	want := []string{"a-b.ini", "a.json", "a.totals.json", "gone.args", "gone.ini", "gone.totals.json", "notes.txt", "sub",
 		"tuner-16384.ini", "tuner-32768.json"}
 	if !slices.Equal(removed, want) {
 		t.Fatalf("removed %v, want %v", removed, want)
@@ -69,14 +69,14 @@ func TestDeleteProfileRemovesLaunchFiles(t *testing.T) {
 		if err := s.PutProfile(NewProfile(id, "m.ninfer")); err != nil {
 			t.Fatal(err)
 		}
-		for _, ext := range []string{".ini", ".json", ".totals.json"} {
+		for _, ext := range []string{".ini", ".json", ".args", ".totals.json"} {
 			touch(t, s.LaunchPathExt(id, ext))
 		}
 	}
 	if err := s.DeleteProfile("p1"); err != nil {
 		t.Fatal(err)
 	}
-	if got := launchNames(t, s); !slices.Equal(got, []string{"p1-x.ini", "p1-x.json", "p1-x.totals.json"}) {
+	if got := launchNames(t, s); !slices.Equal(got, []string{"p1-x.args", "p1-x.ini", "p1-x.json", "p1-x.totals.json"}) {
 		t.Fatalf("left %v", got)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"infer-hub/internal/config"
 	"infer-hub/internal/llamacpp"
 	"infer-hub/internal/supervisor"
 	"infer-hub/internal/testsrv"
@@ -131,5 +132,24 @@ func TestLlamaModelsAndDefaultProfile(t *testing.T) {
 	}
 	if r, _ = e.app.Rescan(); len(r.Created) != 0 {
 		t.Fatalf("rescan created %v", r.Created)
+	}
+}
+
+// Stage 36.4: a llama.cpp profile previews as the .args text and `llama-server.exe <args>`.
+func TestLlamaPreview(t *testing.T) {
+	e := newEnv(t, true)
+	if err := llamacpp.WriteTestGGUF(filepath.Join(e.models, `M\m.gguf`), "llama", "M"); err != nil {
+		t.Fatal(err)
+	}
+	p := config.NewProfile("l", `M\m.gguf`)
+	llamacpp.Models{}.ApplyDefaults(&p, e.models, nil)
+	pv := e.app.Preview(p)
+	if !pv.OK || pv.Argv[0] != "llama-server.exe" || !strings.HasSuffix(pv.IniPath, "l.args") ||
+		pv.Ini != strings.Join(pv.Argv[1:], "\n")+"\n" || !strings.Contains(pv.CommandLine, "--ctx-size 32768") {
+		t.Fatalf("%+v", pv)
+	}
+	p.Options["port"] = 1
+	if pv = e.app.Preview(p); pv.OK || len(pv.Errors) == 0 {
+		t.Fatalf("%+v", pv)
 	}
 }

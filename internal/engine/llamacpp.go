@@ -1,8 +1,6 @@
 package engine
 
 import (
-	"fmt"
-
 	"infer-hub/internal/config"
 	"infer-hub/internal/launch"
 	"infer-hub/internal/llamacpp"
@@ -10,7 +8,8 @@ import (
 	"infer-hub/internal/memopts"
 )
 
-// Llama is the llama.cpp engine (§3.8), named "llamacpp" (an id for CSS classes and the API; the UI shows "llama.cpp"): `llama-server.exe -m … --host --port <options>`.
+// Llama is the llama.cpp engine (§3.8): `llama-server.exe -m … --host --port <options>`, the
+// argv kept in `<id>.args`. Its id is "llamacpp" (API, CSS classes); the UI shows "llama.cpp".
 var Llama Engine = llamaEngine{}
 
 type llamaEngine struct{ llamacpp.Models }
@@ -20,26 +19,28 @@ func (llamaEngine) ExeName() string { return config.LlamaServerExeName }
 
 func (llamaEngine) Family(modelPath string) string { return llamacpp.Family(modelPath) }
 
-func (llamaEngine) Catalog(family string) []memopts.Entry { return nil }
+func (llamaEngine) Catalog(family string) []memopts.Entry { return llamacpp.Catalog(family) }
 
-func (llamaEngine) Validate(p *config.Profile, modelsDir string) error { return nil }
+func (llamaEngine) Validate(p *config.Profile, modelsDir string) error {
+	return llamacpp.Validate(p, modelsDir)
+}
 
 func (llamaEngine) LaunchExt() string { return ".args" }
 
-var errNotYet = fmt.Errorf("llama.cpp launch is not built yet")
-
-func (llamaEngine) Build(in launch.Input) (*launch.Launch, error) { return nil, errNotYet }
+func (llamaEngine) Build(in launch.Input) (*launch.Launch, error) { return llamacpp.Build(in) }
 
 func (llamaEngine) Write(in launch.Input, path string) (*launch.Launch, error) {
-	return nil, errNotYet
+	return llamacpp.Write(in, path)
 }
 
 func (llamaEngine) Command(st config.Settings) Cmd { return Cmd{Exe: st.LlamaServerExe} }
 
-func (llamaEngine) Argv(c Cmd) []string { return []string{c.Exe} }
+// Argv: the exe and the launch's arguments (the port is among them).
+func (llamaEngine) Argv(c Cmd) []string { return llamacpp.Argv(c.Exe, c.Args) }
 
-func (llamaEngine) Dir(exe string) string { return "" }
+func (llamaEngine) Dir(exe string) string { return llamacpp.Dir(exe) }
 
+// Env: unchanged (§3.8).
 func (llamaEngine) Env(base []string) []string { return base }
 
 func (llamaEngine) Parse(line string) *logparse.Event { return nil }

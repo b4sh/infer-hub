@@ -57,7 +57,7 @@ func (s *Store) SweepLaunch(keep []string) (removed, failed []string, err error)
 // removeLaunchFiles removes a profile's launch files of every engine and Basalt's counters.
 // Missing files are fine; other errors are ignored (the next sweep retries).
 func (s *Store) removeLaunchFiles(id string) {
-	for _, ext := range []string{".ini", ".json", TotalsSuffix} {
+	for _, ext := range []string{".ini", ".json", ".args", TotalsSuffix} {
 		os.Remove(s.LaunchPathExt(id, ext))
 	}
 }
