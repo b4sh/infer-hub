@@ -825,7 +825,7 @@ function setDirty(v) {
 // ---------- editor ----------
 function renderModelSelect(current) {
   const files = S.models.map((m) => m.file)
-  const opts = files.map((f) => el("option", { value: f, textContent: ChatLib.engineOf(f) === "basalt" ? `${f} (Basalt)` : ChatLib.engineOf(f) === "llamacpp" ? `${f} (llama.cpp)` : f }))
+  const opts = files.map((f) => el("option", { value: f, textContent: ChatLib.engineOf(f) === "basalt" ? `${f} (Basalt)` : ChatLib.engineOf(f) === "llamacpp" ? `${f} (llama.cpp)` : `${f} (ninfer)` }))
   if (current && !files.includes(current)) opts.unshift(el("option", { value: current, textContent: `${current} (not found)` }))
   $("f-model").replaceChildren(...opts)
   $("f-model").value = current || ""
