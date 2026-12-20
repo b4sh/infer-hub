@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- llama.cpp as a third engine: `*.gguf` models run on `llama-server.exe` (Settings > Engines,
+  optional). Models are found in the models folder and its subfolders; vision projectors,
+  drafters and split parts are not listed as models. The default profile uses `--fit on`, flash
+  attention, a q8_0 KV cache, 32K context and the model folder's `mmproj` and drafter. The editor
+  offers llama-server's main options, pickers for the folder's `mmproj` and drafter files, and
+  shows option warnings in the launch preview; any other option is a custom option. The launch
+  file is an `.args` file. Usage, prefill and decode speed, draft acceptance and tool calls are
+  read from llama-server's log; image input works when an `mmproj` is set. A start that runs out
+  of memory steps the context down only with `fit off`. The tuner is for ninfer profiles only.
+
 ## 1.6.1 — 2026-12-19
 
 ### Added

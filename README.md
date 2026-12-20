@@ -19,9 +19,10 @@ so a model is there when you need it and gone when you don't.
 
 - **Models on demand.** Start a model when you sit down to work, stop it to give the GPU back to
   a game or a render. Switching models is one click.
-- **Two engines.** [ninfer](https://github.com/iamwavecut/ninfer-all) for `*.ninfer` models and
-  [Basalt](https://github.com/jesdga95/basalt) for `*.basalt` models. Infer Hub picks the engine
-  from the model file.
+- **Three engines.** [ninfer](https://github.com/iamwavecut/ninfer-all) for `*.ninfer` models,
+  [Basalt](https://github.com/jesdga95/basalt) for `*.basalt` models and
+  [llama.cpp](https://github.com/ggml-org/llama.cpp) (`llama-server.exe`) for `*.gguf` models.
+  Infer Hub picks the engine from the model file.
 - **Many profiles per model.** Keep a long-context profile for agent work next to a fast one for
   chat, each with its own context size, speculative decoding and engine options.
 - **Fits your GPU.** The built-in tuner measures the largest context your VRAM holds, and a start
@@ -45,7 +46,9 @@ so a model is there when you need it and gone when you don't.
 - **Engines** (separate downloads, Infer Hub does not include them):
   - [ninfer-all](https://github.com/iamwavecut/ninfer-all) for `*.ninfer` models.
   - [Basalt](https://github.com/jesdga95/basalt) for `*.basalt` models (optional).
-- **Models:** `*.ninfer` and `*.basalt` model files.
+  - [llama.cpp](https://github.com/ggml-org/llama.cpp/releases) for `*.gguf` models (optional; a
+    Windows CUDA build with `llama-server.exe`).
+- **Models:** `*.ninfer`, `*.basalt` and `*.gguf` model files.
 
 Needs Windows x64 and an NVIDIA GPU.
 
@@ -58,11 +61,16 @@ C:\LocalAI\
 ├── infer-hub.exe
 ├── engines\
 │   ├── ninfer\          ← unpacked ninfer-all release (ninfer-serve.exe)
-│   └── basalt\          ← unpacked Basalt release (bin\basalt.exe)
+│   ├── basalt\          ← unpacked Basalt release (bin\basalt.exe)
+│   └── llamacpp\        ← unpacked llama.cpp release (llama-server.exe)
 └── models\
     ├── Qwen4-9B.ninfer           ← *.ninfer files go directly here
-    └── Qwen4-35B-A3B\            ← a Basalt model pack may keep its own folder
-        └── Qwen4-35B-A3B.basalt
+    ├── Qwen4-35B-A3B\            ← a Basalt model pack may keep its own folder
+    │   └── Qwen4-35B-A3B.basalt
+    └── Muse-Glimmer-GGUF\        ← a GGUF model in its own folder, with its sidecars
+        ├── Muse-Glimmer-UD-IQ3_XXS.gguf
+        ├── mmproj-Muse-Glimmer-Q4_K_M.gguf   ← vision projector (image input)
+        └── dflash-Muse-Glimmer-Q4_K_M.gguf   ← drafter (speculative decoding)
 ```
 
 To update an engine, unpack the new release next to the old one and change the path in Settings.
@@ -76,7 +84,8 @@ profiles are kept.
    at the first start.
 2. In Settings choose the models folder (`C:\LocalAI\models`) and `ninfer-serve.exe`
    (`C:\LocalAI\engines\ninfer\ninfer-serve.exe`). For Basalt models also set `basalt.exe`
-   (`C:\LocalAI\engines\basalt\bin\basalt.exe`).
+   (`C:\LocalAI\engines\basalt\bin\basalt.exe`), for GGUF models `llama-server.exe`
+   (`C:\LocalAI\engines\llamacpp\llama-server.exe`).
 3. Every model gets a default profile. Press **Start** on one, or use the tuner first to find the
    largest context that fits your GPU and save it as a profile.
 4. Point your client at `http://127.0.0.1:8080/v1`. That's it.
@@ -117,6 +126,14 @@ first start of a Basalt profile). It makes that environment with
 [uv](https://docs.astral.sh/uv/) from `uv.lock` when `uv` is on `PATH`, else with pip; the Python
 it starts from comes from the `py` launcher or `python.exe` on `PATH`. Making it needs the network
 once and 60–90 MB of disk; Settings shows which file and installer it uses.
+
+**llama.cpp.** A `*.gguf` model's default profile uses `--fit on` (llama-server places the
+layers in the free GPU memory itself), flash attention, a q8_0 KV cache, one slot and 32K
+context, plus the vision projector (`mmproj*`) and drafter (`dflash*`, `mtp*`, …) found in the
+model's folder; with both, the projector runs on the CPU so the drafter fits. Sidecar files and
+split parts (`-00002-of-…`) are not listed as models. Any other `llama-server` option can be
+added as a custom option (`true` = `--name`, `false` = `--no-name`). The tuner is for ninfer
+profiles only.
 
 **Command line.**
 
