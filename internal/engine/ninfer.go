@@ -23,6 +23,8 @@ func (ninfer) Validate(p *config.Profile, modelsDir string) error {
 	return launch.Validate(p, modelsDir)
 }
 
+func (ninfer) Warnings(*config.Profile, string) []string { return nil }
+
 func (ninfer) LaunchExt() string { return ".ini" }
 
 func (ninfer) Build(in launch.Input) (*launch.Launch, error) { return launch.Build(in) }

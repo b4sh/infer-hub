@@ -31,6 +31,8 @@ type Engine interface {
 	// Validate checks a profile's own fields and its options for this engine; option problems
 	// come as *launch.Error.
 	Validate(p *config.Profile, modelsDir string) error
+	// Warnings are option checks that do not stop a save or start (§3.6; llama.cpp only so far).
+	Warnings(p *config.Profile, modelsDir string) []string
 	// LaunchExt is the launch file's extension (".ini").
 	LaunchExt() string
 	// Build renders the launch file (Launch.Ini is its text); Write also writes it atomically.

@@ -1,0 +1,90 @@
+package llamacpp
+
+import (
+	"fmt"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"infer-hub/internal/memopts"
+)
+
+func catalogEntry(key string) (memopts.Entry, bool) {
+	for _, e := range catalog {
+		if e.Key == key {
+			return e, true
+		}
+	}
+	return memopts.Entry{}, false
+}
+
+// Warnings are the catalog's checks of a profile's options (§3.6): they do not stop a save or
+// a start. An option outside the catalog, a value outside its list or range, a draft spec-type
+// without model-draft, model-draft without a draft spec-type, a sidecar outside the model's
+// folder. modelPath is the model's absolute path. Options with errors (Problems) are skipped.
+func Warnings(opts map[string]any, modelsDir, modelPath string) []string {
+	norm, _ := normalize(opts)
+	keys := make([]string, 0, len(norm))
+	for k := range norm {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var out []string
+	for _, k := range keys {
+		v := norm[k]
+		e, ok := catalogEntry(k)
+		if !ok {
+			out = append(out, fmt.Sprintf("%s is not in the runner's catalog: passed to llama-server as --%s", k, k))
+			continue
+		}
+		if k == "spec-type" {
+			if s, isStr := v.(string); isStr {
+				for _, t := range strings.Split(s, ",") {
+					if t = strings.TrimSpace(t); !contains(SpecTypes, t) {
+						out = append(out, fmt.Sprintf("spec-type %s is not one of %s", t, strings.Join(SpecTypes, ", ")))
+					}
+				}
+				continue
+			}
+		}
+		if msg := memopts.CheckValue(&e, v, ""); msg != "" {
+			out = append(out, k+" "+msg)
+		}
+	}
+	spec, _ := norm["spec-type"].(string)
+	drafting := false
+	for _, t := range strings.Split(spec, ",") {
+		if strings.HasPrefix(strings.TrimSpace(t), "draft-") {
+			drafting = true
+		}
+	}
+	_, hasDraft := norm["model-draft"]
+	switch {
+	case drafting && !hasDraft:
+		out = append(out, fmt.Sprintf("spec-type %s needs model-draft (a drafter file)", spec))
+	case hasDraft && !drafting:
+		out = append(out, "model-draft is set but spec-type is not a draft-* type: the drafter is loaded but not used")
+	}
+	if modelPath != "" {
+		dir := filepath.Dir(modelPath)
+		for _, k := range PathOptions {
+			s, isStr := norm[k].(string)
+			if !isStr || strings.TrimSpace(s) == "" {
+				continue
+			}
+			if !strings.EqualFold(filepath.Clean(filepath.Dir(AbsPath(modelsDir, s))), filepath.Clean(dir)) {
+				out = append(out, fmt.Sprintf("%s %s is not in the model's folder: check it belongs to this model", k, s))
+			}
+		}
+	}
+	return out
+}
+
+func contains(l []string, s string) bool {
+	for _, x := range l {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}

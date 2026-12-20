@@ -944,6 +944,7 @@ type Preview struct {
 	Argv        []string `json:"argv,omitempty"`
 	CommandLine string   `json:"commandLine,omitempty"`
 	Errors      []string `json:"errors,omitempty"`
+	Warnings    []string `json:"warnings,omitempty"` // option checks that do not stop a start (§3.6)
 }
 
 // Preview renders a (possibly unsaved) profile.
@@ -970,7 +971,8 @@ func (a *App) Preview(p config.Profile) Preview {
 	ini := a.store.LaunchPathExt(p.ID, eng.LaunchExt())
 	c.LaunchPath, c.Port, c.Args = ini, st.ServerPort, l.Args
 	argv := eng.Argv(c)
-	return Preview{OK: true, Ini: l.Ini, IniPath: ini, Argv: argv, CommandLine: CommandLine(argv)}
+	return Preview{OK: true, Ini: l.Ini, IniPath: ini, Argv: argv, CommandLine: CommandLine(argv),
+		Warnings: eng.Warnings(&p, st.ModelsDir)}
 }
 
 // CommandLine joins argv for display, quoting arguments with spaces or quotes.

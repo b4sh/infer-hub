@@ -26,6 +26,8 @@ func (basaltEngine) Validate(p *config.Profile, modelsDir string) error {
 	return basalt.Validate(p, modelsDir)
 }
 
+func (basaltEngine) Warnings(*config.Profile, string) []string { return nil }
+
 func (basaltEngine) LaunchExt() string { return ".json" }
 
 func (basaltEngine) Build(in launch.Input) (*launch.Launch, error) { return basalt.Build(in) }

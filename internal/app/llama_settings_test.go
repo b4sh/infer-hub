@@ -148,6 +148,13 @@ func TestLlamaPreview(t *testing.T) {
 		pv.Ini != strings.Join(pv.Argv[1:], "\n")+"\n" || !strings.Contains(pv.CommandLine, "--ctx-size 32768") {
 		t.Fatalf("%+v", pv)
 	}
+	if len(pv.Warnings) != 0 {
+		t.Fatalf("default profile warnings %v", pv.Warnings)
+	}
+	p.Options["cache-type-k"] = "q3"
+	if pv = e.app.Preview(p); !pv.OK || len(pv.Warnings) != 1 || !strings.Contains(pv.Warnings[0], "cache-type-k") {
+		t.Fatalf("warnings %+v", pv)
+	}
 	p.Options["port"] = 1
 	if pv = e.app.Preview(p); pv.OK || len(pv.Errors) == 0 {
 		t.Fatalf("%+v", pv)

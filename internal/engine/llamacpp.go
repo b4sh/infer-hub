@@ -25,6 +25,10 @@ func (llamaEngine) Validate(p *config.Profile, modelsDir string) error {
 	return llamacpp.Validate(p, modelsDir)
 }
 
+func (llamaEngine) Warnings(p *config.Profile, modelsDir string) []string {
+	return llamacpp.Warnings(p.Options, modelsDir, p.ModelPath(modelsDir))
+}
+
 func (llamaEngine) LaunchExt() string { return ".args" }
 
 func (llamaEngine) Build(in launch.Input) (*launch.Launch, error) { return llamacpp.Build(in) }
