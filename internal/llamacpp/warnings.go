@@ -72,6 +72,11 @@ func Warnings(opts map[string]any, modelsDir, modelPath string) []string {
 	case hasDraft && !drafting:
 		out = append(out, "model-draft is set but spec-type is not a draft-* type: the drafter is loaded but not used")
 	}
+	if _, hasCtx := norm["ctx-size"]; hasDraft && !hasCtx && !FitOff(opts) {
+		// review of Stage 36 on the real server: fit gives the whole free memory to the context
+		// and the drafter's cudaMalloc fails at start
+		out = append(out, "model-draft without ctx-size: fit does not measure the drafter and gives the context all free GPU memory, so the drafter cannot load; set ctx-size")
+	}
 	if modelPath != "" {
 		dir := filepath.Dir(modelPath)
 		for _, k := range PathOptions {

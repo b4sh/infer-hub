@@ -92,6 +92,26 @@ func TestWarnings(t *testing.T) {
 	}
 }
 
+// Review of Stage 36 (real server): a drafter with fit on needs a set ctx-size.
+func TestWarningDrafterWithoutContext(t *testing.T) {
+	d := map[string]any{"model-draft": `Muse\dflash.gguf`, "spec-type": "draft-dflash"}
+	if w := warn(d); !strings.Contains(w, "fit does not measure the drafter") {
+		t.Errorf("fit on: %q", w)
+	}
+	for _, extra := range []map[string]any{{"ctx-size": 32768}, {"--CTX_SIZE": 32768}, {"fit": "off"}} {
+		o := map[string]any{}
+		for k, v := range d {
+			o[k] = v
+		}
+		for k, v := range extra {
+			o[k] = v
+		}
+		if w := warn(o); strings.Contains(w, "fit does not measure") {
+			t.Errorf("%v: %q", extra, w)
+		}
+	}
+}
+
 // Review of Stage 36: options that would hide the log or change its lines are refused.
 func TestLogOptionsReserved(t *testing.T) {
 	for _, k := range []string{"log-disable", "--log-file", "log_prefix", "log-timestamps", "LOG-COLORS"} {

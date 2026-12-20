@@ -130,7 +130,9 @@ once and 60–90 MB of disk; Settings shows which file and installer it uses.
 **llama.cpp.** A `*.gguf` model's default profile uses `--fit on` (llama-server places the
 layers in the free GPU memory itself), flash attention, a q8_0 KV cache, one slot and 32K
 context, plus the vision projector (`mmproj*`) and drafter (`dflash*`, `mtp*`, …) found in the
-model's folder; with both, the projector runs on the CPU so the drafter fits. Sidecar files and
+model's folder; with both, the projector runs on the CPU so the drafter fits. Keep a context
+size set when a drafter is used: without one, fit gives all free GPU memory to the context and
+the drafter no longer fits. Sidecar files and
 split parts (`-00002-of-…`) are not listed as models. Any other `llama-server` option can be
 added as a custom option (`true` = `--name`, `false` = `--no-name`). The tuner is for ninfer
 profiles only.
