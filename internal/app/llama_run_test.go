@@ -203,6 +203,33 @@ func TestLlamaUnsetContext(t *testing.T) {
 	}
 }
 
+// Review of Stage 36: the ready event carries the server's context even when the context line is
+// read after /health said ready.
+func TestLlamaUnsetContextLateLine(t *testing.T) {
+	e := llamaEnv(t, "llama", map[string]any{"ctx-size": nil}, "FAKE_UNSET_CTX=232960", "FAKE_READY=health", "FAKE_CTX_LINE_AFTER_MS=400")
+	evs, stop := e.app.Subscribe()
+	defer stop()
+	if err := e.app.StartServer("l-default"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.After(20 * time.Second)
+	for {
+		select {
+		case ev := <-evs:
+			se, ok := ev.Data.(supervisor.Event)
+			if !ok || se.Type != supervisor.EvReady {
+				continue
+			}
+			if se.Context != 232960 {
+				t.Fatalf("ready with context %d", se.Context)
+			}
+			return
+		case <-deadline:
+			t.Fatalf("no ready event: %+v", lastError(e))
+		}
+	}
+}
+
 // Review of Stage 36: option names are stored normalized, so the context, step-down and the UI
 // read `ctx-size` and `mmproj` however they were typed.
 func TestLlamaOptionNamesNormalized(t *testing.T) {

@@ -34,6 +34,7 @@ var reserved = map[string]string{
 	"log-prefix":     "would change the log lines the runner reads",
 	"log-timestamps": "would change the log lines the runner reads",
 	"log-colors":     "would change the log lines the runner reads",
+	"log-jsonl":      "would change the log lines the runner reads",
 }
 
 // PathOptions may be relative to the models directory; the launch makes them absolute.
@@ -46,8 +47,13 @@ func NormalizeName(k string) string {
 	return strings.TrimPrefix(k, "--")
 }
 
+// reservedWhy: k or its `no-` form (`no-log-prefix` is `--no-log-prefix`, the false of
+// `log-prefix`) is reserved.
 func reservedWhy(k string) (string, bool) {
 	if why, ok := reserved[k]; ok {
+		return why, true
+	}
+	if why, ok := reserved[strings.TrimPrefix(k, "no-")]; ok {
 		return why, true
 	}
 	if strings.HasPrefix(k, "hf-") {

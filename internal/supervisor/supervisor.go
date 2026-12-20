@@ -399,6 +399,24 @@ func contextOf(p *config.Profile, key string) (n int, set, ok bool) {
 	return n, set, ok
 }
 
+// waitContext waits up to d for Run.Context to be set from the log (or quit).
+func (s *Supervisor) waitContext(quit <-chan struct{}, d time.Duration) {
+	deadline := time.Now().Add(d)
+	for time.Now().Before(deadline) {
+		s.mu.Lock()
+		known := s.run.Context > 0
+		s.mu.Unlock()
+		if known {
+			return
+		}
+		select {
+		case <-quit:
+			return
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
 // ctxText is " (N tokens)", or "" when N is not known.
 func ctxText(n int) string {
 	if n <= 0 {
@@ -519,6 +537,11 @@ func (s *Supervisor) startAttempts(req Request, quit <-chan struct{}) (*Result, 
 		s.mu.Unlock()
 
 		url, pr, err := s.attempt(eng, argv, req.Port, ctxTokens, timeout, quit)
+		if err == nil && enginePicks && ctxTokens == 0 {
+			// ready by /health can come before the log goroutine reads the context line
+			// (n_ctx_slot, logged before the load ends): wait a little for it
+			s.waitContext(quit, 2*time.Second)
+		}
 		if err == nil {
 			s.mu.Lock()
 			res := &Result{URL: url, Context: s.run.Context, InitialContext: s.run.InitialContext,

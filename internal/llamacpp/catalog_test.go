@@ -114,10 +114,15 @@ func TestWarningDrafterWithoutContext(t *testing.T) {
 
 // Review of Stage 36: options that would hide the log or change its lines are refused.
 func TestLogOptionsReserved(t *testing.T) {
-	for _, k := range []string{"log-disable", "--log-file", "log_prefix", "log-timestamps", "LOG-COLORS"} {
+	for _, k := range []string{"log-disable", "--log-file", "log_prefix", "log-timestamps", "LOG-COLORS",
+		"no-log-prefix", "--no-log-timestamps", "log-jsonl", "no-log-jsonl", "no-host"} {
 		probs := Problems(map[string]any{k: true})
-		if len(probs) != 1 || !strings.Contains(probs[0], "log") {
+		if len(probs) != 1 || !(strings.Contains(probs[0], "log") || strings.Contains(probs[0], "launcher")) {
 			t.Errorf("%s: %v", k, probs)
 		}
+	}
+	// a no- form of an option that is not reserved stays free
+	if probs := Problems(map[string]any{"no-mmap": true, "no-warmup": true}); len(probs) != 0 {
+		t.Errorf("%v", probs)
 	}
 }

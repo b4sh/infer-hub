@@ -23,6 +23,7 @@ import (
 //	                 at start, exit 1) | fit-warn (the fitting E line that is not fatal, then ok)
 //	                 | crash-after-ready
 //	FAKE_UNSET_CTX   the context without ctx-size (default 32768), logged as n_ctx_slot
+//	FAKE_CTX_LINE_AFTER_MS  log n_ctx_slot this long after /health is ready (default before)
 //	FAKE_FIT_CONTEXT largest ctx-size that fits with --fit off; above it the cudaMalloc OOM lines,
 //	                 exit 1 (with fit on the fake starts: fit moves layers to RAM)
 //	FAKE_READY       both (default) | health (no log lines) | line (/health stays 503)
@@ -194,8 +195,16 @@ func mainLlama(argv []string, out io.Writer) int {
 	if mode == "hang" {
 		sleepForever()
 	}
-	lg.log("I", fmt.Sprintf("srv load_model: initializing, n_slots = 1, n_ctx_slot = %d, kv_unified = 'false'", ctx))
+	ctxLine := fmt.Sprintf("srv load_model: initializing, n_slots = 1, n_ctx_slot = %d, kv_unified = 'false'", ctx)
+	late := envInt("FAKE_CTX_LINE_AFTER_MS", 0)
+	if late == 0 {
+		lg.log("I", ctxLine)
+	}
 	loaded.Store(true)
+	if late > 0 { // the context line after /health is ready (the log read lagging behind)
+		time.Sleep(time.Duration(late) * time.Millisecond)
+		lg.log("I", ctxLine)
+	}
 	if ready != "health" {
 		lg.log("I", "srv server_run_i: model loaded")
 		lg.log("I", fmt.Sprintf("srv server_on_li: listening on http://localhost:%d", port))
