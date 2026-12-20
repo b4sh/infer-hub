@@ -59,10 +59,23 @@ func TestBuildArgv(t *testing.T) {
 	if Dir(`C:\llama\llama-server.exe`) != `C:\llama` {
 		t.Fatal("dir")
 	}
-	// an absolute model path stays
+	// an absolute model path stays; without an alias the file name is the model id
 	l, err = Build(launch.Input{Profile: profile(`D:\m.gguf`, nil), ModelsDir: models, Port: 1})
-	if err != nil || l.Args[1] != `D:\m.gguf` || len(l.Args) != 6 {
+	if err != nil || l.Args[1] != `D:\m.gguf` || len(l.Args) != 8 || l.Args[6] != "--alias" || l.Args[7] != "m" {
 		t.Fatal(l, err)
+	}
+}
+
+func TestDefaultAlias(t *testing.T) {
+	for in, want := range map[string]string{
+		`C:\models\Qwen\Qwen3-8B-Q4_K_M.gguf`:          "Qwen3-8B-Q4_K_M",
+		`C:\models\big\Big-Q8_0-00001-of-00003.GGUF`:   "Big-Q8_0",
+		`C:\models\x\model.v2`:                         "model.v2",
+		`D:\a\gemma-3-27b-it-q4_0-00002-of-00002.gguf`: "gemma-3-27b-it-q4_0",
+	} {
+		if got := DefaultAlias(in); got != want {
+			t.Errorf("%s: %q, want %q", in, got, want)
+		}
 	}
 }
 
@@ -72,7 +85,7 @@ func TestBuildNamesAndOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(l.Args[6:], " "); got != "--ctx-size 2048" {
+	if got := strings.Join(l.Args[6:], " "); got != "--alias m --ctx-size 2048" {
 		t.Fatalf("%q", got)
 	}
 }

@@ -82,7 +82,7 @@ async function discover(cfg, base) {
     const output = cfg.output ?? Math.min(Math.floor(ctx / 4), 32768)
     const vision = props?.modalities?.vision === true
     const efforts = effortsFromProps(props)
-    const name = m.id.split("/").pop().replace(/\.gguf$/i, "")
+    const name = m.id.split(/[\\/]/).pop().replace(/\.gguf$/i, "")
 
     // Shape of Model.Info from @opencode/schema
     models.push({

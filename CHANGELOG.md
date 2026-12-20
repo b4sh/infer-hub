@@ -12,6 +12,11 @@
   file is an `.args` file. Usage, prefill and decode speed, draft acceptance and tool calls are
   read from llama-server's log; image input works when an `mmproj` is set. A start that runs out
   of memory steps the context down only with `fit off`. The tuner is for ninfer profiles only.
+  The model id in `/v1/models` is the GGUF file name (without `.gguf` and the split suffix)
+  unless the profile sets `alias`.
+
+### Fixed
+- The OpenCode plugin shows a model's file name, not its whole Windows path.
 
 ## 1.6.1 — 2026-12-19
 

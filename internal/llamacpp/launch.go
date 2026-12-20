@@ -177,7 +177,8 @@ func order(opts map[string]any) []string {
 }
 
 // Build validates the profile (with overrides) and makes the argv after the exe (§3.8):
-// `-m <abs model> --host 127.0.0.1 --port <port>` then `--name value` per option, `--name` /
+// `-m <abs model> --host 127.0.0.1 --port <port>`, `--alias <file name>` unless the profile
+// sets one, then `--name value` per option, `--name` /
 // `--no-name` for true / false, sidecar paths absolute. Launch.Ini is the .args file: the same
 // arguments, one per line; Launch.Args holds them.
 func Build(in launch.Input) (*launch.Launch, error) {
@@ -208,6 +209,10 @@ func Build(in launch.Input) (*launch.Launch, error) {
 		return nil, &launch.Error{Problems: probs}
 	}
 	args := []string{"-m", modelPath, "--host", Host, "--port", strconv.Itoa(in.Port)}
+	if _, ok := opts["alias"]; !ok {
+		// without an alias llama-server reports the -m path as the model id (/v1/models)
+		args = append(args, "--alias", DefaultAlias(modelPath))
+	}
 	for _, k := range order(opts) {
 		switch v := opts[k].(type) {
 		case bool:
@@ -230,6 +235,18 @@ func Build(in launch.Input) (*launch.Launch, error) {
 		}
 	}
 	return &launch.Launch{Ini: strings.Join(args, "\n") + "\n", ModelPath: modelPath, Options: opts, Args: args}, nil
+}
+
+var splitRE = regexp.MustCompile(`(?i)-\d{5}-of-\d{5}$`)
+
+// DefaultAlias is the model id llama-server reports when the profile sets no alias: the GGUF
+// file name without `.gguf` and without a split suffix (`-00001-of-00003`).
+func DefaultAlias(modelPath string) string {
+	name := filepath.Base(modelPath)
+	if strings.EqualFold(filepath.Ext(name), ".gguf") {
+		name = name[:len(name)-len(".gguf")]
+	}
+	return splitRE.ReplaceAllString(name, "")
 }
 
 // Write builds the argv and writes the .args file atomically to path.
