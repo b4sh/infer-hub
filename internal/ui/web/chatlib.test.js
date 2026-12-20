@@ -669,6 +669,9 @@ test("llama.cpp sidecar pickers: the model folder's files, none, a foreign value
   assert.equal(L.drafterSpecType("MTP-M.gguf"), "draft-mtp")
   assert.equal(L.drafterSpecType("eagle3-x.gguf"), "draft-eagle3")
   assert.equal(L.drafterSpecType("other.gguf"), "")
+  // the API's type wins: a drafter named without a prefix, known by its dflash architecture
+  assert.equal(L.drafterSpecType("M\\assistant.gguf", { specTypes: { "M\\assistant.gguf": "draft-dflash" } }), "draft-dflash")
+  assert.equal(L.drafterSpecType("M\\mtp-x.gguf", { specTypes: {} }), "draft-mtp")
 })
 
 test("llama.cpp monitor: acceptance tile only when drafting", () => {

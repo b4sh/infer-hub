@@ -3,6 +3,7 @@ package llamacpp
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -160,5 +161,72 @@ func TestCachedHeaderAndFamily(t *testing.T) {
 	}
 	if Family(filepath.Join(t.TempDir(), "none.gguf")) != "" || Family(t.TempDir()) != "" {
 		t.Error("missing file or folder has a family")
+	}
+}
+
+// Review of Stage 36: one cache entry a path, replaced when the file changes.
+func TestCachedHeaderOneEntryPerPath(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "m.gguf")
+	for i := 0; i < 3; i++ {
+		if err := WriteTestGGUF(p, fmt.Sprintf("arch%d", i), ""); err != nil {
+			t.Fatal(err)
+		}
+		os.Chtimes(p, time.Now().Add(time.Duration(i)*time.Hour), time.Now().Add(time.Duration(i)*time.Hour))
+		if f := Family(p); f != fmt.Sprintf("arch%d", i) {
+			t.Fatalf("%d: %q", i, f)
+		}
+	}
+	n := 0
+	cache.Range(func(k, _ any) bool {
+		if k == p {
+			n++
+		}
+		return true
+	})
+	if n != 1 {
+		t.Fatalf("%d entries for the path", n)
+	}
+}
+
+// Review of Stage 36: arrays of arrays (allowed by the GGUF spec) are skipped.
+func TestReadHeaderNestedArrays(t *testing.T) {
+	// [[u32 1, 2], [string "a"], [[u8 7]]]: an array of 3 arrays
+	var v []byte
+	v = append(v, le32(typeArray)...)
+	v = append(v, le64(3)...)
+	v = append(v, le32(typeUint32)...)
+	v = append(v, le64(2)...)
+	v = append(v, le32(1)...)
+	v = append(v, le32(2)...)
+	v = append(v, le32(typeString)...)
+	v = append(v, le64(1)...)
+	v = append(v, le64(1)...)
+	v = append(v, 'a')
+	v = append(v, le32(typeArray)...)
+	v = append(v, le64(1)...)
+	v = append(v, le32(typeUint8)...)
+	v = append(v, le64(1)...)
+	v = append(v, 7)
+	p := filepath.Join(t.TempDir(), "n.gguf")
+	if err := NewGGUF().Raw("x.nested", typeArray, v).Str("general.architecture", "nested").Write(p); err != nil {
+		t.Fatal(err)
+	}
+	h, err := ReadHeader(p)
+	if err != nil || h.Arch != "nested" {
+		t.Fatalf("%+v %v", h, err)
+	}
+	// nested deeper than the limit: an error, not a crash
+	var deep []byte
+	for i := 0; i < maxArrayDepth+1; i++ {
+		deep = append(deep, le32(typeArray)...)
+		deep = append(deep, le64(1)...)
+	}
+	deep = append(deep, le32(typeUint8)...)
+	deep = append(deep, le64(0)...)
+	if err := NewGGUF().Raw("x.deep", typeArray, deep[12:]).Write(p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadHeader(p); err == nil || !strings.Contains(err.Error(), "nested") {
+		t.Fatalf("deep: %v", err)
 	}
 }

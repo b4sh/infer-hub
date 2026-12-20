@@ -57,6 +57,13 @@ type Engine interface {
 	ToolMarker(family string) string
 	// ContextKey is the option holding the context size ("max-context"; llama.cpp "ctx-size").
 	ContextKey() string
+	// UnsetContext is the context the server uses when the profile sets none: own is false when
+	// the engine has no rule of its own (the supervisor assumes its default); n 0 = not known
+	// before the server logs it (llama.cpp with fit on).
+	UnsetContext(p *config.Profile, modelsDir string) (n int, own bool)
+	// NormalizeOptions returns the options under the names the engine reads (§3.6, §3.8); the
+	// same map when the engine does not rename.
+	NormalizeOptions(opts map[string]any) map[string]any
 	// StepDown: the runner's context step-down may run for these options (llama.cpp: only with
 	// fit off, §3.8).
 	StepDown(opts map[string]any) bool

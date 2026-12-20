@@ -79,4 +79,25 @@ func TestWarnings(t *testing.T) {
 	if w := warn(map[string]any{"mmproj": `muse\MMPROJ.gguf`}); w != "" {
 		t.Error(w)
 	}
+	// a verbosity below info hides the lines the runner reads (review of Stage 36)
+	for _, v := range []any{0, 2, "1", json.Number("2")} {
+		if w := warn(map[string]any{"verbosity": v}); !strings.Contains(w, "hides llama-server's info lines") {
+			t.Errorf("verbosity %v: %q", v, w)
+		}
+	}
+	for _, v := range []any{3, 4, "5"} {
+		if w := warn(map[string]any{"log-verbosity": v}); strings.Contains(w, "hides") {
+			t.Errorf("log-verbosity %v: %q", v, w)
+		}
+	}
+}
+
+// Review of Stage 36: options that would hide the log or change its lines are refused.
+func TestLogOptionsReserved(t *testing.T) {
+	for _, k := range []string{"log-disable", "--log-file", "log_prefix", "log-timestamps", "LOG-COLORS"} {
+		probs := Problems(map[string]any{k: true})
+		if len(probs) != 1 || !strings.Contains(probs[0], "log") {
+			t.Errorf("%s: %v", k, probs)
+		}
+	}
 }

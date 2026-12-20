@@ -27,6 +27,13 @@ var reserved = map[string]string{
 	"config":        "is set by the launcher",
 	"models-preset": "is router mode, which the runner does not use",
 	"models-dir":    "is router mode, which the runner does not use",
+	// the runner reads llama-server's log on stderr: readiness, start errors, OOM (step-down),
+	// usage and speed (§3.8); these would hide it or change its line format
+	"log-disable":    "would hide the log the runner reads",
+	"log-file":       "would move the log the runner reads",
+	"log-prefix":     "would change the log lines the runner reads",
+	"log-timestamps": "would change the log lines the runner reads",
+	"log-colors":     "would change the log lines the runner reads",
 }
 
 // PathOptions may be relative to the models directory; the launch makes them absolute.
@@ -236,3 +243,43 @@ func Argv(exe string, args []string) []string { return append([]string{exe}, arg
 
 // Dir is the working directory: the exe's folder (its DLLs are there).
 func Dir(exe string) string { return filepath.Dir(exe) }
+
+// NormalizeKeys returns opts with each name normalized (NormalizeName), so the rest of the runner
+// (context, step-down, the UI) reads `ctx-size` however it was written (`--ctx-size`,
+// `CTX_SIZE`). Names that are malformed or that two keys normalize to stay as they are: the
+// launch's checks report them. Nil stays nil.
+func NormalizeKeys(opts map[string]any) map[string]any {
+	if opts == nil {
+		return nil
+	}
+	count := map[string]int{}
+	for raw := range opts {
+		count[NormalizeName(raw)]++
+	}
+	out := make(map[string]any, len(opts))
+	for raw, v := range opts {
+		k := NormalizeName(raw)
+		if !nameRE.MatchString(k) || count[k] > 1 {
+			k = raw
+		}
+		out[k] = v
+	}
+	return out
+}
+
+// UnsetContext is the context llama-server uses without ctx-size: with fit off the model's
+// trained context (`<arch>.context_length` in the GGUF header), with fit on the one fit picks,
+// known only from the log (0; also 0 when the header has none).
+func UnsetContext(opts map[string]any, modelPath string) int {
+	if !FitOff(opts) {
+		return 0
+	}
+	h, err := CachedHeader(modelPath)
+	if err != nil || h.Arch == "" {
+		return 0
+	}
+	if n, ok := h.Int(h.Arch + ".context_length"); ok && n > 0 && n <= math.MaxInt32 {
+		return int(n)
+	}
+	return 0
+}

@@ -871,7 +871,9 @@ func (a *App) putProfile(p config.Profile) (*ProfileView, *Error) {
 	if p.Name == "" {
 		p.Name = p.ID
 	}
-	if err := engine.ForProfile(&p).Validate(&p, a.Settings().ModelsDir); err != nil {
+	eng := engine.ForProfile(&p)
+	p.Options = eng.NormalizeOptions(p.Options) // stored under the names the runner reads (§3.8)
+	if err := eng.Validate(&p, a.Settings().ModelsDir); err != nil {
 		return nil, validationError(err)
 	}
 	if err := a.store.PutProfile(p); err != nil {

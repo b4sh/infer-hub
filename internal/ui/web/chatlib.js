@@ -769,8 +769,11 @@ const ChatLib = (() => {
     return out
   }
 
-  // spec-type a drafter file gets by its name (the default profile's rule, §3.8): "" = unknown.
-  function drafterSpecType(file) {
+  // spec-type a drafter file gets: the API's (catalog.sidecars.specTypes, by name or by its dflash
+  // architecture), else by its name (the default profile's rule, §3.8); "" = unknown.
+  function drafterSpecType(file, sidecars) {
+    const known = sidecars && sidecars.specTypes && sidecars.specTypes[file]
+    if (known) return known
     const n = String(file || "").replace(/^.*[\\/]/, "").toLowerCase()
     for (const [p, t] of [["dflash2", "draft-dflash2"], ["dflash", "draft-dflash"], ["dspark", "draft-dspark"], ["eagle3", "draft-eagle3"], ["mtp", "draft-mtp"]])
       if (n.startsWith(p)) return t

@@ -35,3 +35,34 @@ func TestAnalyzeBasaltMarkup(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 }
+
+// Review of Stage 36: `<|message|>` is markup only in a llama.cpp answer; llama.cpp's
+// `<tool_call>` (Hermes / Qwen families) is found too.
+func TestMarkersPerEngine(t *testing.T) {
+	text := "the channel token <|message|> in plain prose"
+	if AnalyzeMarkup(text) != nil || AnalyzeMarkupFor("ninfer", text) != nil || AnalyzeMarkupFor("basalt", text) != nil {
+		t.Fatal("message marker counted for ninfer / Basalt")
+	}
+	if got, _ := Classify(200, jsonResp(text, "stop")); got == ResultMarkup {
+		t.Fatal("replay: message marker counted without an engine")
+	}
+	a := AnalyzeMarkupFor("llamacpp", testsrv.LlamaMarkup)
+	if a == nil || a.ToolName == nil || *a.ToolName != "shell" {
+		t.Fatalf("%+v", a)
+	}
+	if b := AnalyzeMarkupFor("llamacpp", "x "+testsrv.BasaltMarkup); b == nil || *b.ToolName != "shell" {
+		t.Fatalf("%+v", b)
+	}
+	if got, _ := ClassifyFor("llamacpp", 200, jsonResp(testsrv.LlamaMarkup, "stop")); got != ResultMarkup {
+		t.Fatal(got)
+	}
+	// ninfer's marker is not llama.cpp's
+	if AnalyzeMarkupFor("llamacpp", proxy.Marker+`{"name":"x"}`) != nil {
+		t.Fatal("ninfer marker in a llama.cpp answer")
+	}
+	r := Build(&proxy.Capture{Status: 200, ContentType: "application/json", Response: jsonResp(testsrv.LlamaMarkup, "stop"),
+		SentBody: []byte(`{"tools":[]}`)}, Context{Versions: Versions{Runner: "t", Engine: "llamacpp"}})
+	if r.ToolName == nil || *r.ToolName != "shell" {
+		t.Fatalf("%+v", r)
+	}
+}

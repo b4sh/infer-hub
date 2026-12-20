@@ -117,8 +117,28 @@ func TestParseRequests(t *testing.T) {
 	if r = p.Parse("0.19.189.452 I slot      release: id  0 | task 518 | stop processing: n_tokens = 287, truncated = 0").Request; r.PromptTokens != 158 || r.CachedTokens != 145 {
 		t.Fatalf("streamed %+v", r)
 	}
-	if r = p.Parse("0.19.189.452 I slot      release: id  0 | task 999 | stop processing: n_tokens = 0, truncated = 0").Request; r.CachedTokens != 0 || r.PromptTokens != 0 {
-		t.Fatalf("bare release %+v", r)
+	// a cancelled request (the client went away; the review of Stage 36 on the real server): a
+	// release without timings and a W line, neither a request nor a warning
+	p.Parse("0.07.817.305 I slot launch_slot_: id  0 | task 38 | processing task, is_child = 0")
+	if ev := p.Parse("0.07.823.159 W srv          stop: cancel task, id_task = 38"); ev != nil {
+		t.Fatalf("cancel: %+v", ev)
+	}
+	if ev := p.Parse("0.07.885.274 I slot      release: id  0 | task 38 | stop processing: n_tokens = 2647, truncated = 0"); ev != nil {
+		t.Fatalf("cancelled request counted: %+v", ev.Request)
+	}
+	if ev := p.Parse("0.19.189.452 I slot      release: id  0 | task 999 | stop processing: n_tokens = 0, truncated = 0"); ev != nil {
+		t.Fatalf("bare release %+v", ev.Request)
+	}
+	// max_tokens 0 still generates one token: 348 of 353 cached (checked on the real server)
+	feed(p, "35", "prompt eval time =      59.81 ms /     5 tokens (   11.96 ms per token,    83.60 tokens per second)",
+		"       eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)",
+		"      total time =      59.81 ms /     6 tokens")
+	if r = p.Parse("0.06.806.000 I slot      release: id  0 | task 35 | stop processing: n_tokens = 353, truncated = 0").Request; r.PromptTokens != 353 || r.CachedTokens != 348 {
+		t.Fatalf("max_tokens 0 %+v", r)
+	}
+	// other W lines are still warnings
+	if ev := p.Parse("0.07.823.159 W srv          load: something odd"); ev == nil || ev.Kind != logparse.KindWarn {
+		t.Fatalf("%+v", ev)
 	}
 	if len(p.tasks) != 0 {
 		t.Fatalf("open tasks %v", p.tasks)

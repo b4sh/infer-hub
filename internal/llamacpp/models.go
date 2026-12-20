@@ -146,13 +146,16 @@ func (Models) ScanDir(dir string) (models, tables []config.Model, err error) {
 type SidecarSet struct {
 	Vision   []string `json:"vision"`
 	Drafters []string `json:"drafters"`
+	// SpecTypes: the spec-type of each drafter (by name, else by its dflash architecture), for
+	// the editor to fill in when one is picked; a drafter of unknown type is left out.
+	SpecTypes map[string]string `json:"specTypes"`
 }
 
 // Sidecars lists the sidecars in the folder of model (a path relative to modelsDir, or an
 // absolute one): the files the editor offers for mmproj and model-draft. Paths are relative to
 // modelsDir when the folder is inside it, else absolute.
 func Sidecars(modelsDir, model string) SidecarSet {
-	set := SidecarSet{Vision: []string{}, Drafters: []string{}}
+	set := SidecarSet{Vision: []string{}, Drafters: []string{}, SpecTypes: map[string]string{}}
 	abs := model
 	if !filepath.IsAbs(abs) {
 		abs = filepath.Join(modelsDir, model)
@@ -180,7 +183,11 @@ func Sidecars(modelsDir, model string) SidecarSet {
 		case KindVision:
 			set.Vision = append(set.Vision, rel(e.Name()))
 		case KindDrafter:
-			set.Drafters = append(set.Drafters, rel(e.Name()))
+			r := rel(e.Name())
+			set.Drafters = append(set.Drafters, r)
+			if st := DrafterSpecType(filepath.Join(dir, e.Name())); st != "" {
+				set.SpecTypes[r] = st
+			}
 		}
 	}
 	sort.Slice(set.Vision, func(i, j int) bool { return strings.ToLower(set.Vision[i]) < strings.ToLower(set.Vision[j]) })

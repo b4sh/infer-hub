@@ -1051,7 +1051,7 @@ function renderMem(o) {
       field = el("select", { id }, ...ChatLib.sidecarChoices(S.catalog.sidecars, e.key, cur).map((c) => el("option", { value: c.value, textContent: c.label })))
       field.addEventListener("change", () => {
         const st = $("mem-spec-type")
-        if (e.key === "model-draft" && st && field.value && st.value === "") st.value = ChatLib.drafterSpecType(field.value)
+        if (e.key === "model-draft" && st && field.value && st.value === "") st.value = ChatLib.drafterSpecType(field.value, S.catalog.sidecars)
         changed()
       })
     } else if (e.key === "ngram-table") {

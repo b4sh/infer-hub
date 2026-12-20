@@ -22,6 +22,7 @@ import (
 //	                 exit 1) | missing-model (the open error lines, exit 1) | assert (GGML_ASSERT
 //	                 at start, exit 1) | fit-warn (the fitting E line that is not fatal, then ok)
 //	                 | crash-after-ready
+//	FAKE_UNSET_CTX   the context without ctx-size (default 32768), logged as n_ctx_slot
 //	FAKE_FIT_CONTEXT largest ctx-size that fits with --fit off; above it the cudaMalloc OOM lines,
 //	                 exit 1 (with fit on the fake starts: fit moves layers to RAM)
 //	FAKE_READY       both (default) | health (no log lines) | line (/health stays 503)
@@ -125,7 +126,10 @@ func mainLlama(argv []string, out io.Writer) int {
 		lg.log("E", "llama_init_from_model: failed to initialize the context: dflash requires ctx_other to be set (this warning is normal during memory fitting)")
 		lg.log("W", "operator(): failed to measure the memory of the extra model, fitting without it: failed to create llama_context from model")
 	}
-	ctx := 32768
+	ctx := 32768 // without ctx-size: FAKE_UNSET_CTX (what fit or the model would give)
+	if v, err := strconv.Atoi(os.Getenv("FAKE_UNSET_CTX")); err == nil && v > 0 {
+		ctx = v
+	}
 	if v, err := strconv.Atoi(opts["ctx-size"]); err == nil && v > 0 {
 		ctx = v
 	}

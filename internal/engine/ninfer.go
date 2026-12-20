@@ -46,7 +46,9 @@ func (ninfer) Parse(line string) *logparse.Event { return logparse.Parse(line) }
 
 func (ninfer) HealthPath() string { return "" }
 
-func (ninfer) ToolMarker(string) string     { return proxy.Marker }
-func (ninfer) ContextKey() string           { return "max-context" }
-func (ninfer) StepDown(map[string]any) bool { return true }
-func (ninfer) LogsToolCalls() bool          { return true }
+func (ninfer) ToolMarker(string) string                            { return proxy.Marker }
+func (ninfer) ContextKey() string                                  { return "max-context" }
+func (ninfer) UnsetContext(*config.Profile, string) (int, bool)    { return 0, false }
+func (ninfer) NormalizeOptions(opts map[string]any) map[string]any { return opts }
+func (ninfer) StepDown(map[string]any) bool                        { return true }
+func (ninfer) LogsToolCalls() bool                                 { return true }

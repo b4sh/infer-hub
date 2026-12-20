@@ -55,6 +55,16 @@ func (llamaEngine) HealthPath() string { return "/health" }
 func (llamaEngine) ToolMarker(family string) string { return llamacpp.ToolMarker(family) }
 func (llamaEngine) ContextKey() string              { return "ctx-size" }
 
+// UnsetContext: without ctx-size fit on picks the context (known from the log), fit off takes the
+// model's trained context (§3.8).
+func (llamaEngine) UnsetContext(p *config.Profile, modelsDir string) (int, bool) {
+	return llamacpp.UnsetContext(p.Options, p.ModelPath(modelsDir)), true
+}
+
+func (llamaEngine) NormalizeOptions(opts map[string]any) map[string]any {
+	return llamacpp.NormalizeKeys(opts)
+}
+
 // StepDown: only with fit off; fit (on by default) fits the model itself (§3.8).
 func (llamaEngine) StepDown(opts map[string]any) bool { return llamacpp.FitOff(opts) }
 func (llamaEngine) LogsToolCalls() bool               { return false }

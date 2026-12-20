@@ -141,6 +141,54 @@ func (r *reader) str(keep bool, limit uint64) (string, bool, error) {
 	return string(b), true, nil
 }
 
+// maxArrayDepth bounds arrays of arrays (the GGUF spec allows them; none seen in real files).
+const maxArrayDepth = 8
+
+// skipArray skips an array's element type, count and elements, arrays of arrays included.
+func (r *reader) skipArray(depth int) error {
+	if depth >= maxArrayDepth {
+		return fmt.Errorf("arrays nested more than %d deep", maxArrayDepth)
+	}
+	et, err := r.u32()
+	if err != nil {
+		return err
+	}
+	n, err := r.u64()
+	if err != nil {
+		return err
+	}
+	switch et {
+	case typeString:
+		if n > uint64(r.size)/8 { // each string has an 8-byte length
+			return io.ErrUnexpectedEOF
+		}
+		for i := uint64(0); i < n; i++ {
+			if _, _, err := r.str(false, 0); err != nil {
+				return err
+			}
+		}
+		return nil
+	case typeArray:
+		if n > uint64(r.size)/12 { // each array has a 4-byte type and an 8-byte count
+			return io.ErrUnexpectedEOF
+		}
+		for i := uint64(0); i < n; i++ {
+			if err := r.skipArray(depth + 1); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	sz, ok := typeSize[et]
+	if !ok {
+		return fmt.Errorf("array of unknown type %d", et)
+	}
+	if n > uint64(r.size)/uint64(sz) {
+		return io.ErrUnexpectedEOF
+	}
+	return r.skip(int64(n) * sz)
+}
+
 // value reads one value of type t; nil for a skipped one.
 func (r *reader) value(t uint32) (any, error) {
 	switch t {
@@ -151,30 +199,7 @@ func (r *reader) value(t uint32) (any, error) {
 		}
 		return s, nil
 	case typeArray:
-		et, err := r.u32()
-		if err != nil {
-			return nil, err
-		}
-		n, err := r.u64()
-		if err != nil {
-			return nil, err
-		}
-		if et == typeString {
-			for i := uint64(0); i < n; i++ {
-				if _, _, err := r.str(false, 0); err != nil {
-					return nil, err
-				}
-			}
-			return nil, nil
-		}
-		sz, ok := typeSize[et]
-		if !ok {
-			return nil, fmt.Errorf("array of unknown type %d", et)
-		}
-		if n > uint64(r.size)/uint64(sz) {
-			return nil, io.ErrUnexpectedEOF
-		}
-		return nil, r.skip(int64(n) * sz)
+		return nil, r.skipArray(0)
 	}
 	sz, ok := typeSize[t]
 	if !ok {
@@ -262,18 +287,14 @@ func ReadHeader(path string) (*Header, error) {
 	return h, nil
 }
 
-type cacheKey struct {
-	path  string
+type cacheVal struct {
 	size  int64
 	mtime time.Time
+	h     *Header
+	err   error
 }
 
-type cacheVal struct {
-	h   *Header
-	err error
-}
-
-var cache sync.Map // cacheKey -> cacheVal
+var cache sync.Map // path -> cacheVal: one entry a path, replaced when the file changes
 
 // CachedHeader is ReadHeader cached by path, size and mtime. The returned header is shared: do
 // not modify it.
@@ -285,13 +306,13 @@ func CachedHeader(path string) (*Header, error) {
 	if !st.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s: not a regular file", path)
 	}
-	k := cacheKey{path, st.Size(), st.ModTime()}
-	if v, hit := cache.Load(k); hit {
-		c := v.(cacheVal)
-		return c.h, c.err
+	if v, hit := cache.Load(path); hit {
+		if c := v.(cacheVal); c.size == st.Size() && c.mtime.Equal(st.ModTime()) {
+			return c.h, c.err
+		}
 	}
 	h, err := ReadHeader(path)
-	cache.Store(k, cacheVal{h, err})
+	cache.Store(path, cacheVal{st.Size(), st.ModTime(), h, err})
 	return h, err
 }
 

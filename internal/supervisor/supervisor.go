@@ -399,6 +399,14 @@ func contextOf(p *config.Profile, key string) (n int, set, ok bool) {
 	return n, set, ok
 }
 
+// ctxText is " (N tokens)", or "" when N is not known.
+func ctxText(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return fmt.Sprintf(" (%d tokens)", n)
+}
+
 func contextValue(p *config.Profile, key string) (int, bool) {
 	v, ok := p.Options[key]
 	if !ok {
@@ -424,6 +432,7 @@ func (s *Supervisor) startAttempts(req Request, quit <-chan struct{}) (*Result, 
 		return nil, nil, &Error{Kind: KindInvalidProfile, Message: err.Error()}
 	}
 	eng := engine.ForProfile(p)
+	p.Options = eng.NormalizeOptions(p.Options) // a new map when renamed: req's caller keeps its own
 	if err := eng.Validate(p, req.ModelsDir); err != nil {
 		var le *launch.Error
 		if errors.As(err, &le) {
@@ -435,6 +444,12 @@ func (s *Supervisor) startAttempts(req Request, quit <-chan struct{}) (*Result, 
 	ctxTokens, ctxSet, ok := contextOf(p, ctxKey)
 	if !ok {
 		return nil, nil, &Error{Kind: KindInvalidProfile, Message: ctxKey + " must be an integer"}
+	}
+	// without a context the engine picks itself (llama.cpp: fit's choice or the model's trained
+	// context, 1M for some), stepping down from there would take hundreds of tries: no step-down
+	enginePicks := false
+	if n, own := eng.UnsetContext(p, req.ModelsDir); !ctxSet && own {
+		ctxTokens, enginePicks = n, true // n 0: not known until the server logs it (capacity line)
 	}
 	if !ports.IsFree(req.Port) {
 		e := &Error{Kind: KindPortBusy, Message: fmt.Sprintf("port %d is in use", req.Port)}
@@ -506,12 +521,12 @@ func (s *Supervisor) startAttempts(req Request, quit <-chan struct{}) (*Result, 
 		url, pr, err := s.attempt(eng, argv, req.Port, ctxTokens, timeout, quit)
 		if err == nil {
 			s.mu.Lock()
-			res := &Result{URL: url, Context: ctxTokens, InitialContext: s.run.InitialContext,
+			res := &Result{URL: url, Context: s.run.Context, InitialContext: s.run.InitialContext,
 				StepDowns: append([]StepDown{}, s.run.StepDowns...)}
 			s.mu.Unlock()
 			return res, pr, nil
 		}
-		if err.Kind == KindOOM && sd.Enabled && eng.StepDown(p.Options) && ctxTokens-sd.Step >= sd.Min {
+		if err.Kind == KindOOM && sd.Enabled && eng.StepDown(p.Options) && !enginePicks && ctxTokens-sd.Step >= sd.Min {
 			step := StepDown{From: ctxTokens, To: ctxTokens - sd.Step}
 			if err.OOM != nil {
 				step.ShortMiB = err.OOM.ShortMiB
@@ -524,7 +539,9 @@ func (s *Supervisor) startAttempts(req Request, quit <-chan struct{}) (*Result, 
 			continue
 		}
 		if err.Kind == KindOOM {
-			if sd.Enabled {
+			if enginePicks {
+				err.Message = fmt.Sprintf("not enough GPU memory for the server's own context%s; set %s in the profile: %s", ctxText(ctxTokens), ctxKey, err.Message)
+			} else if sd.Enabled {
 				err.Message = fmt.Sprintf("not enough GPU memory even at %d tokens (minimum %d): %s", ctxTokens, sd.Min, err.Message)
 			} else {
 				err.Message = fmt.Sprintf("not enough GPU memory for %d tokens (step-down disabled): %s", ctxTokens, err.Message)
@@ -777,6 +794,12 @@ func (s *Supervisor) onLine(p *proc, line string) {
 		switch ev.Kind {
 		case logparse.KindCapacity:
 			r.KVTokens = ev.Capacity.KVTokens
+			if r.Context == 0 { // the engine picked it (llama.cpp's fit without ctx-size)
+				r.Context = ev.Capacity.KVTokens
+				if r.InitialContext == 0 {
+					r.InitialContext = r.Context
+				}
+			}
 			if f := ev.Capacity.FreeMiB; f >= 0 { // llama.cpp does not log it (-1)
 				r.FreeMiB = &f
 			}

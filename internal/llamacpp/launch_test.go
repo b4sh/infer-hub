@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -140,5 +141,46 @@ func TestWrite(t *testing.T) {
 	}
 	if b2, _ := os.ReadFile(path); string(b2) != string(b) {
 		t.Fatal("file changed on error")
+	}
+}
+
+// Review of Stage 36: names normalized for the rest of the runner; malformed names and two
+// spellings of one option stay as typed (the launch reports them).
+func TestNormalizeKeys(t *testing.T) {
+	got := NormalizeKeys(map[string]any{"--ctx-size": 1, "MMPROJ": "a", "Flash_Attn": "on", "bad name": 2, "TEMP": 0.5, "temp": 0.7})
+	want := map[string]any{"ctx-size": 1, "mmproj": "a", "flash-attn": "on", "bad name": 2, "TEMP": 0.5, "temp": 0.7}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("%v", got)
+	}
+	if NormalizeKeys(nil) != nil {
+		t.Fatal("nil")
+	}
+}
+
+func TestUnsetContext(t *testing.T) {
+	dir := t.TempDir()
+	m := filepath.Join(dir, "m.gguf")
+	if err := NewGGUF().Str("general.architecture", "muse-glimmer").U32("muse-glimmer.context_length", 1048576).Write(m); err != nil {
+		t.Fatal(err)
+	}
+	none := filepath.Join(dir, "n.gguf")
+	if err := WriteTestGGUF(none, "llama", ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		opts  map[string]any
+		model string
+		want  int
+	}{
+		{map[string]any{"fit": "off"}, m, 1048576},
+		{map[string]any{"--FIT": "off"}, m, 1048576},
+		{map[string]any{}, m, 0},                // fit on: from the log
+		{map[string]any{"fit": "on"}, m, 0},     // the same
+		{map[string]any{"fit": "off"}, none, 0}, // no context_length
+		{map[string]any{"fit": "off"}, filepath.Join(dir, "missing.gguf"), 0},
+	} {
+		if got := UnsetContext(c.opts, c.model); got != c.want {
+			t.Errorf("%v %s: %d, want %d", c.opts, filepath.Base(c.model), got, c.want)
+		}
 	}
 }

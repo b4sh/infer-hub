@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -158,6 +159,67 @@ func TestLlamaStepDown(t *testing.T) {
 	}
 	if se := lastError(e); se == nil || se.Kind != supervisor.KindOOM || len(e.app.Status(context.Background(), false).Server.Run.StepDowns) != 0 {
 		t.Fatalf("%+v", se)
+	}
+}
+
+// Review of Stage 36: without ctx-size the context comes from the server (fit on: its
+// n_ctx_slot line), and with fit off it is the model's trained context with no step-down.
+func TestLlamaUnsetContext(t *testing.T) {
+	e := llamaEnv(t, "llama", map[string]any{"ctx-size": nil}, "FAKE_UNSET_CTX=232960")
+	if err := e.app.StartServer("l-default"); err != nil {
+		t.Fatal(err)
+	}
+	if st := waitStart(t, e); st != supervisor.Ready {
+		t.Fatalf("%s %+v", st, lastError(e))
+	}
+	r := e.app.Status(context.Background(), false).Server.Run
+	if r.Context != 232960 || r.InitialContext != 232960 || r.KVTokens != 232960 || strings.Contains(strings.Join(r.Argv, " "), "--ctx-size") {
+		t.Fatalf("run %+v", r)
+	}
+	e.app.StopServer()
+
+	// fit off, no ctx-size: the GGUF's context_length, an OOM, no step-down
+	e = llamaEnv(t, "llama", map[string]any{"ctx-size": nil, "fit": "off"}, "FAKE_UNSET_CTX=1048576", "FAKE_FIT_CONTEXT=20000")
+	if err := llamacpp.NewGGUF().Str("general.architecture", "llama").U32("llama.context_length", 1048576).Write(filepath.Join(e.models, `M\m.gguf`)); err != nil {
+		t.Fatal(err)
+	}
+	pv, _ := e.app.Profile("l-default")
+	p := pv.Profile
+	p.ContextStepDown = config.StepDown{Enabled: true, Step: 8192, Min: 8192}
+	if _, err := e.app.PutProfile(p.ID, p); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.app.StartServer("l-default"); err != nil {
+		t.Fatal(err)
+	}
+	if st := waitStart(t, e); st != supervisor.Failed {
+		t.Fatal(st)
+	}
+	se := lastError(e)
+	r = e.app.Status(context.Background(), false).Server.Run
+	if se == nil || se.Kind != supervisor.KindOOM || !strings.Contains(se.Message, "(1048576 tokens); set ctx-size in the profile") ||
+		len(r.StepDowns) != 0 || r.Context != 1048576 {
+		t.Fatalf("%+v run %+v", se, r)
+	}
+}
+
+// Review of Stage 36: option names are stored normalized, so the context, step-down and the UI
+// read `ctx-size` and `mmproj` however they were typed.
+func TestLlamaOptionNamesNormalized(t *testing.T) {
+	e := llamaEnv(t, "llama", map[string]any{"ctx-size": nil, "--ctx-size": 16384, "MMPROJ": `M\mm.gguf`, "Flash_Attn": "on", "flash-attn": nil})
+	pv, err := e.app.Profile("l-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := pv.Profile.Options
+	if o["ctx-size"] == nil || o["mmproj"] != `M\mm.gguf` || o["flash-attn"] != "on" || o["--ctx-size"] != nil || o["MMPROJ"] != nil {
+		t.Fatalf("%v", o)
+	}
+	// two spellings of one option stay as typed: the save is refused with the launch's message
+	p := pv.Profile
+	p.Options["CTX_SIZE"] = 8192
+	if _, e2 := e.app.PutProfile(p.ID, p); e2 == nil || !strings.Contains(fmt.Sprint(e2.Problems), "same option") {
+		t.Fatalf("%+v", e2)
 	}
 }
 

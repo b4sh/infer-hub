@@ -130,6 +130,14 @@ func TestSidecars(t *testing.T) {
 	if sc = Sidecars(dir, `Gone\x.gguf`); sc.Vision == nil || sc.Drafters == nil {
 		t.Fatal("nil lists")
 	}
+	// spec types for the editor: by name, else by the dflash architecture (review of Stage 36)
+	if sc = Sidecars(dir, `Muse\Muse-IQ3_XXS.gguf`); sc.SpecTypes[`Muse\dflash-Muse-Q4_K_M.gguf`] != "draft-dflash" {
+		t.Fatalf("%+v", sc.SpecTypes)
+	}
+	gguf(t, out, "assistant.gguf", ArchDFlash)
+	if sc = Sidecars(dir, filepath.Join(out, "m.gguf")); sc.SpecTypes[filepath.Join(out, "assistant.gguf")] != "draft-dflash" {
+		t.Fatalf("by arch: %+v", sc)
+	}
 }
 
 func TestApplyDefaults(t *testing.T) {

@@ -97,8 +97,11 @@ func encode(v any) json.RawMessage {
 	return bytes.TrimRight(b.Bytes(), "\n")
 }
 
-// Classify sorts one non-streamed answer into a Result* with a short detail.
-func Classify(status int, body []byte) (result, detail string) {
+// Classify sorts one non-streamed answer of ninfer or Basalt into a Result* with a short detail.
+func Classify(status int, body []byte) (result, detail string) { return ClassifyFor("", status, body) }
+
+// ClassifyFor is Classify for an answer of engine (its markers: proxy.Markers).
+func ClassifyFor(engine string, status int, body []byte) (result, detail string) {
 	if status != http.StatusOK {
 		return ResultHTTP, fmt.Sprintf("HTTP %d: %s", status, firstRunes(string(body), 200))
 	}
@@ -125,7 +128,7 @@ func Classify(status int, body []byte) (result, detail string) {
 	ch := resp.Choices[0]
 	var content string
 	json.Unmarshal(ch.Message.Content, &content)
-	for _, m := range proxy.Markers {
+	for _, m := range proxy.Markers(engine) {
 		if i := strings.Index(content, m); i >= 0 {
 			return ResultMarkup, firstRunes(content[i:], 200)
 		}
@@ -177,7 +180,7 @@ func Replay(ctx context.Context, r *Record, o ReplayOptions, out io.Writer) (map
 			return counts, 2, ctx.Err()
 		}
 		t0 := time.Now()
-		res, detail := send(ctx, client, base+"/chat/completions", body, o.Strict)
+		res, detail := send(ctx, client, base+"/chat/completions", body, o.Strict, r.Versions.Engine)
 		counts[res]++
 		detail = strings.Join(strings.Fields(detail), " ")
 		fmt.Fprintf(out, "#%d %-8s %.1fs %s\n", i, res, time.Since(t0).Seconds(), firstRunes(detail, 160))
@@ -198,7 +201,8 @@ func Replay(ctx context.Context, r *Record, o ReplayOptions, out io.Writer) (map
 	return counts, 0, nil
 }
 
-func send(ctx context.Context, client *http.Client, url string, body []byte, strict bool) (string, string) {
+// send replays body; the answer is classified with the markers of the record's engine.
+func send(ctx context.Context, client *http.Client, url string, body []byte, strict bool, engine string) (string, string) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return ResultHTTP, err.Error()
@@ -217,7 +221,7 @@ func send(ctx context.Context, client *http.Client, url string, body []byte, str
 	if err != nil {
 		return ResultHTTP, err.Error()
 	}
-	return Classify(resp.StatusCode, b)
+	return ClassifyFor(engine, resp.StatusCode, b)
 }
 
 // ReplayCommand is the PowerShell command that replays a stored record through the proxy

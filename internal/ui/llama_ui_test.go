@@ -104,7 +104,7 @@ func TestLlamaUIPage(t *testing.T) {
 	for _, s := range []string{
 		`llamaServerExe: $("s-llama").value.trim()`, `$("s-llama").value = s.llamaServerExe || ""`,
 		`"Set llama-server.exe in Settings"`, "Not set: *.gguf models are listed but cannot start",
-		"ChatLib.sidecarChoices(S.catalog.sidecars, e.key, cur)", "ChatLib.drafterSpecType(field.value)",
+		"ChatLib.sidecarChoices(S.catalog.sidecars, e.key, cur)", "ChatLib.drafterSpecType(field.value, S.catalog.sidecars)",
 		"sidecars: c.sidecars || null", "ChatLib.contextKey(draftEngine())",
 		`(r.warnings || []).map((w) => el("li", { textContent: w }))`,
 		`$("tuner-llama").classList.toggle("hidden", eng !== "llamacpp")`,

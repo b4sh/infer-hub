@@ -204,15 +204,22 @@ const BasaltEndMarker = "</tool_call>"
 
 var basaltNameRE = regexp.MustCompile(`^\s*<function=([^>\s]+)>`)
 
-// AnalyzeMarkup finds the markup in content and checks its JSON; nil when there is no markup.
-// Basalt's markup (Stage 21.8) is not JSON: name, end marker and odd characters only.
-func AnalyzeMarkup(content string) *Analysis {
-	i := strings.Index(content, proxy.Marker)
-	if i < 0 {
+// AnalyzeMarkup finds ninfer's or Basalt's markup in content and checks its JSON; nil when
+// there is none. Basalt's markup (Stage 21.8) is not JSON: name, end marker and odd characters.
+func AnalyzeMarkup(content string) *Analysis { return AnalyzeMarkupFor("", content) }
+
+// AnalyzeMarkupFor is AnalyzeMarkup for an engine's answer (proxy.Markers): llama.cpp's is
+// `<tool_call>` or Muse Glimmer's `<|message|>`, which in another engine's text is not markup.
+func AnalyzeMarkupFor(engine, content string) *Analysis {
+	if engine == "llamacpp" {
 		if a := analyzeBasalt(content); a != nil {
 			return a
 		}
 		return analyzeMessage(content)
+	}
+	i := strings.Index(content, proxy.Marker)
+	if i < 0 {
+		return analyzeBasalt(content)
 	}
 	rest := content[i+len(proxy.Marker):]
 	j := strings.Index(rest, EndMarker)
@@ -403,7 +410,7 @@ func Build(c *proxy.Capture, x Context) *Record {
 	}
 	ch := ExtractChoice(c.Response, c.ContentType)
 	r.FinishReason, r.ToolCallsParsed = ch.FinishReason, ch.ToolCalls
-	r.Analysis = AnalyzeMarkup(ch.Content)
+	r.Analysis = AnalyzeMarkupFor(x.Versions.Engine, ch.Content)
 	if r.Analysis != nil {
 		r.ToolName = r.Analysis.ToolName
 	}

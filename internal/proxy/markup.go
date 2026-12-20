@@ -19,8 +19,15 @@ const BasaltMarker = "<tool_call>"
 // was not parsed (`<|start|>assistant to=NAME<|message|>{…}`, §3.8, Stage 36.1).
 const MessageMarker = "<|message|>"
 
-// Markers are the markers of all engines (replay and failure analysis look for any).
-var Markers = []string{Marker, BasaltMarker, MessageMarker}
+// Markers are the markers replay and failure analysis look for in an answer of an engine
+// ("ninfer", "basalt", "llamacpp"; "" for records without one: ninfer's and Basalt's).
+// `<|message|>` only for llama.cpp: in another engine's text it is not markup.
+func Markers(engine string) []string {
+	if engine == "llamacpp" { // Hermes / Qwen `<tool_call>`, Muse Glimmer `<|message|>` (§3.8)
+		return []string{BasaltMarker, MessageMarker}
+	}
+	return []string{Marker, BasaltMarker}
+}
 
 const (
 	maxContent   = 256 << 10 // accumulated delta.content per SSE choice

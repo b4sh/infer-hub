@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"infer-hub/internal/memopts"
@@ -32,6 +33,12 @@ func Warnings(opts map[string]any, modelsDir, modelPath string) []string {
 	var out []string
 	for _, k := range keys {
 		v := norm[k]
+		if k == "verbosity" || k == "log-verbosity" {
+			s, _ := FormatValue(v) // normalize dropped values that cannot be written
+			if n, err := strconv.Atoi(s); err == nil && n < 3 {
+				out = append(out, fmt.Sprintf("%s %d hides llama-server's info lines: no usage, speed or capacity in the Monitor (3 or more keeps them)", k, n))
+			}
+		}
 		e, ok := catalogEntry(k)
 		if !ok {
 			out = append(out, fmt.Sprintf("%s is not in the runner's catalog: passed to llama-server as --%s", k, k))

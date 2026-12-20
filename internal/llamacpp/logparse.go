@@ -33,6 +33,7 @@ var (
 	draftRE   = regexp.MustCompile(`^draft acceptance\s*=\s*([\d.]+)\s*\(\s*(\d+) accepted /\s*(\d+) generated\)`)
 	releaseRE = regexp.MustCompile(`^stop processing: n_tokens = (\d+)`)
 	startRE   = regexp.MustCompile(`^processing task`)
+	cancelRE  = regexp.MustCompile(`^srv\s+stop: cancel task, id_task = \d+$`)
 )
 
 // Parser turns llama-server lines into events. A request's numbers come in several lines
@@ -106,6 +107,9 @@ func (ps *Parser) Parse(line string) *logparse.Event {
 		}
 		return ev(logparse.KindWarn, "ERROR")
 	case "W":
+		if cancelRE.MatchString(msg) { // a client closed its request: not a server problem
+			return nil
+		}
 		return ev(logparse.KindWarn, "WARN")
 	}
 	return nil
@@ -147,6 +151,12 @@ func (ps *Parser) task(id int, rest string, ev func(logparse.Kind, string) *logp
 		// checked on plain, cached, streamed, drafted and image requests in 36.1)
 		n := atoi(releaseRE.FindStringSubmatch(rest)[1])
 		delete(ps.tasks, id)
+		if r.PromptTokens == 0 && r.OutputTokens == 0 && r.TotalMs == 0 {
+			// cancelled (the client went away): llama-server logs no timings, only the release
+			// (checked in the review of Stage 36); not a request with 0 tokens
+			return nil
+		}
+		// OutputTokens is at least 1 when there are timings (max_tokens 0 still gives 1)
 		cached := 0
 		if r.PromptTokens > 0 && r.OutputTokens > 0 {
 			cached = max(n-r.PromptTokens-r.OutputTokens+1, 0)
