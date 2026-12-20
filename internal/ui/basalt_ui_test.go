@@ -110,15 +110,15 @@ func TestBasaltUIPage(t *testing.T) {
 		`id="editor-engine"`, `id="ctx-hint"`, `id="mem-hint"`, `id="misc-title"`,
 		`id="tuner-basalt"`, `id="tuner-body"`, "works with ninfer profiles only",
 		`<div class="field ninfer-only"><label for="f-model-id">`, `<div class="field ninfer-only"><label for="f-spec">`,
-		`<div class="field ninfer-only"><label for="f-vision-residency">`, `<div class="field ninfer-only"><label for="f-sd-step">`,
-		"No *.ninfer or *.basalt files",
+		`<div class="field ninfer-only"><label for="f-vision-residency">`, `<div class="field stepdown"><label for="f-sd-step">`,
+		"No *.ninfer, *.basalt or *.gguf files",
 	} {
 		if !strings.Contains(page, s) {
 			t.Fatalf("index.html has no %q", s)
 		}
 	}
-	if n := strings.Count(page, `class="field ninfer-only"`); n != 8 {
-		t.Fatalf("%d ninfer-only fields, want 8", n)
+	if n := strings.Count(page, `class="field ninfer-only"`); n != 5 {
+		t.Fatalf("%d ninfer-only fields, want 5", n)
 	}
 	js := string(e.do(t, "GET", "/app.js", "").body)
 	for _, s := range []string{
@@ -126,7 +126,7 @@ func TestBasaltUIPage(t *testing.T) {
 		"ChatLib.serverKeys(draftEngine())", "Other Basalt flags are refused.",
 		"basaltExe: $(\"s-basalt\").value.trim()", "basaltPython: $(\"s-basalt-python\").value.trim()",
 		"engineBadge(eng)", "engineBadge(engineOfItem(m))", "ChatLib.familyLabel(",
-		`"Set basalt.exe in Settings"`, "!basaltMissing(p)",
+		`"Set basalt.exe in Settings"`, "!exeMissing(p)",
 		`"Expert cache hit"`, `"RAM warnings"`, "r.lastAcceptPct", "r.lastExpertHitPct", "r.lastWarning",
 		`ev.kind === "monitor-warn"`, `$("tuner-body").classList.toggle("hidden", basalt)`, `openTuner(tunable[0])`,
 		"ChatLib.newProfileOptions(ChatLib.engineOf(m))",

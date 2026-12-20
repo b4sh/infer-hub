@@ -738,10 +738,44 @@ const ChatLib = (() => {
     "ram-reserve-mib", "checkpoint-pool-mib", "resident-budget-gib", "vram-reserve-mib",
   ]
 
-  // Engine of a model file: the extension decides (§3.4); anything else is ninfer.
-  const engineOf = (model) => (/\.basalt$/i.test(String(model || "")) ? "basalt" : "ninfer")
-  const commonKeys = (engine) => (engine === "basalt" ? BASALT_COMMON : COMMON)
-  const serverKeys = (engine) => (engine === "basalt" ? BASALT_KEYS : SERVER_KEYS)
+  // llama.cpp (SPEC §3.8, Stage 36.7): ctx-size is the one basic field; the rest of its catalog
+  // are typed Server options fields, in this order; mmproj and model-draft pick a sidecar file.
+  const LLAMA_COMMON = ["ctx-size"]
+  const LLAMA_KEYS = [
+    "n-gpu-layers", "fit", "fit-target", "flash-attn", "cache-type-k", "cache-type-v", "parallel",
+    "mmproj", "mmproj-offload", "model-draft", "spec-type", "n-gpu-layers-draft", "jinja", "reasoning-budget",
+    "temp", "top-p", "top-k", "min-p", "presence-penalty", "frequency-penalty", "repeat-penalty", "repeat-last-n", "seed",
+  ]
+
+  // Engine of a model file: the extension decides (§3.4, §3.8); anything else is ninfer.
+  function engineOf(model) {
+    const m = String(model || "")
+    if (/\.basalt$/i.test(m)) return "basalt"
+    if (/\.gguf$/i.test(m)) return "llamacpp"
+    return "ninfer"
+  }
+  const commonKeys = (engine) => (engine === "basalt" ? BASALT_COMMON : engine === "llamacpp" ? LLAMA_COMMON : COMMON)
+  const serverKeys = (engine) => (engine === "basalt" ? BASALT_KEYS : engine === "llamacpp" ? LLAMA_KEYS : SERVER_KEYS)
+  // The option holding the context size.
+  const contextKey = (engine) => (engine === "llamacpp" ? "ctx-size" : "max-context")
+
+  // sidecarChoices(sidecars, key, current) -> [{ value, label }] for the mmproj / model-draft
+  // picker: "" (none), the model folder's files of that kind (catalog.sidecars), and a current
+  // value that is not among them, marked (SPEC §3.8).
+  function sidecarChoices(sidecars, key, current) {
+    const files = ((sidecars || {})[key === "mmproj" ? "vision" : "drafters"] || []).slice()
+    const out = [{ value: "", label: "none" }, ...files.map((f) => ({ value: f, label: f.replace(/^.*[\\/]/, "") }))]
+    if (current != null && current !== "" && !files.includes(String(current))) out.push({ value: String(current), label: `${current} (not in the model's folder)` })
+    return out
+  }
+
+  // spec-type a drafter file gets by its name (the default profile's rule, §3.8): "" = unknown.
+  function drafterSpecType(file) {
+    const n = String(file || "").replace(/^.*[\\/]/, "").toLowerCase()
+    for (const [p, t] of [["dflash2", "draft-dflash2"], ["dflash", "draft-dflash"], ["dspark", "draft-dspark"], ["eagle3", "draft-eagle3"], ["mtp", "draft-mtp"]])
+      if (n.startsWith(p)) return t
+    return ""
+  }
 
   // fieldKeys(catalogKeys, engine) -> the options the editor shows as fields for a model whose
   // catalog has catalogKeys: the engine's common keys plus its server keys the catalog has (in
@@ -755,18 +789,25 @@ const ChatLib = (() => {
   // shown with a name where the runner knows it (§3.4).
   const FAMILY_LABELS = { inkling2: "Inkling 2", qwen35core: "Qwen3.5-core", flashnext: "Qwen4 / Flash-Next" }
   const BASALT_FAMILY_NAMES = { qwen4exp: "Qwen4", inkling2: "Inkling 2", gemma4: "Gemma 4" }
+  // llama.cpp: the GGUF's general.architecture (§3.8)
+  const LLAMA_FAMILY_NAMES = { "muse-glimmer": "Muse Glimmer" }
   function familyLabel(engine, family) {
     if (!family) return ""
     if (engine === "basalt") return BASALT_FAMILY_NAMES[family] ? `${BASALT_FAMILY_NAMES[family]} (${family})` : family
+    if (engine === "llamacpp") return LLAMA_FAMILY_NAMES[family] ? `${LLAMA_FAMILY_NAMES[family]} (${family})` : family
     return FAMILY_LABELS[family] || ""
   }
 
   // Engine badge text.
-  const engineLabel = (engine) => (engine === "basalt" ? "basalt" : "ninfer")
+  const engineLabel = (engine) => (engine === "basalt" ? "basalt" : engine === "llamacpp" ? "llama.cpp" : "ninfer")
 
   // Options of a new (empty) profile for a model of this engine: Basalt has no "spec none"
   // (spec is a token count there) and starts with the default profile's context.
-  const newProfileOptions = (engine) => (engine === "basalt" ? { "max-context": 32768 } : { "max-context": 16384, spec: "none" })
+  function newProfileOptions(engine) {
+    if (engine === "basalt") return { "max-context": 32768 }
+    if (engine === "llamacpp") return { "ctx-size": 32768 }
+    return { "max-context": 16384, spec: "none" }
+  }
 
   // splitOptions(options, fieldKeys) -> { fields: {key: value}, free: [{k, v}] }: the profile
   // editor shows fieldKeys as fields and every other option as a Custom options row (sorted), so
@@ -1017,8 +1058,18 @@ const ChatLib = (() => {
   // specLabel(engine, options) -> drafter badge text; "" when drafting is off or the profile
   // leaves it to the engine.
   const SPEC_LABELS = { mtp: "MTP", dflash: "DFlash", dflash2: "DFlash 2", dspark: "DSpark", dspine: "DSpine" }
-  const specOff = (engine, options) => options.spec === (engine === "basalt" ? 0 : "none")
+  const LLAMA_SPEC_LABELS = { "draft-mtp": "MTP", "draft-dflash": "DFlash", "draft-dflash2": "DFlash 2", "draft-dspark": "DSpark", "draft-eagle3": "EAGLE-3", "draft-simple": "draft model" }
+  // llama.cpp drafts only with a spec-type (§3.8): no spec-type is off
+  function specOff(engine, options) {
+    if (engine === "llamacpp") return !options["spec-type"] || String(options["spec-type"]) === "none"
+    return options.spec === (engine === "basalt" ? 0 : "none")
+  }
   function specLabel(engine, options) {
+    if (engine === "llamacpp") {
+      const t = String(options["spec-type"] || "none")
+      if (t === "none") return ""
+      return t.split(",").map((x) => LLAMA_SPEC_LABELS[x.trim()] || (x.trim().startsWith("ngram") ? "n-gram" : x.trim())).join(" + ")
+    }
     if (specOff(engine, options)) return ""
     const v = engine === "basalt" ? options.drafter : options.spec
     if (v) return SPEC_LABELS[v] || String(v)
@@ -1085,6 +1136,10 @@ const ChatLib = (() => {
     if (engine === "basalt") {
       const v = st.setup.basalt && st.setup.basalt.version
       return v ? `Basalt ${v}` : "Basalt"
+    }
+    if (engine === "llamacpp") {
+      const v = st.setup.llama && st.setup.llama.version
+      return v ? `llama.cpp ${v}` : "llama.cpp"
     }
     const v = st.setup.ninferServe && st.setup.ninferServe.version
     return v ? `ninfer-serve ${v}` : "ninfer-serve"
@@ -1160,7 +1215,7 @@ const ChatLib = (() => {
     return `${(r.models || []).length} model file(s), nothing new.`
   }
 
-  return { MAX_TEXT_BYTES, COMMON, SERVER_KEYS, BASALT_COMMON, BASALT_KEYS, engineOf, commonKeys, serverKeys, familyLabel, engineLabel, newProfileOptions, fieldKeys, defaultVisionResidency, visionResidencyFix, defaultSpec, defaultDraftTokens, splitOptions, typedOption, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, fenceFor, langFor, attachText, formatText, imageType, checkImage, scaleSize, encodeType, buildContent, imageIds, visionResidency, visionMismatch, kib, parseMarkdown, parseInline, sortProfiles, fmtCount, compactTokens, fmtCost, approxCost, parsePrice, pricingFrom, usageCost, LIVE_STALE_MS, liveDecode, decodeTile, MEM_LOW_FRAC, memTile, hostTiles, MIN_PREFILL_TOKENS, prefillStats, prefillTile, REQUEST_PARTS, timeLine, trendLine, rateLine, proxyOff, invalidSettings, startWithWindowsHint, startupField, engineVersion, monitorGroups, rescanMessage, pythonMethod, pythonRequirementsTitle }
+  return { MAX_TEXT_BYTES, COMMON, SERVER_KEYS, BASALT_COMMON, BASALT_KEYS, LLAMA_COMMON, LLAMA_KEYS, contextKey, sidecarChoices, drafterSpecType, specLabel, engineOf, commonKeys, serverKeys, familyLabel, engineLabel, newProfileOptions, fieldKeys, defaultVisionResidency, visionResidencyFix, defaultSpec, defaultDraftTokens, splitOptions, typedOption, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, fenceFor, langFor, attachText, formatText, imageType, checkImage, scaleSize, encodeType, buildContent, imageIds, visionResidency, visionMismatch, kib, parseMarkdown, parseInline, sortProfiles, fmtCount, compactTokens, fmtCost, approxCost, parsePrice, pricingFrom, usageCost, LIVE_STALE_MS, liveDecode, decodeTile, MEM_LOW_FRAC, memTile, hostTiles, MIN_PREFILL_TOKENS, prefillStats, prefillTile, REQUEST_PARTS, timeLine, trendLine, rateLine, proxyOff, invalidSettings, startWithWindowsHint, startupField, engineVersion, monitorGroups, rescanMessage, pythonMethod, pythonRequirementsTitle }
 })()
 
 if (typeof module !== "undefined") module.exports = ChatLib

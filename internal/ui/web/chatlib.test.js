@@ -634,6 +634,64 @@ test("family and engine labels, new profile options per engine", () => {
   assert.deepEqual(L.newProfileOptions("ninfer"), { "max-context": 16384, spec: "none" })
 })
 
+// Stage 36.7: llama.cpp (§3.8).
+test("llama.cpp: engine, labels, option split, new profile, context key", () => {
+  assert.equal(L.engineOf("Muse-Glimmer-1.5-30B-UD-IQ3_XXS.gguf"), "llamacpp")
+  assert.equal(L.engineOf("sub\\M.GGUF"), "llamacpp")
+  assert.equal(L.engineOf("m.gguf.part"), "ninfer")
+  assert.equal(L.engineLabel("llamacpp"), "llama.cpp")
+  assert.equal(L.familyLabel("llamacpp", "muse-glimmer"), "Muse Glimmer (muse-glimmer)")
+  assert.equal(L.familyLabel("llamacpp", "llama"), "llama")
+  assert.deepEqual(L.newProfileOptions("llamacpp"), { "ctx-size": 32768 })
+  assert.equal(L.contextKey("llamacpp"), "ctx-size")
+  assert.equal(L.contextKey("basalt"), "max-context")
+  assert.deepEqual(L.commonKeys("llamacpp"), ["ctx-size"])
+  const cat = ["ctx-size", "n-gpu-layers", "fit", "mmproj", "model-draft", "spec-type", "temp", "flash-attn"]
+  assert.deepEqual(L.fieldKeys(cat, "llamacpp"), ["ctx-size", "n-gpu-layers", "fit", "flash-attn", "mmproj", "model-draft", "spec-type", "temp"])
+  const o = { "ctx-size": 32768, fit: "on", mmproj: "mmproj-x.gguf", "spec-type": "draft-dflash", "max-context": 16384, "no-warmup": true }
+  const { fields, free } = L.splitOptions(o, L.fieldKeys(cat, "llamacpp"))
+  assert.deepEqual(Object.keys(fields).sort(), ["ctx-size", "fit", "mmproj", "spec-type"])
+  // ninfer keys and unknown llama-server options are Custom rows
+  assert.deepEqual(free.map((r) => r.k), ["max-context", "no-warmup"])
+  // and the llama.cpp keys are rows for ninfer
+  assert.deepEqual(L.splitOptions(o, L.fieldKeys(["kv-dtype"], "ninfer")).free.map((r) => r.k), ["ctx-size", "fit", "mmproj", "no-warmup", "spec-type"])
+})
+
+test("llama.cpp sidecar pickers: the model folder's files, none, a foreign value kept", () => {
+  const sc = { vision: ["M\\mmproj-M-Q4_K_M.gguf"], drafters: ["M\\dflash-M-Q4_K_M.gguf", "M\\mtp-M.gguf"] }
+  assert.deepEqual(L.sidecarChoices(sc, "mmproj", ""), [{ value: "", label: "none" }, { value: "M\\mmproj-M-Q4_K_M.gguf", label: "mmproj-M-Q4_K_M.gguf" }])
+  assert.deepEqual(L.sidecarChoices(sc, "model-draft", undefined).map((c) => c.label), ["none", "dflash-M-Q4_K_M.gguf", "mtp-M.gguf"])
+  const other = L.sidecarChoices(sc, "mmproj", "C:\\x\\mmproj.gguf")
+  assert.deepEqual(other.at(-1), { value: "C:\\x\\mmproj.gguf", label: "C:\\x\\mmproj.gguf (not in the model's folder)" })
+  assert.deepEqual(L.sidecarChoices(undefined, "mmproj", ""), [{ value: "", label: "none" }])
+  assert.equal(L.drafterSpecType("M\\dflash-M.gguf"), "draft-dflash")
+  assert.equal(L.drafterSpecType("dflash2-M.gguf"), "draft-dflash2")
+  assert.equal(L.drafterSpecType("MTP-M.gguf"), "draft-mtp")
+  assert.equal(L.drafterSpecType("eagle3-x.gguf"), "draft-eagle3")
+  assert.equal(L.drafterSpecType("other.gguf"), "")
+})
+
+test("llama.cpp monitor: acceptance tile only when drafting", () => {
+  const st = (options) => ({ server: { state: "ready", run: { profileId: "p", engine: "llamacpp" } }, setup: {}, proxy: {}, settings: {} })
+  const groups = (options) => L.monitorGroups(st(options), { profiles: [{ id: "p", name: "P", model: "M.gguf", options }], gpus: [], now: 0 })
+  const engineTiles = (options) => groups(options).find((g) => g.id === "engine").tiles
+  assert.ok(engineTiles({ "spec-type": "draft-dflash", "model-draft": "dflash-M.gguf" }).includes("t-acc"))
+  assert.ok(!engineTiles({}).includes("t-acc"))
+  assert.ok(!engineTiles({ "spec-type": "none" }).includes("t-acc"))
+  assert.ok(!engineTiles({}).includes("t-hit"))
+})
+
+test("llama.cpp spec label and engine version", () => {
+  assert.equal(L.specLabel("llamacpp", { "spec-type": "draft-dflash" }), "DFlash")
+  assert.equal(L.specLabel("llamacpp", { "spec-type": "draft-mtp,ngram-mod" }), "MTP + n-gram")
+  assert.equal(L.specLabel("llamacpp", { "spec-type": "none" }), "")
+  assert.equal(L.specLabel("llamacpp", {}), "")
+  const server = { state: "ready", run: { engine: "llamacpp" } }
+  const st = { server, setup: { llama: { version: "13516 (8f3abefc7)" }, ninferServe: { version: "1.0" } } }
+  assert.equal(L.engineVersion(st, "llamacpp"), "llama.cpp 13516 (8f3abefc7)")
+  assert.equal(L.engineVersion({ server, setup: {} }, "llamacpp"), "llama.cpp")
+})
+
 test("drafter and Image input picks per family", () => {
   assert.equal(L.defaultSpec("flashnext"), "mtp")
   assert.equal(L.defaultSpec("qwen35core"), "mtp")

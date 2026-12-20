@@ -172,7 +172,7 @@ function renderStatus() {
     startBtn.replaceChildren(icon("stop"), "Stop")
   } else {
     startBtn.disabled = !canStart(selected)
-    startBtn.title = basaltMissing(selected) ? "Set basalt.exe in Settings" : other ? "Stop the running profile and start this one" : ""
+    startBtn.title = exeMissing(selected) || (other ? "Stop the running profile and start this one" : "")
     startBtn.replaceChildren(icon("play"), "Start")
   }
   if (st.tuning && (s.state === "stopped" || s.state === "failed")) $("state-detail").textContent = "parameter assistant running…"
@@ -204,7 +204,7 @@ const runningId = () => (S.status && S.status.server.run && ["starting", "ready"
 const profileName = (id) => (S.profiles.find((p) => p.id === id) || { name: id }).name
 function canStart(p) {
   const st = S.status
-  return !!(p && p.modelExists && !basaltMissing(p) && setupReady() && st && !st.tuning && !["starting", "stopping"].includes(st.server.state))
+  return !!(p && p.modelExists && !exeMissing(p) && setupReady() && st && !st.tuning && !["starting", "stopping"].includes(st.server.state))
 }
 
 // Tile background from [class, path data] pairs in a 100 × 40 box stretched over the tile.
@@ -288,7 +288,7 @@ function renderStats() {
   const tiles = [] // every tile; the groups pick theirs by id
 
   const stepped = r.stepDowns && r.stepDowns.length
-  const ctxSub = runEngine(r) === "basalt" ? "KV allocated per request" : [r.kvTokens ? `KV ${fmt(r.kvTokens)} tokens` : "", stepped ? `stepped down from ${fmt(r.initialContext)}` : ""].filter(Boolean).join(" · ")
+  const ctxSub = runEngine(r) === "basalt" ? "KV allocated per request" : runEngine(r) === "llamacpp" && !r.kvTokens && !stepped ? "llama.cpp ctx-size" : [r.kvTokens ? `KV ${fmt(r.kvTokens)} tokens` : "", stepped ? `stepped down from ${fmt(r.initialContext)}` : ""].filter(Boolean).join(" · ")
   tiles.push(tile("Context", r.context ? fmt(r.context) : "–", "", ctxSub, { id: "t-ctx" }))
 
   // host RAM without a run's sample: status.host, read at request time (Stage 25.5)
@@ -512,6 +512,9 @@ function renderChecks(setup, settings) {
   if (!settings.basaltExe) todo("s-basalt-check", "Not set: *.basalt models are listed but cannot start")
   else check("s-basalt-check", bc, `✓ basalt.exe${bc.version ? ` ${bc.version}` : ""} · ${pythonText(bc)}`)
   $("s-basalt-check").title = settings.basaltExe && bc.ok ? ChatLib.pythonRequirementsTitle(bc) : ""
+  const lc = setup.llama || {}
+  if (!settings.llamaServerExe) todo("s-llama-check", "Not set: *.gguf models are listed but cannot start")
+  else check("s-llama-check", lc, `✓ llama-server${lc.version ? ` ${lc.version}` : ""}`)
 }
 
 // Which Python a Basalt start uses and where it comes from (§3.5).
@@ -603,7 +606,7 @@ async function deletePyEnv(hash) {
   loadPyEnvs()
 }
 
-// The header's engine version: Basalt's while a Basalt profile runs, else ninfer-serve's.
+// The header's engine version: that of the running profile's engine (ninfer-serve, Basalt, llama.cpp).
 const engineVersion = (st) => ChatLib.engineVersion(st, st.server.run && runEngine(st.server.run))
 
 const settingsPaths = () => ({
@@ -611,6 +614,7 @@ const settingsPaths = () => ({
   modelsDir: $("s-models").value.trim(),
   basaltExe: $("s-basalt").value.trim(),
   basaltPython: $("s-basalt-python").value.trim(),
+  llamaServerExe: $("s-llama").value.trim(),
 })
 
 // Checks the form's paths while typing (debounced; a stale answer is dropped).
@@ -671,6 +675,7 @@ function fillSettingsForm() {
   $("s-models").value = s.modelsDir
   $("s-basalt").value = s.basaltExe || ""
   $("s-basalt-python").value = s.basaltPython || ""
+  $("s-llama").value = s.llamaServerExe || ""
   $("s-proxy-port").value = s.proxyPort
   $("s-server-port").value = s.serverPort
   $("s-ui-port").value = s.uiPort
@@ -730,27 +735,29 @@ async function saveSettings() {
 
 // ---------- profiles ----------
 const kTokens = (n) => (n % 1024 === 0 ? `${n / 1024}k` : fmt(n))
-const modelStem = (f) => (f || "").replace(/\.(ninfer|basalt)$/i, "").replace(/-ninfer-v\d+$/i, "")
+const modelStem = (f) => (f || "").replace(/\.(ninfer|basalt|gguf)$/i, "").replace(/-ninfer-v\d+$/i, "")
 
 function profileCard(p, running) {
   const o = p.options || {}
   const eng = engineOfItem(p)
+  const ctx = o[ChatLib.contextKey(eng)]
   const specText = eng === "basalt"
     ? (o.spec === 0 ? "spec off" : o.drafter ? `spec ${o.drafter}` : o.spec != null ? `spec ${o.spec}` : "spec default")
+    : eng === "llamacpp" ? (ChatLib.specLabel(eng, o) ? `spec ${ChatLib.specLabel(eng, o)}` : "spec off")
     : o.spec && o.spec !== "none" ? `spec ${o.spec}` : o.spec === "none" ? "spec off" : "spec default"
   const facts = [
     engineBadge(eng),
-    o["max-context"] ? el("span", { class: "badge", textContent: `${kTokens(Number(o["max-context"]))} ctx` }) : null,
+    ctx ? el("span", { class: "badge", textContent: `${kTokens(Number(ctx))} ctx` }) : null,
     el("span", { class: "badge", textContent: specText }),
     p.measured && p.measured.decodeTokS ? el("span", { class: "badge ok", textContent: `${p.measured.decodeTokS} tok/s` }) : null,
     p.source === "default" ? null : el("span", { class: `badge${p.source === "tuner" ? " accent" : ""}`, textContent: p.source || "user" }),
     p.new ? el("span", { class: "badge warn", textContent: "new" }) : null,
     p.modelExists ? null : el("span", { class: "badge bad", textContent: "model missing" }),
-    p.modelExists && basaltMissing(p) ? el("span", { class: "badge bad", textContent: "basalt.exe not set", title: "Set basalt.exe in Settings" }) : null,
+    p.modelExists && exeMissing(p) ? el("span", { class: "badge bad", textContent: `${engineOfItem(p) === "basalt" ? "basalt.exe" : "llama-server.exe"} not set`, title: exeMissing(p) }) : null,
   ]
   const go = running
     ? el("button", { class: "btn sm danger", title: "Stop the server", onclick: (e) => { e.stopPropagation(); stopServer() } }, icon("stop"), "Stop")
-    : el("button", { class: "btn sm", title: basaltMissing(p) ? "Set basalt.exe in Settings" : serverBusy() ? "Stop the running profile and start this one" : "Start this profile", disabled: !canStart(p), onclick: (e) => { e.stopPropagation(); startProfile(p.id) } }, icon("play"), "Start")
+    : el("button", { class: "btn sm", title: exeMissing(p) ? exeMissing(p) : serverBusy() ? "Stop the running profile and start this one" : "Start this profile", disabled: !canStart(p), onclick: (e) => { e.stopPropagation(); startProfile(p.id) } }, icon("play"), "Start")
   const card = el(
     "div",
     { class: "card pcard", title: p.modelExists ? p.model : `Model file ${p.model} not found`, onclick: () => selectProfile(p.id) },
@@ -818,7 +825,7 @@ function setDirty(v) {
 // ---------- editor ----------
 function renderModelSelect(current) {
   const files = S.models.map((m) => m.file)
-  const opts = files.map((f) => el("option", { value: f, textContent: ChatLib.engineOf(f) === "basalt" ? `${f} (Basalt)` : f }))
+  const opts = files.map((f) => el("option", { value: f, textContent: ChatLib.engineOf(f) === "basalt" ? `${f} (Basalt)` : ChatLib.engineOf(f) === "llamacpp" ? `${f} (llama.cpp)` : f }))
   if (current && !files.includes(current)) opts.unshift(el("option", { value: current, textContent: `${current} (not found)` }))
   $("f-model").replaceChildren(...opts)
   $("f-model").value = current || ""
@@ -828,7 +835,7 @@ function renderModelSelect(current) {
 async function loadCatalog(model) {
   if (S.catalog.model === model) return
   const c = await api("GET", `/api/options/catalog?model=${encodeURIComponent(model || "")}`)
-  S.catalog = { model, engine: c.engine || ChatLib.engineOf(model), family: c.family, entries: c.entries || [] }
+  S.catalog = { model, engine: c.engine || ChatLib.engineOf(model), family: c.family, entries: c.entries || [], sidecars: c.sidecars || null }
 }
 
 // Engine of the draft's model (from the catalog), and of a profile / model row (API field, or
@@ -836,25 +843,41 @@ async function loadCatalog(model) {
 const draftEngine = () => S.catalog.engine || "ninfer"
 const isBasalt = () => draftEngine() === "basalt"
 const engineOfItem = (x) => (x && x.engine) || ChatLib.engineOf(x && (x.model || x.file))
-const engineBadge = (engine) => el("span", { class: `badge engine ${engine}`, textContent: ChatLib.engineLabel(engine), title: engine === "basalt" ? "Runs on Basalt (basalt.exe)" : "Runs on ninfer (ninfer-serve.exe)" })
-// A Basalt profile needs basalt.exe in Settings to start (§3.4).
-const basaltMissing = (p) => engineOfItem(p) === "basalt" && !(S.status && S.status.settings.basaltExe)
+const isLlama = () => draftEngine() === "llamacpp"
+const ENGINE_TITLES = { basalt: "Runs on Basalt (basalt.exe)", llamacpp: "Runs on llama.cpp (llama-server.exe)", ninfer: "Runs on ninfer (ninfer-serve.exe)" }
+const engineBadge = (engine) => el("span", { class: `badge engine ${engine}`, textContent: ChatLib.engineLabel(engine), title: ENGINE_TITLES[engine] || ENGINE_TITLES.ninfer })
+// A Basalt / llama.cpp profile needs its exe in Settings to start (§3.4, §3.8): the reason, or "".
+function exeMissing(p) {
+  const s = (S.status && S.status.settings) || {}
+  const eng = p ? engineOfItem(p) : ""
+  if (eng === "basalt" && !s.basaltExe) return "Set basalt.exe in Settings"
+  if (eng === "llamacpp" && !s.llamaServerExe) return "Set llama-server.exe in Settings"
+  return ""
+}
 
 // Shows the fields of the draft's engine: ninfer-only fields are hidden for Basalt (§3.4).
 function renderEngineFields() {
   const b = isBasalt()
-  for (const n of document.querySelectorAll(".ninfer-only")) n.classList.toggle("hidden", b)
+  const l = isLlama()
+  for (const n of document.querySelectorAll(".ninfer-only")) n.classList.toggle("hidden", b || l)
+  for (const n of document.querySelectorAll(".stepdown")) n.classList.toggle("hidden", b)
+  $("sd-hint").textContent = l
+    ? "If the GPU runs out of memory, start with a smaller context. Only with fit off: fit on places the layers itself."
+    : "If the GPU runs out of memory, start with a smaller context."
   $("editor-engine").textContent = ChatLib.engineLabel(draftEngine())
   $("editor-engine").className = `badge engine ${draftEngine()}`
   $("ctx-hint").textContent = b
     ? "Max tokens per request. Basalt allocates the KV cache per request, so a large context costs nothing until used."
+    : l ? "Context size (--ctx-size), shared by the parallel slots. More context uses more VRAM."
     : "Max tokens per conversation. More context uses more VRAM."
   $("mem-hint").replaceChildren(
     ...(b
       ? ["Empty = Basalt default. ", el("span", { class: "badge", textContent: "entry" }), " options go in the model entry of the launch JSON, ", el("span", { class: "badge", textContent: "engine" }), " options in \"engine\". ", el("span", { class: "badge warn", textContent: "lossy" }), " options change the output. Other Basalt flags are refused."]
+      : l ? ["Empty = llama-server default. mmproj and model-draft pick a file from the model's folder. ", el("span", { class: "badge warn", textContent: "lossy" }), " options change the output. Any other llama-server option: Custom options (true = --name, false = --no-name)."]
       : ["Empty = ninfer default. ", el("span", { class: "badge warn", textContent: "lossy" }), " options change the output. Other ninfer options: Custom options."]),
   )
   $("misc-title").textContent = b ? "Strict tools, notes" : "Step-down, strict tools, notes"
+  $("preview-ini-label").textContent = l ? "Arguments file (.args)" : "Launch file"
 }
 
 async function renderEditor() {
@@ -875,7 +898,7 @@ async function renderEditor() {
   $("f-id").value = d.id
   renderModelSelect(d.model)
   $("f-model-id").value = o["model-id"] ?? ""
-  $("f-max-context").value = o["max-context"] ?? ""
+  $("f-max-context").value = o[ChatLib.contextKey(engineOfItem(d))] ?? ""
   const spec = $("f-spec")
   spec.replaceChildren(el("option", { value: "", textContent: "server default" }), ...SPEC_VALUES.map((v) => el("option", { value: v, textContent: v })))
   if (o.spec != null && !SPEC_VALUES.includes(String(o.spec))) spec.append(el("option", { value: String(o.spec), textContent: String(o.spec) }))
@@ -1016,13 +1039,22 @@ function requirementMet(e) {
 // Server options: one typed field per SERVER_KEYS catalog entry; empty = ninfer default.
 function renderMem(o) {
   const fam = ChatLib.familyLabel(draftEngine(), S.catalog.family)
-  $("mem-family").textContent = fam ? `(${isBasalt() ? "Basalt, " : ""}model family: ${fam})` : isBasalt() ? "(Basalt)" : "(options for all models)"
+  const engName = isBasalt() ? "Basalt" : isLlama() ? "llama.cpp" : ""
+  $("mem-family").textContent = fam ? `(${engName ? `${engName}, ` : ""}model family: ${fam})` : engName ? `(${engName})` : "(options for all models)"
   const rows = serverEntries().map((e) => {
     const id = `mem-${e.key}`
     const cur = o[e.key]
     const def = e.default ? `default (${e.default})` : "default"
     let field
-    if (e.key === "ngram-table") {
+    if (isLlama() && (e.key === "mmproj" || e.key === "model-draft")) {
+      // the model's folder's vision projectors / drafters (§3.8); choosing a drafter fills spec-type
+      field = el("select", { id }, ...ChatLib.sidecarChoices(S.catalog.sidecars, e.key, cur).map((c) => el("option", { value: c.value, textContent: c.label })))
+      field.addEventListener("change", () => {
+        const st = $("mem-spec-type")
+        if (e.key === "model-draft" && st && field.value && st.value === "") st.value = ChatLib.drafterSpecType(field.value)
+        changed()
+      })
+    } else if (e.key === "ngram-table") {
       // only the tables that match the model (§3.3); empty = none
       const vals = matchingTables()
       field = el("select", { id }, el("option", { value: "", textContent: "none" }), ...vals.map((v) => el("option", { value: v, textContent: v })))
@@ -1049,7 +1081,7 @@ function renderMem(o) {
     const extra = (e.excludes && e.excludes.length ? ` (not with ${e.excludes.join(", ")})` : "") + (e.requires ? ` (only with ${e.requires.key} = ${e.requires.values.join(" or ")})` : "")
     const desc = el("span", { class: "desc", textContent: e.help + extra, title: e.help })
     field.classList.add("input")
-    const rm = el("button", { class: "btn ghost icon", title: `Clear (use ${isBasalt() ? "Basalt" : "server"} default)`, onclick: () => { field.value = ""; changed() } }, icon("x"))
+    const rm = el("button", { class: "btn ghost icon", title: `Clear (use ${engName || "server"} default)`, onclick: () => { field.value = ""; changed() } }, icon("x"))
     return el("div", { class: "opt mem" + (cur == null ? " unset" : "") }, name, field, desc, rm)
   })
   $("mem-options").replaceChildren(...rows)
@@ -1085,8 +1117,8 @@ function readForm() {
     const t = raw.trim()
     if (t !== "") o[k] = conv(t)
   }
-  set("max-context", $("f-max-context").value)
-  if (!isBasalt()) {
+  set(ChatLib.contextKey(draftEngine()), $("f-max-context").value)
+  if (!isBasalt() && !isLlama()) {
     // ninfer's basic fields; Basalt's spec / vision are Server options fields (§3.4)
     set("model-id", $("f-model-id").value, (t) => t)
     set("spec", $("f-spec").value, (t) => t)
@@ -1130,10 +1162,13 @@ function schedulePreview() {
       $("preview-cmd").textContent = r.ok ? r.commandLine : ""
       const errs = [...(S.priceError ? [S.priceError] : []), ...(r.errors || [])]
       $("preview-errors").replaceChildren(...errs.map((e) => el("li", { textContent: e })))
+      // option checks that do not stop a start (§3.6; llama.cpp, §3.8)
+      $("preview-warnings").replaceChildren(...(r.warnings || []).map((w) => el("li", { textContent: w })))
       $("basic-errors").textContent = errs.length ? errs[0] + (errs.length > 1 ? ` (+${errs.length - 1} more)` : "") : ""
     } catch (e) {
       $("preview-ini").textContent = $("preview-cmd").textContent = ""
       $("preview-errors").replaceChildren(el("li", { textContent: e.message }))
+      $("preview-warnings").replaceChildren()
       $("basic-errors").textContent = e.message
     }
   }, 200)
@@ -1156,7 +1191,7 @@ function slug(s) {
 
 async function newProfile(base, model) {
   if (!confirmDiscard()) return
-  const name = prompt("Profile name", base ? `${base.name} copy` : model ? model.replace(/^.*[\\/]/, "").replace(/\.(ninfer|basalt)$/i, "") : "New profile")
+  const name = prompt("Profile name", base ? `${base.name} copy` : model ? model.replace(/^.*[\\/]/, "").replace(/\.(ninfer|basalt|gguf)$/i, "") : "New profile")
   if (!name) return
   let id = slug(name) || "profile"
   for (let n = 2; S.profiles.some((p) => p.id === id); n++) id = `${slug(name) || "profile"}-${n}`
@@ -1250,8 +1285,8 @@ function newModelsBanner() {
   // from the profiles just loaded: S.status is refreshed less often and would lag a save or rescan
   const ids = S.profiles.filter((p) => p.new).map((p) => p.id)
   if (!ids.length) return clearBanner("new-models")
-  // the parameter assistant is for ninfer profiles only (Basalt: KV per request, §3.4)
-  const tunable = ids.filter((id) => engineOfItem(S.profiles.find((p) => p.id === id)) !== "basalt")
+  // the parameter assistant is for ninfer profiles only (Basalt: KV per request, §3.4; llama.cpp: fit, §3.8)
+  const tunable = ids.filter((id) => engineOfItem(S.profiles.find((p) => p.id === id)) === "ninfer")
   banner("info", `New model(s) found; default profiles created: ${ids.join(", ")}.${tunable.length ? " Their context is a safe default; the parameter assistant finds what fits." : ""}`, {
     key: "new-models",
     sticky: true,
@@ -1321,7 +1356,7 @@ async function onReady() {
 async function useContext(id, context) {
   try {
     const p = await api("GET", `/api/profiles/${encodeURIComponent(id)}`)
-    p.options["max-context"] = context
+    p.options[ChatLib.contextKey(engineOfItem(p))] = context
     await api("PUT", `/api/profiles/${encodeURIComponent(id)}`, p)
     await loadProfiles()
     if (S.selectedId === id && !S.dirty) selectProfile(id, { force: true })
@@ -1521,9 +1556,12 @@ let tunerWasRunning = false
 function renderTunerControls() {
   const running = tunerRunning()
   const selected = S.profiles.find((p) => p.id === S.selectedId)
-  // not for Basalt profiles: KV is allocated per request, no max context to find (§3.4)
-  const basalt = !!selected && engineOfItem(selected) === "basalt"
-  $("tuner-basalt").classList.toggle("hidden", !basalt)
+  // not for Basalt profiles (KV is allocated per request, no max context to find, §3.4) nor
+  // llama.cpp (fit places the layers itself, §3.8)
+  const eng = selected ? engineOfItem(selected) : "ninfer"
+  const basalt = eng !== "ninfer" // the assistant is for ninfer profiles only
+  $("tuner-basalt").classList.toggle("hidden", eng !== "basalt")
+  $("tuner-llama").classList.toggle("hidden", eng !== "llamacpp")
   $("tuner-body").classList.toggle("hidden", basalt)
   $("btn-open-tuner").classList.toggle("hidden", basalt)
   $("btn-tune").disabled = $("btn-open-tuner").disabled = basalt || running || serverBusy() || !setupReady() || !selected || !selected.modelExists
@@ -1806,13 +1844,17 @@ function chatVision() {
   const run = runningId()
   const p = run && S.profiles.find((x) => x.id === run)
   if (!p || !p.options) return false
-  return engineOfItem(p) === "basalt" ? p.options.vision === "dynamic" : p.options.vision === true
+  const eng = engineOfItem(p)
+  if (eng === "llamacpp") return !!p.options.mmproj // a vision projector is loaded (§3.8)
+  return eng === "basalt" ? p.options.vision === "dynamic" : p.options.vision === true
 }
 // How to turn image input on for the running profile's engine.
 function noVision() {
   const run = runningId()
   const p = run && S.profiles.find((x) => x.id === run)
-  return engineOfItem(p) === "basalt" ? "set vision to dynamic in the profile's Server options" : "Turn on Image input in the profile"
+  const eng = engineOfItem(p)
+  if (eng === "llamacpp") return "choose an mmproj file in the profile's Server options"
+  return eng === "basalt" ? "set vision to dynamic in the profile's Server options" : "Turn on Image input in the profile"
 }
 
 function renderChatState() {
@@ -2418,7 +2460,7 @@ async function init() {
   }
   $("btn-settings-save").onclick = saveSettings
   $("s-start-windows").addEventListener("change", () => startupField.touched())
-  for (const id of ["s-serve", "s-models", "s-basalt", "s-basalt-python"]) $(id).addEventListener("input", checkSettingsSoon)
+  for (const id of ["s-serve", "s-models", "s-basalt", "s-basalt-python", "s-llama"]) $(id).addEventListener("input", checkSettingsSoon)
   $("s-basalt").addEventListener("input", showPythonSection)
   for (const b of document.querySelectorAll("#setup-card [data-pick]")) b.onclick = () => browsePath(b)
   $("btn-py-prepare").addEventListener("click", preparePython)

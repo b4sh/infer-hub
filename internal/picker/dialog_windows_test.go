@@ -17,7 +17,7 @@ func TestRealDialog(t *testing.T) {
 	if os.Getenv("INFER_HUB_DIALOG_TEST") != "1" {
 		t.Skip("set INFER_HUB_DIALOG_TEST=1")
 	}
-	for _, k := range []Kind{Models, Ninfer, Basalt, Python} {
+	for _, k := range []Kind{Models, Ninfer, Basalt, Python, Llama} {
 		ctx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
 		above := make(chan string, 1)
 		go func() {

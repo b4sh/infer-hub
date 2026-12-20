@@ -115,10 +115,10 @@
             <div><div class="seg" id="spec-seg"><button type="button" data-on="1">On</button><button type="button" data-on="0">Off</button></div></div>
             <span class="hint" id="spec-hint">Faster replies, uses some VRAM.</span>
           </div>
-          <div class="field ninfer-only">
+          <div class="field stepdown">
             <span class="label">Out of memory</span>
             <label class="check"><span class="switch"><input type="checkbox" id="f-sd-enabled"><span class="track"></span></span>Lower the context and retry</label>
-            <span class="hint">If the GPU runs out of memory, start with a smaller context.</span>
+            <span class="hint" id="sd-hint">If the GPU runs out of memory, start with a smaller context.</span>
           </div>
           <div class="field ninfer-only">
             <span class="label">Image input</span>
@@ -172,8 +172,8 @@
           <details>
             <summary><svg class="i chev"><use href="#i-chev"/></svg><span id="misc-title">Step-down, strict tools, notes</span></summary>
             <div class="body"><div class="form">
-              <div class="field ninfer-only"><label for="f-sd-step">Step-down step (tokens)</label><input id="f-sd-step" class="input mono" type="text" inputmode="numeric"></div>
-              <div class="field ninfer-only"><label for="f-sd-min">Minimum context (tokens)</label><input id="f-sd-min" class="input mono" type="text" inputmode="numeric"></div>
+              <div class="field stepdown"><label for="f-sd-step">Step-down step (tokens)</label><input id="f-sd-step" class="input mono" type="text" inputmode="numeric"></div>
+              <div class="field stepdown"><label for="f-sd-min">Minimum context (tokens)</label><input id="f-sd-min" class="input mono" type="text" inputmode="numeric"></div>
               <div class="field"><span class="label">Strict tools</span><label class="check"><span class="switch"><input type="checkbox" id="f-strict"><span class="track"></span></span>Mark tools <code>strict</code> in the proxy</label></div>
               <div class="field"><label for="f-strict-only">Only these tools</label><input id="f-strict-only" class="input mono" type="text" spellcheck="false" placeholder="all (comma-separated names)"></div>
               <div class="field full"><label for="f-notes">Notes</label><textarea id="f-notes" rows="3"></textarea></div>
@@ -182,11 +182,12 @@
           <details>
             <summary><svg class="i chev"><use href="#i-chev"/></svg>Launch file and command</summary>
             <div class="body">
-              <div class="subhead">Launch file <span id="preview-path"></span></div>
+              <div class="subhead"><span id="preview-ini-label">Launch file</span> <span id="preview-path"></span></div>
               <pre id="preview-ini" class="code"></pre>
               <div class="subhead">Command</div>
               <pre id="preview-cmd" class="code"></pre>
               <ul id="preview-errors" class="errors"></ul>
+              <ul id="preview-warnings" class="warnings"></ul>
             </div>
           </details>
           <details id="tuner-card">
@@ -194,6 +195,8 @@
             <div class="body">
               <p class="hint hidden" id="tuner-basalt">The parameter assistant works with ninfer profiles only. Basalt allocates the KV cache
                 per request, so there is no largest context to search for: set Context directly; Server options hold Basalt's memory settings.</p>
+              <p class="hint hidden" id="tuner-llama">The parameter assistant works with ninfer profiles only. For llama.cpp, <code>fit on</code>
+                (the default) lets llama-server place the layers in the free GPU memory at each start; set Context directly.</p>
               <div id="tuner-body">
               <p class="hint">Starts the selected profile's model several times on a spare port to find the largest context
                 that fits in GPU memory (each try takes a few seconds), then measures decode speed. The server must be stopped.</p>
@@ -230,7 +233,7 @@
             <summary><svg class="i chev"><use href="#i-chev"/></svg>Models <span class="sub" id="models-dir"></span></summary>
             <div class="body">
               <div class="table-wrap"><table id="models"></table></div>
-              <p class="hint hidden" id="models-empty">No *.ninfer or *.basalt files in the models directory.</p>
+              <p class="hint hidden" id="models-empty">No *.ninfer, *.basalt or *.gguf files in the models directory.</p>
               <button id="btn-rescan" class="btn sm"><svg class="i"><use href="#i-restart"/></svg>Rescan</button>
             </div>
           </details>
@@ -365,6 +368,10 @@
           <div class="pick"><input id="s-basalt" class="input mono" type="text" spellcheck="false" placeholder="C:\basalt\bin\basalt.exe">
             <button class="btn" type="button" data-pick="basalt"><svg class="i"><use href="#i-folder"/></svg>Browse…</button></div>
           <span id="s-basalt-check" class="check-line"></span></div>
+        <div class="field"><label for="s-llama">llama.cpp <span class="sub">llama-server.exe, for *.gguf models (optional)</span></label>
+          <div class="pick"><input id="s-llama" class="input mono" type="text" spellcheck="false" placeholder="C:\llama.cpp\llama-server.exe">
+            <button class="btn" type="button" data-pick="llama"><svg class="i"><use href="#i-folder"/></svg>Browse…</button></div>
+          <span id="s-llama-check" class="check-line"></span></div>
       </section>
       <section id="s-python" class="set-sec hidden">
         <h3>Python environment <span class="sub">used by Basalt</span></h3>

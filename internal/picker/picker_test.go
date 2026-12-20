@@ -31,7 +31,7 @@ func TestStartDir(t *testing.T) {
 }
 
 func TestKinds(t *testing.T) {
-	for k, file := range map[Kind]string{Models: "", Ninfer: "ninfer-serve.exe", Basalt: "basalt.exe", Python: "python.exe"} {
+	for k, file := range map[Kind]string{Models: "", Ninfer: "ninfer-serve.exe", Basalt: "basalt.exe", Python: "python.exe", Llama: "llama-server.exe"} {
 		if !k.Valid() || specs[k].file != file || specs[k].title == "" {
 			t.Errorf("%s: %+v", k, specs[k])
 		}

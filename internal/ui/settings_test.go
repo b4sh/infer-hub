@@ -172,8 +172,8 @@ func TestPageSettingsLayout(t *testing.T) {
 		}
 		at += i + len(s)
 	}
-	if n := strings.Count(dlg, "data-pick="); n != 4 {
-		t.Fatalf("%d Browse buttons, want 4", n)
+	if n := strings.Count(dlg, "data-pick="); n != 5 { // Stage 36.7: llama-server.exe
+		t.Fatalf("%d Browse buttons, want 5", n)
 	}
 	js := string(e.do(t, "GET", "/app.js", "").body)
 	for _, s := range []string{`api("POST", "/api/pick"`, "ChatLib.invalidSettings(", "ChatLib.proxyOff(", `$("s-adv").open = false`, `"proxy off"`,

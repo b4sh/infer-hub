@@ -107,7 +107,11 @@ func (a *App) StartTuner(req TunerRequest) (*TunerState, *Error) {
 		return nil, e
 	}
 	if eng := engine.ForProfile(&pv.Profile); eng != engine.Ninfer {
-		return nil, errf(400, KindInvalid, "the parameter assistant works with ninfer profiles only (%s allocates KV per request, there is no context to search)", eng.Name())
+		why := "basalt allocates KV per request, there is no context to search"
+		if eng == engine.Llama {
+			why = "llama.cpp's fit places the layers in the free GPU memory at each start"
+		}
+		return nil, errf(400, KindInvalid, "the parameter assistant works with ninfer profiles only (%s)", why)
 	}
 	st := a.Settings()
 	if !pv.ModelExists {

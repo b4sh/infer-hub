@@ -25,6 +25,7 @@ import (
 	"infer-hub/internal/failures"
 	"infer-hub/internal/gpu"
 	"infer-hub/internal/launch"
+	"infer-hub/internal/llamacpp"
 	"infer-hub/internal/logparse"
 	"infer-hub/internal/memopts"
 	"infer-hub/internal/picker"
@@ -922,6 +923,9 @@ type OptionsCatalog struct {
 	Engine  string          `json:"engine"`
 	Family  string          `json:"family"`
 	Entries []memopts.Entry `json:"entries"`
+	// Sidecars: llama.cpp's vision projectors and drafters in the model's folder (§3.8), for the
+	// mmproj and model-draft pickers; nil for other engines.
+	Sidecars *llamacpp.SidecarSet `json:"sidecars,omitempty"`
 }
 
 // Catalog returns the catalog entries that apply to a model (model may be empty: common entries).
@@ -933,7 +937,12 @@ func (a *App) Catalog(model string) OptionsCatalog {
 		p := config.Profile{Model: model}
 		fam = eng.Family(p.ModelPath(a.Settings().ModelsDir))
 	}
-	return OptionsCatalog{Model: model, Engine: eng.Name(), Family: fam, Entries: eng.Catalog(fam)}
+	c := OptionsCatalog{Model: model, Engine: eng.Name(), Family: fam, Entries: eng.Catalog(fam)}
+	if eng == engine.Llama && model != "" {
+		sc := llamacpp.Sidecars(a.Settings().ModelsDir, model)
+		c.Sidecars = &sc
+	}
+	return c
 }
 
 // Preview is the launch file and command line a profile would produce.

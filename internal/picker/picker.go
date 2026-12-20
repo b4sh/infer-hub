@@ -25,6 +25,7 @@ const (
 	Ninfer Kind = "ninfer"
 	Basalt Kind = "basalt"
 	Python Kind = "python"
+	Llama  Kind = "llama"
 )
 
 type spec struct {
@@ -37,6 +38,7 @@ var specs = map[Kind]spec{
 	Ninfer: {title: "Choose ninfer-serve.exe", file: "ninfer-serve.exe"},
 	Basalt: {title: "Choose basalt.exe", file: "basalt.exe"},
 	Python: {title: "Choose python.exe", file: "python.exe"},
+	Llama:  {title: "Choose llama-server.exe", file: "llama-server.exe"},
 }
 
 // Valid tells whether k is a known kind.

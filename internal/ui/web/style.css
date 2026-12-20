@@ -121,6 +121,7 @@ main.tabpage { flex: 1; min-height: 0; overflow: auto; padding: 20px; }
 .badge.warn { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
 .badge.bad { background: var(--bad-soft); color: var(--bad); border-color: transparent; }
 .badge.engine.basalt { color: var(--text); border-color: var(--accent); }
+.badge.engine.llamacpp { color: var(--text); border-color: var(--ok); }
 .badge.engine.ninfer { color: var(--text); border-color: var(--ok); }
 
 /* profiles tab */
@@ -268,6 +269,7 @@ pre.code { margin: 0; padding: 12px 14px; border-radius: 10px; background: var(-
 .subhead:first-child { margin-top: 0; }
 .subhead span { text-transform: none; font-weight: 400; letter-spacing: 0; }
 .errors { color: var(--bad); margin: 8px 0 0; padding-left: 18px; font-size: 13px; }
+.warnings { color: var(--warn); margin: 8px 0 0; padding-left: 18px; font-size: 13px; }
 .errors:empty { display: none; }
 
 .table-wrap { overflow-x: auto; }
