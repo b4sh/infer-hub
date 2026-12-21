@@ -36,6 +36,36 @@ func countingGPUs(calls *atomic.Int32, fail int32) func(context.Context) ([]gpu.
 	}
 }
 
+func fp(v float64) *float64 { return &v }
+
+// Stage 38.2: the GPU's board power goes into the VRAM samples; a GPU without power leaves the
+// fields out of the JSON.
+func TestMetricsPower(t *testing.T) {
+	for _, withPower := range []bool{true, false} {
+		e := newEnv(t, true, "FAKE_REQUESTS=1")
+		e.app.opt.GPUs = func(context.Context) ([]gpu.GPU, error) {
+			g := gpu.GPU{Name: "Fake GPU", TotalMiB: 16000, UsedMiB: 1000}
+			if withPower {
+				g.PowerW, g.PowerLimitW = fp(120.5), fp(300)
+			}
+			return []gpu.GPU{g}, nil
+		}
+		e.app.opt.VRAMInterval = 10 * time.Millisecond
+		if err := e.app.StartServer("m-default"); err != nil {
+			t.Fatal(err)
+		}
+		e.waitState(t, supervisor.Ready)
+		waitFor(t, "a VRAM sample", func() bool { return len(e.app.Metrics().VRAM) > 0 })
+		b, _ := json.Marshal(e.app.Metrics().VRAM[0])
+		has := strings.Contains(string(b), `"powerW":120.5,"powerLimitW":300`)
+		if has != withPower || (!withPower && strings.Contains(string(b), "power")) {
+			t.Fatalf("withPower=%v: %s", withPower, b)
+		}
+		e.app.StopServer()
+		e.waitState(t, supervisor.Stopped)
+	}
+}
+
 func TestMetricsDuringRun(t *testing.T) {
 	e := newEnv(t, true, "FAKE_REQUESTS=5")
 	var calls atomic.Int32

@@ -40,11 +40,14 @@ type RequestSample struct {
 	ExpertHitPct *float64 `json:"expertHitPct,omitempty"`
 }
 
-// VRAMSample is one nvidia-smi reading of the first GPU.
+// VRAMSample is one nvidia-smi reading of the run's GPU; PowerW / PowerLimitW (Stage 38) are nil
+// when the GPU reports no power.
 type VRAMSample struct {
-	At       time.Time `json:"at"`
-	UsedMiB  int       `json:"usedMiB"`
-	TotalMiB int       `json:"totalMiB"`
+	At          time.Time `json:"at"`
+	UsedMiB     int       `json:"usedMiB"`
+	TotalMiB    int       `json:"totalMiB"`
+	PowerW      *float64  `json:"powerW,omitempty"`
+	PowerLimitW *float64  `json:"powerLimitW,omitempty"`
 }
 
 // MemSample is one host RAM reading; ServerMiB is the working set of the server process
@@ -180,7 +183,7 @@ func (a *App) sampleVRAM(ctx context.Context, gen, dev int) {
 	if err != nil || g == nil {
 		return // nvidia-smi missing or failed, or no such GPU: no sample
 	}
-	s := VRAMSample{At: time.Now(), UsedMiB: g.UsedMiB, TotalMiB: g.TotalMiB}
+	s := VRAMSample{At: time.Now(), UsedMiB: g.UsedMiB, TotalMiB: g.TotalMiB, PowerW: g.PowerW, PowerLimitW: g.PowerLimitW}
 	m := &a.metrics
 	m.mu.Lock()
 	if ctx.Err() != nil || gen != m.gen {

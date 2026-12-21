@@ -57,7 +57,10 @@ func newEnv(t *testing.T, ready bool, fake ...string) *env {
 		t.Fatal(err)
 	}
 	a, err := app.New(app.Options{Store: store, Version: "test", ServeEnv: testsrv.Env(fake...), KillGrace: 300 * time.Millisecond,
-		GPUs: func(context.Context) ([]gpu.GPU, error) { return []gpu.GPU{{Name: "Fake GPU", TotalMiB: 16000}}, nil }})
+		GPUs: func(context.Context) ([]gpu.GPU, error) {
+			p, l := 150.0, 300.0
+			return []gpu.GPU{{Name: "Fake GPU", TotalMiB: 16000, PowerW: &p, PowerLimitW: &l}}, nil
+		}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -418,7 +421,7 @@ func TestTunerAPI(t *testing.T) {
 	var gs []gpu.GPU
 	r := e.do(t, "GET", "/api/gpu", "")
 	want(t, r, 200)
-	if r.json(t, &gs); len(gs) != 1 || gs[0].Name != "Fake GPU" {
+	if r.json(t, &gs); len(gs) != 1 || gs[0].Name != "Fake GPU" || !strings.Contains(string(r.body), `"powerW":150,"powerLimitW":300`) {
 		t.Fatal(string(r.body))
 	}
 	var st app.TunerState
