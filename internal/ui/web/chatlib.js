@@ -990,15 +990,16 @@ const ChatLib = (() => {
     }
   }
 
-  // prefillTile(requests) -> { value, unit, sub } of the Prefill tile (Stage 26.3):
-  // "mean N tok/s · 32K / 1.2 s" (prompt size / firstMs) below the last rate, "32K prompt" without a time.
+  // prefillTile(requests) -> { value, unit, sub } of the Prefill tile (Stage 26.3): sub is two lines
+  // below the last rate, "mean N tok/s" and "32K / 1.2 s" (prompt size / firstMs), "32K prompt" without
+  // a time; a string when nothing qualifies.
   function prefillTile(requests) {
     const p = prefillStats(requests)
     if (!p) return { value: "–", unit: "", sub: `needs a prompt ≥ ${MIN_PREFILL_TOKENS} new tokens` }
     const n = p.promptTokens
     const size = n < 1000 ? String(n) : `${trim(n / 1000, n < 1e4 ? 1 : 0)}K`
     const last = p.firstMs ? `${size} / ${(p.firstMs / 1000).toFixed(1)} s` : `${size} prompt`
-    return { value: fmtCount(p.last), unit: "tok/s", sub: `mean ${fmtCount(p.mean)} tok/s · ${last}` }
+    return { value: fmtCount(p.last), unit: "tok/s", sub: [`mean ${fmtCount(p.mean)} tok/s`, last] }
   }
 
   // ---- tile charts (Stage 29, 30): lines over a fixed time window ----

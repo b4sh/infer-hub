@@ -989,12 +989,12 @@ test("prefillTile: strings for both engines, parts without data, nothing qualify
   assert.deepEqual(L.prefillTile([]), none)
   assert.deepEqual(L.prefillTile([{ prefillTokS: 900, promptTokens: 30, ttftMs: 20 }]), none)
   const ninfer = [{ prefillTokS: 1589.6, promptTokens: 2040, ttftMs: 1300 }, { prefillTokS: 1850.4, promptTokens: 32005, ttftMs: 17300 }]
-  assert.deepEqual(L.prefillTile(ninfer), { value: "1,850", unit: "tok/s", sub: "mean 1,720 tok/s · 32K / 17.3 s" })
+  assert.deepEqual(L.prefillTile(ninfer), { value: "1,850", unit: "tok/s", sub: ["mean 1,720 tok/s", "32K / 17.3 s"] })
   const basalt = [{ prefillTokS: 2615, promptTokens: 2036, ttftMs: 400, prefillMs: 800 }]
-  assert.deepEqual(L.prefillTile(basalt), { value: "2,615", unit: "tok/s", sub: "mean 2,615 tok/s · 2K / 0.8 s" })
+  assert.deepEqual(L.prefillTile(basalt), { value: "2,615", unit: "tok/s", sub: ["mean 2,615 tok/s", "2K / 0.8 s"] })
   const sub = (promptTokens) => L.prefillTile([{ prefillTokS: 900, promptTokens }]).sub
-  assert.equal(sub(600), "mean 900 tok/s · 600 prompt") // no time
-  assert.equal(sub(1540), "mean 900 tok/s · 1.5K prompt")
+  assert.deepEqual(sub(600), ["mean 900 tok/s", "600 prompt"]) // no time
+  assert.deepEqual(sub(1540), ["mean 900 tok/s", "1.5K prompt"])
 })
 
 // Stage 29, 30: tile charts over a fixed time window
