@@ -364,11 +364,9 @@ function renderStats() {
   const tot = ru && S.usage.profiles[ru.profileId]
   const ct = ChatLib.compactTokens
   const totSub = tot ? `total ${ct(tot.promptTokens)} / ${ct(tot.outputTokens)}${tot.cost != null ? ` · ${ChatLib.approxCost(tot.cost)}` : ""}` : ""
-  // GPU energy of this run (Stage 38.5): only when the counters have it; the profile's in the tooltip
-  const totEnergy = ChatLib.energyLine(tot)
-  tiles.push(tile("Tokens", ru && ru.requests ? `${ct(ru.promptTokens)} / ${ct(ru.outputTokens)}` : "–", ru && ru.requests ? "in / out" : "", [totSub, ChatLib.energyLine(ru)], {
+  // the profile's GPU energy (Stage 38.5), kept in usage.json like its tokens: only when it has it
+  tiles.push(tile("Tokens", ru && ru.requests ? `${ct(ru.promptTokens)} / ${ct(ru.outputTokens)}` : "–", ru && ru.requests ? "in / out" : "", [totSub, ChatLib.energyLine(tot)], {
     id: "t-tokens",
-    title: totEnergy ? `Profile energy: ${totEnergy}` : undefined,
   }))
 
   $("stats").classList.toggle("power", !!ht.power)

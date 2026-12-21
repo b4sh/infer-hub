@@ -864,13 +864,13 @@ func TestPageHasPowerAndEnergy(t *testing.T) {
 		}
 	}
 	js := string(e.do(t, "GET", "/app.js", "").body)
-	for _, s := range []string{`tile("Power"`, `id: "t-power"`, "power: !!ht.power", "ChatLib.runGpu(S.gpus, ", "ChatLib.energyLine(ru)", "Profile energy: "} {
+	for _, s := range []string{`tile("Power"`, `id: "t-power"`, "power: !!ht.power", "ChatLib.runGpu(S.gpus, ", "ChatLib.energyLine(tot)"} {
 		if !strings.Contains(js, s) {
 			t.Fatalf("app.js has no %q", s)
 		}
 	}
 	lib := string(e.do(t, "GET", "/chatlib.js", "").body)
-	for _, s := range []string{"function powerTile", "function energyLine", " on requests · ", `"sampled while a server runs"`} {
+	for _, s := range []string{"function powerTile", "function energyLine", " total`", `"sampled while a server runs"`} {
 		if !strings.Contains(lib, s) {
 			t.Fatalf("chatlib.js has no %q", s)
 		}

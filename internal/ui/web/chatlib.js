@@ -914,11 +914,11 @@ const ChatLib = (() => {
     return v < 999.95 ? `${v.toFixed(1)} Wh` : `${(v / 1000).toFixed(2)} kWh`
   }
 
-  // energyLine(counters) -> "12.4 Wh on requests · 31.0 Wh total", or "" when the counters have no
-  // energy (the GPU reports no power: no trace of it, Stage 38).
+  // energyLine(counters) -> "31.0 Wh total", or "" when the counters have no energy (the GPU
+  // reports no power: no trace of it, Stage 38).
   function energyLine(c) {
     if (!c || c.energyWh == null) return ""
-    return `${fmtEnergy(c.requestEnergyWh)} on requests · ${fmtEnergy(c.energyWh)} total`
+    return `${fmtEnergy(c.energyWh)} total`
   }
 
   // powerTile(vramSamples, { busy, gpu }) -> null when the GPU reports no power (no tile, Stage
