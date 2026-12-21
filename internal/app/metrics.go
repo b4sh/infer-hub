@@ -35,6 +35,7 @@ type RequestSample struct {
 	CachedTokens int     `json:"cachedTokens,omitempty"`
 	TTFTms       float64 `json:"ttftMs,omitempty"`
 	PrefillMs    float64 `json:"prefillMs,omitempty"` // Basalt only
+	TotalMs      float64 `json:"totalMs,omitempty"`   // request time when the log has it (Stage 38)
 	// Basalt (§3.4): draft acceptance and expert cache hit (%).
 	AcceptPct    *float64 `json:"acceptPct,omitempty"`
 	ExpertHitPct *float64 `json:"expertHitPct,omitempty"`
@@ -114,7 +115,7 @@ func (a *App) onMetricsServerEvent(e supervisor.Event) {
 		s := RequestSample{At: e.At, Req: r.Req, DecodeTokS: r.DecodeTokS, OutputTokens: r.OutputTokens,
 			SpecDrafted: r.SpecDrafted, SpecAccepted: r.SpecAccepted, AcceptPct: r.AcceptPct, ExpertHitPct: r.ExpertHitPct,
 			PrefillTokS: r.PrefillTokS, PromptTokens: r.PromptTokens, CachedTokens: r.CachedTokens,
-			TTFTms: r.TTFTms, PrefillMs: r.PrefillMs}
+			TTFTms: r.TTFTms, PrefillMs: r.PrefillMs, TotalMs: r.TotalMs}
 		if s.At.IsZero() {
 			s.At = time.Now()
 		}
