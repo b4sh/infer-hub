@@ -232,6 +232,7 @@ p.hint { margin: 0 0 10px; }
 .usage-head .hint { flex: 1; min-width: 0; }
 .usage-nums { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
 .usage-nums > div { display: flex; flex-direction: column; min-width: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); }
+.usage-nums > div[hidden] { display: none; }
 .usage-nums .k { color: var(--muted); font-size: 12px; }
 .usage-nums b { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .usage-nums .s { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -331,16 +332,20 @@ td a { color: var(--accent); }
 /* flex: none: host tiles keep one row's height when the engine group has two rows (Basalt) */
 .host .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); flex: none; }
 .clients .tiles { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+/* with the Power tile (Stage 38.5): Engine 7/12, Host 5/12 with 3 tiles in one row */
+.groups.power .group.engine { grid-column: span 7; }
+.groups.power .group.host { grid-column: span 5; }
+.groups.power .host .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 #t-tokens { grid-column: span 2; }
 .group.stopped .tiles { opacity: .7; }
 .group.stopped .tile .v { color: var(--faint); }
 @media (max-width: 1099.98px) {
-  .group.engine, .group.host { grid-column: span 12; }
+  .group.engine, .group.host, .groups.power .group.engine, .groups.power .group.host { grid-column: span 12; }
   .clients .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 639.98px) {
   .group-head { flex-wrap: wrap; }
-  .engine .tiles, .clients .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .engine .tiles, .clients .tiles, .groups.power .host .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .group .tile .v { font-size: 22px; }
 }
 

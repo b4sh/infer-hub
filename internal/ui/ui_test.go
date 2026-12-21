@@ -854,6 +854,29 @@ func TestPageHasUsage(t *testing.T) {
 	}
 }
 
+// Stage 38.5: the Power tile and the energy lines.
+func TestPageHasPowerAndEnergy(t *testing.T) {
+	e := newEnv(t, false)
+	page := string(e.do(t, "GET", "/", "").body)
+	for _, s := range []string{`id="usage-energy-box" hidden`, `id="usage-energy"`, `id="usage-energy-req"`, "GPU energy"} {
+		if !strings.Contains(page, s) {
+			t.Fatalf("index.html has no %q", s)
+		}
+	}
+	js := string(e.do(t, "GET", "/app.js", "").body)
+	for _, s := range []string{`tile("Power"`, `id: "t-power"`, "power: !!ht.power", "ChatLib.energyLine(ru)", "Profile energy: "} {
+		if !strings.Contains(js, s) {
+			t.Fatalf("app.js has no %q", s)
+		}
+	}
+	lib := string(e.do(t, "GET", "/chatlib.js", "").body)
+	for _, s := range []string{"function powerTile", "function energyLine", " on requests · ", `"sampled while a server runs"`} {
+		if !strings.Contains(lib, s) {
+			t.Fatalf("chatlib.js has no %q", s)
+		}
+	}
+}
+
 func TestPageHasFavoriteToggle(t *testing.T) {
 	e := newEnv(t, false)
 	if page := string(e.do(t, "GET", "/", "").body); !strings.Contains(page, `<symbol id="i-star"`) {
@@ -1130,7 +1153,7 @@ func TestPageHasMonitorGroups(t *testing.T) {
 		at = i
 	}
 	js := string(e.do(t, "GET", "/app.js", "").body)
-	for _, s := range []string{"ChatLib.monitorGroups(st, { profiles: S.profiles, gpus: S.gpus, now })", "function groupHead",
+	for _, s := range []string{"ChatLib.monitorGroups(st, { profiles: S.profiles, gpus: S.gpus, now, power: !!ht.power })", "function groupHead",
 		"engineBadge(h.engine)", "loadUsage() // and the run's token counters", `" · last run "`, `"through the proxy "`, `" (not listening)"`, "S.gpus = gs"} {
 		if !strings.Contains(js, s) {
 			t.Fatalf("app.js has no %q", s)

@@ -896,6 +896,42 @@ test("hostTiles: no samples yet, no data", () => {
   assert.equal(L.hostTiles(undefined).mem.value, "–")
 })
 
+test("fmtEnergy and energyLine: Wh, then kWh; nothing without energy", () => {
+  assert.equal(L.fmtEnergy(0), "0.0 Wh")
+  assert.equal(L.fmtEnergy(12.44), "12.4 Wh")
+  assert.equal(L.fmtEnergy(999.9), "999.9 Wh")
+  assert.equal(L.fmtEnergy(999.96), "1.00 kWh")
+  assert.equal(L.fmtEnergy(1234.5), "1.23 kWh")
+  assert.equal(L.fmtEnergy(undefined), "0.0 Wh")
+  assert.equal(L.energyLine({ energyWh: 31.02, requestEnergyWh: 12.41 }), "12.4 Wh on requests · 31.0 Wh total")
+  assert.equal(L.energyLine({ energyWh: 0, requestEnergyWh: 0 }), "0.0 Wh on requests · 0.0 Wh total")
+  assert.equal(L.energyLine({ requests: 3, promptTokens: 10 }), "")
+  assert.equal(L.energyLine(null), "")
+})
+
+test("powerTile: only when the GPU reports power", () => {
+  const vs = [
+    { usedMiB: 1, totalMiB: 2, powerW: 100, powerLimitW: 300 },
+    { usedMiB: 1, totalMiB: 2 }, // a reading without power: left out of the mean and chart
+    { usedMiB: 1, totalMiB: 2, powerW: 250.4, powerLimitW: 300 },
+  ]
+  assert.deepEqual(L.powerTile(vs, { busy: true }), { value: "250", unit: "W", sub: "limit 300 W · mean 175 W", samples: [vs[0], vs[2]], max: 300 })
+  // the last sample decides while running; the GPU list until the first sample and when stopped
+  assert.equal(L.powerTile([{ usedMiB: 1, totalMiB: 2 }], { busy: true, gpu: { powerW: 10 } }), null)
+  assert.deepEqual(L.powerTile([], { busy: true, gpu: { powerW: 10 } }), { value: "–", unit: "", sub: "", samples: [], max: 0 })
+  assert.equal(L.powerTile([], { busy: true, gpu: { name: "Laptop" } }), null)
+  assert.deepEqual(L.powerTile(vs, { busy: false, gpu: { powerW: 10, powerLimitW: 300 } }), { value: "–", unit: "", sub: "sampled while a server runs", samples: [], max: 0 })
+  assert.equal(L.powerTile(vs, { busy: false, gpu: { name: "Laptop" } }), null)
+  assert.equal(L.powerTile(vs, { busy: false }), null)
+  // no limit: no limit text, the chart scales to the highest point
+  const nl = L.powerTile([{ powerW: 50 }, { powerW: 100 }], { busy: true })
+  assert.equal(nl.sub, "mean 75 W")
+  assert.ok(Math.abs(nl.max - 110) < 1e-9)
+  // hostTiles carries it
+  assert.equal(L.hostTiles({ vram: vs, mem: [] }, { busy: true }).power.value, "250")
+  assert.equal(L.hostTiles({ vram: [{ usedMiB: 1, totalMiB: 2 }], mem: [] }, { busy: true }).power, null)
+})
+
 test("prefillStats: null without a qualifying request", () => {
   assert.equal(L.MIN_PREFILL_TOKENS, 512)
   assert.equal(L.prefillStats(), null)
@@ -1058,6 +1094,11 @@ test("monitorGroups: ninfer with spec, all three groups", () => {
       tiles: ["t-req", "t-tokens", "t-tools", "t-fails", "t-upstream"],
     },
   ])
+})
+
+test("monitorGroups: Power tile in Host only with power", () => {
+  assert.deepEqual(L.monitorGroups(readyRun("q", "ninfer"), { ...groupCtx, power: true })[1].tiles, ["t-vram", "t-mem", "t-power"])
+  assert.deepEqual(L.monitorGroups(readyRun("q", "ninfer"), { ...groupCtx, power: false })[1].tiles, ["t-vram", "t-mem"])
 })
 
 test("monitorGroups: ninfer with spec off drops Draft acceptance, engine default keeps it", () => {

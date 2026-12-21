@@ -908,11 +908,41 @@ const ChatLib = (() => {
     return { value: g(usedMiB), unit: `/ ${g(totalMiB)} GiB`, sub, bad: free < MEM_LOW_FRAC * totalMiB }
   }
 
-  // hostTiles(metrics, { busy, host, freeMiB }) -> { vram, mem }, the Host group's tiles (Stage
-  // 27.3): { value, unit, sub, samples, max } each, mem also bad. The samples belong to a run, so
+  // fmtEnergy(wh): "12.4 Wh" below 1000 Wh, then "1.23 kWh" (Stage 38.5).
+  function fmtEnergy(wh) {
+    const v = Math.max(0, Number(wh) || 0)
+    return v < 999.95 ? `${v.toFixed(1)} Wh` : `${(v / 1000).toFixed(2)} kWh`
+  }
+
+  // energyLine(counters) -> "12.4 Wh on requests · 31.0 Wh total", or "" when the counters have no
+  // energy (the GPU reports no power: no trace of it, Stage 38).
+  function energyLine(c) {
+    if (!c || c.energyWh == null) return ""
+    return `${fmtEnergy(c.requestEnergyWh)} on requests · ${fmtEnergy(c.energyWh)} total`
+  }
+
+  // powerTile(vramSamples, { busy, gpu }) -> null when the GPU reports no power (no tile, Stage
+  // 38.5), else { value, unit, sub, samples, max }: the last sample's W, limit and mean of the
+  // run below, samples with power for the chart (scale 0..limit). While a server runs the run's
+  // samples decide (the GPU list until the first one); stopped, the GPU list (/api/gpu).
+  function powerTile(vs, { busy = false, gpu = null } = {}) {
+    const has = (x) => x && x.powerW != null
+    const last = busy ? (vs || []).at(-1) : null
+    if (last ? !has(last) : !has(gpu)) return null
+    if (!last) return { value: "–", unit: "", sub: busy ? "" : "sampled while a server runs", samples: [], max: 0 }
+    const ps = vs.filter(has)
+    const mean = ps.reduce((a, x) => a + x.powerW, 0) / ps.length
+    const limit = last.powerLimitW
+    const sub = [limit != null && `limit ${Math.round(limit)} W`, `mean ${Math.round(mean)} W`].filter(Boolean).join(" · ")
+    return { value: String(Math.round(last.powerW)), unit: "W", sub, samples: ps, max: limit || Math.max(...ps.map((x) => x.powerW)) * 1.1 }
+  }
+
+  // hostTiles(metrics, { busy, host, freeMiB, gpu }) -> { vram, mem, power }, the Host group's tiles (Stage
+  // 27.3): { value, unit, sub, samples, max } each, mem also bad; power null without power
+  // (powerTile). The samples belong to a run, so
   // they count only while a server runs (busy); otherwise VRAM is "–" and Memory is
   // status.host. freeMiB = the run's free VRAM after start, shown until the first sample.
-  function hostTiles(metrics, { busy = false, host = null, freeMiB = null } = {}) {
+  function hostTiles(metrics, { busy = false, host = null, freeMiB = null, gpu = null } = {}) {
     const samples = (k) => (busy && metrics && metrics[k]) || []
     const vs = samples("vram")
     const v = vs.at(-1)
@@ -926,6 +956,7 @@ const ChatLib = (() => {
     return {
       vram: { ...vram, samples: vs },
       mem: { ...mem, max: m ? m.totalMiB : 0, samples: ms },
+      power: powerTile(vs, { busy, gpu }),
     }
   }
 
@@ -1122,8 +1153,9 @@ const ChatLib = (() => {
     return out
   }
 
-  // monitorGroups(status, { profiles, gpus, now }) -> the Monitor's tile groups in page order
-  // (Stage 27.1, §5.2): [{ id, title, head, tiles }], tiles = element ids. status is /api/status;
+  // monitorGroups(status, { profiles, gpus, now, power }) -> the Monitor's tile groups in page order
+  // (Stage 27.1, §5.2): [{ id, title, head, tiles }], tiles = element ids; power adds the Host's
+  // Power tile (Stage 38.5). status is /api/status;
   // profiles (/api/profiles) give the run's name, model and spec, gpus (/api/gpu) the GPU name.
   // Text fields without data are "". Heads:
   //   engine:  { state, bad, engine, profile, model, spec, status, details, lastRun }; engine ..
@@ -1148,7 +1180,7 @@ const ChatLib = (() => {
     return v ? `ninfer-serve ${v}` : "ninfer-serve"
   }
 
-  function monitorGroups(status, { profiles = [], gpus = [], now = Date.now() } = {}) {
+  function monitorGroups(status, { profiles = [], gpus = [], now = Date.now(), power = false } = {}) {
     const st = status || {}
     const s = st.server || {}
     const r = s.run || {}
@@ -1183,7 +1215,7 @@ const ChatLib = (() => {
         head,
         tiles: ["t-tok", "t-prefill", !specOff(engine, options) && "t-acc", basalt && "t-hit", "t-ctx", basalt && "t-warn"].filter(Boolean),
       },
-      { id: "host", title: "Host", head: { details: [gpu, ram].filter(Boolean).join(" · ") }, tiles: ["t-vram", "t-mem"] },
+      { id: "host", title: "Host", head: { details: [gpu, ram].filter(Boolean).join(" · ") }, tiles: ["t-vram", "t-mem", power && "t-power"].filter(Boolean) },
       {
         id: "clients",
         title: "Clients",
@@ -1218,7 +1250,7 @@ const ChatLib = (() => {
     return `${(r.models || []).length} model file(s), nothing new.`
   }
 
-  return { MAX_TEXT_BYTES, COMMON, SERVER_KEYS, BASALT_COMMON, BASALT_KEYS, LLAMA_COMMON, LLAMA_KEYS, contextKey, sidecarChoices, drafterSpecType, specLabel, engineOf, commonKeys, serverKeys, familyLabel, engineLabel, newProfileOptions, fieldKeys, defaultVisionResidency, visionResidencyFix, defaultSpec, defaultDraftTokens, splitOptions, typedOption, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, fenceFor, langFor, attachText, formatText, imageType, checkImage, scaleSize, encodeType, buildContent, imageIds, visionResidency, visionMismatch, kib, parseMarkdown, parseInline, sortProfiles, fmtCount, compactTokens, fmtCost, approxCost, parsePrice, pricingFrom, usageCost, LIVE_STALE_MS, liveDecode, decodeTile, MEM_LOW_FRAC, memTile, hostTiles, MIN_PREFILL_TOKENS, prefillStats, prefillTile, REQUEST_PARTS, timeLine, trendLine, rateLine, proxyOff, invalidSettings, startWithWindowsHint, startupField, engineVersion, monitorGroups, rescanMessage, pythonMethod, pythonRequirementsTitle }
+  return { MAX_TEXT_BYTES, COMMON, SERVER_KEYS, BASALT_COMMON, BASALT_KEYS, LLAMA_COMMON, LLAMA_KEYS, contextKey, sidecarChoices, drafterSpecType, specLabel, engineOf, commonKeys, serverKeys, familyLabel, engineLabel, newProfileOptions, fieldKeys, defaultVisionResidency, visionResidencyFix, defaultSpec, defaultDraftTokens, splitOptions, typedOption, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, fenceFor, langFor, attachText, formatText, imageType, checkImage, scaleSize, encodeType, buildContent, imageIds, visionResidency, visionMismatch, kib, parseMarkdown, parseInline, sortProfiles, fmtCount, compactTokens, fmtCost, approxCost, parsePrice, pricingFrom, usageCost, LIVE_STALE_MS, liveDecode, decodeTile, MEM_LOW_FRAC, memTile, fmtEnergy, energyLine, powerTile, hostTiles, MIN_PREFILL_TOKENS, prefillStats, prefillTile, REQUEST_PARTS, timeLine, trendLine, rateLine, proxyOff, invalidSettings, startWithWindowsHint, startupField, engineVersion, monitorGroups, rescanMessage, pythonMethod, pythonRequirementsTitle }
 })()
 
 if (typeof module !== "undefined") module.exports = ChatLib

@@ -233,15 +233,16 @@ function spark(pts, max) {
   return chartSvg([["area", `${line} L${pts.at(-1).x.toFixed(2)} 40 L${pts[0].x.toFixed(2)} 40 Z`], ["line", line]])
 }
 
-// tile(label, value, unit, secondary line, {bad, chart, id})
-function tile(k, v, unit, sub, { bad = false, chart = null, id } = {}) {
+// tile(label, value, unit, secondary line(s), {bad, chart, id, title}); sub may be an array of lines
+function tile(k, v, unit, sub, { bad = false, chart = null, id, title } = {}) {
+  const subs = (Array.isArray(sub) ? sub : [sub]).filter(Boolean)
   return el(
     "div",
-    { class: `card tile${bad ? " bad" : ""}`, ...(id ? { id } : {}) },
+    { class: `card tile${bad ? " bad" : ""}`, ...(id ? { id } : {}), ...(title ? { title } : {}) },
     chart,
     el("div", { class: "k", textContent: k }),
     el("div", { class: "v" }, v, unit ? el("small", { textContent: unit }) : null),
-    sub ? el("div", { class: "s", textContent: sub }) : null,
+    ...subs.map((s) => el("div", { class: "s", textContent: s })),
   )
 }
 
@@ -284,18 +285,23 @@ function renderStats() {
   const m = S.metrics
   const now = Date.now()
   const busy = BUSY.includes(s.state)
-  const groups = ChatLib.monitorGroups(st, { profiles: S.profiles, gpus: S.gpus, now })
+  // host RAM without a run's sample: status.host, read at request time (Stage 25.5); the Power
+  // tile only when the GPU reports power (Stage 38.5)
+  const ht = ChatLib.hostTiles(m, { busy, host: st && st.host, freeMiB: r.freeMiB, gpu: (S.gpus || [])[0] })
+  const groups = ChatLib.monitorGroups(st, { profiles: S.profiles, gpus: S.gpus, now, power: !!ht.power })
   const tiles = [] // every tile; the groups pick theirs by id
 
   const stepped = r.stepDowns && r.stepDowns.length
   const ctxSub = runEngine(r) === "basalt" ? "KV allocated per request" : runEngine(r) === "llamacpp" && !r.kvTokens && !stepped ? "llama.cpp ctx-size" : [r.kvTokens ? `KV ${fmt(r.kvTokens)} tokens` : "", stepped ? `stepped down from ${fmt(r.initialContext)}` : ""].filter(Boolean).join(" · ")
   tiles.push(tile("Context", r.context ? fmt(r.context) : "–", "", ctxSub, { id: "t-ctx" }))
 
-  // host RAM without a run's sample: status.host, read at request time (Stage 25.5)
   const hostLine = (t) => spark(ChatLib.timeLine(t.samples, { value: (x) => x.usedMiB }), t.max)
-  const ht = ChatLib.hostTiles(m, { busy, host: st && st.host, freeMiB: r.freeMiB })
   tiles.push(tile("VRAM", ht.vram.value, ht.vram.unit, ht.vram.sub, { id: "t-vram", chart: hostLine(ht.vram) }))
   tiles.push(tile("Memory", ht.mem.value, ht.mem.unit, ht.mem.sub, { id: "t-mem", bad: ht.mem.bad, chart: hostLine(ht.mem) }))
+  if (ht.power) {
+    const pw = ht.power
+    tiles.push(tile("Power", pw.value, pw.unit, pw.sub, { id: "t-power", chart: spark(ChatLib.timeLine(pw.samples, { value: (x) => x.powerW }), pw.max) }))
+  }
 
   // request charts: up to now, without a server up to the last request
   const lastReq = m.requests.at(-1)
@@ -356,8 +362,14 @@ function renderStats() {
   const tot = ru && S.usage.profiles[ru.profileId]
   const ct = ChatLib.compactTokens
   const totSub = tot ? `total ${ct(tot.promptTokens)} / ${ct(tot.outputTokens)}${tot.cost != null ? ` · ${ChatLib.approxCost(tot.cost)}` : ""}` : ""
-  tiles.push(tile("Tokens", ru ? `${ct(ru.promptTokens)} / ${ct(ru.outputTokens)}` : "–", ru ? "in / out" : "", totSub, { id: "t-tokens" }))
+  // GPU energy of this run (Stage 38.5): only when the counters have it; the profile's in the tooltip
+  const totEnergy = ChatLib.energyLine(tot)
+  tiles.push(tile("Tokens", ru && ru.requests ? `${ct(ru.promptTokens)} / ${ct(ru.outputTokens)}` : "–", ru && ru.requests ? "in / out" : "", [totSub, ChatLib.energyLine(ru)], {
+    id: "t-tokens",
+    title: totEnergy ? `Profile energy: ${totEnergy}` : undefined,
+  }))
 
+  $("stats").classList.toggle("power", !!ht.power)
   const byId = new Map(tiles.map((t) => [t.id, t]))
   for (const g of groups) {
     const box = $(`g-${g.id}`)
@@ -420,8 +432,12 @@ function renderUsage() {
   $("usage-in").textContent = ChatLib.fmtCount(c.promptTokens)
   $("usage-cached").textContent = c.cachedTokens ? `${ChatLib.fmtCount(c.cachedTokens)} cached` : ""
   $("usage-out").textContent = ChatLib.fmtCount(c.outputTokens)
+  const en = ChatLib.energyLine(c) // GPU energy (Stage 38.5), only when the profile has it
+  $("usage-energy-box").hidden = !en
+  $("usage-energy").textContent = c.energyWh != null ? ChatLib.fmtEnergy(c.energyWh) : ""
+  $("usage-energy-req").textContent = c.energyWh != null ? `${ChatLib.fmtEnergy(c.requestEnergyWh)} on requests` : ""
   $("usage-since").textContent = c.since ? `since ${new Date(c.since).toLocaleString()}` : "no requests counted yet"
-  $("btn-usage-reset").disabled = !c.requests
+  $("btn-usage-reset").disabled = !c.requests && c.energyWh == null
   const pr = ChatLib.pricingFrom(...priceFields())
   const cost = pr.error ? null : ChatLib.usageCost(c, pr.pricing)
   $("usage-cost").textContent = cost == null ? "–" : ChatLib.approxCost(cost)
