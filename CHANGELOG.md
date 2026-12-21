@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- GPU power on the Monitor: a Power tile in the Host group shows the board power of the run's
+  GPU (with its limit and the run's mean), and the Tokens tile the energy of the run, on requests
+  and in total. The profile's usage box shows its total energy. Counted per profile in
+  `usage.json` (schema 2; an older Infer Hub leaves the file as it is). GPUs that report no power
+  to `nvidia-smi` show neither.
+
 ## 1.7.0 — 2026-12-20
 
 ### Added

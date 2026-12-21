@@ -32,8 +32,9 @@ so a model is there when you need it and gone when you don't.
   with Windows.
 - **Reliable tool calls.** A built-in proxy keeps tool calling clean for agents such as OpenCode
   and Pi, records the calls that still fail and lets you replay them.
-- **See what happens.** The Monitor shows decode and prefill speed, draft acceptance, VRAM and RAM
-  live; token usage is counted per profile; the Chat tab lets you try a model at once.
+- **See what happens.** The Monitor shows decode and prefill speed, draft acceptance, VRAM, RAM
+  and GPU power live; token usage and the GPU energy it took are counted per profile; the Chat
+  tab lets you try a model at once.
 - **Agent plugins.** Ready-made plugins for OpenCode and Pi set up the model name and context
   window for you.
 
@@ -136,6 +137,11 @@ the drafter no longer fits. Sidecar files and
 split parts (`-00002-of-…`) are not listed as models. Any other `llama-server` option can be
 added as a custom option (`true` = `--name`, `false` = `--no-name`). The tuner is for ninfer
 profiles only.
+
+**GPU power and energy.** The Monitor's Power tile shows the GPU's board power from
+`nvidia-smi`, and the Tokens tile the energy of the current run: on requests and in total (model
+load and idle time included). Only the GPU is measured, not the CPU or the rest of the computer.
+GPUs that report no power to `nvidia-smi` (some laptop GPUs) show neither.
 
 **Command line.**
 
