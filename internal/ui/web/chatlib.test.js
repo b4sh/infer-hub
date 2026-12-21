@@ -909,6 +909,24 @@ test("fmtEnergy and energyLine: Wh, then kWh; nothing without energy", () => {
   assert.equal(L.energyLine(null), "")
 })
 
+test("runGpu: the profile's device, as gpu.Device in Go", () => {
+  const gs = [{ index: 0, name: "A" }, { index: 1, name: "B", powerW: 20 }]
+  const p = (device) => ({ options: device === undefined ? {} : { device } })
+  assert.equal(L.runGpu(gs, null).name, "A")
+  assert.equal(L.runGpu(gs, p()).name, "A")
+  assert.equal(L.runGpu(gs, p(1)).name, "B")
+  assert.equal(L.runGpu(gs, p("1")).name, "B")
+  assert.equal(L.runGpu(gs, p("+1")).name, "B")
+  assert.equal(L.runGpu(gs, p(" 1")).name, "A") // strconv.Atoi takes no spaces
+  assert.equal(L.runGpu(gs, p(1.5)).name, "A") // not an integer: 0
+  assert.equal(L.runGpu(gs, p("x")).name, "A")
+  assert.equal(L.runGpu(gs, p(2)), null) // no such GPU
+  assert.equal(L.runGpu(undefined, p(0)), null)
+  // the power tile follows the run's GPU, not GPU 0
+  assert.ok(L.powerTile([], { busy: false, gpu: L.runGpu(gs, p(1)) }))
+  assert.equal(L.powerTile([], { busy: false, gpu: L.runGpu(gs, p(0)) }), null)
+})
+
 test("powerTile: only when the GPU reports power", () => {
   const vs = [
     { usedMiB: 1, totalMiB: 2, powerW: 100, powerLimitW: 300 },

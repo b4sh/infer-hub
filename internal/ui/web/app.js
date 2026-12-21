@@ -287,7 +287,9 @@ function renderStats() {
   const busy = BUSY.includes(s.state)
   // host RAM without a run's sample: status.host, read at request time (Stage 25.5); the Power
   // tile only when the GPU reports power (Stage 38.5)
-  const ht = ChatLib.hostTiles(m, { busy, host: st && st.host, freeMiB: r.freeMiB, gpu: (S.gpus || [])[0] })
+  // the GPU of the run (or last run): its profile's `device`, as the backend's VRAM poller
+  const runGpu = ChatLib.runGpu(S.gpus, r.profileId && S.profiles.find((x) => x.id === r.profileId))
+  const ht = ChatLib.hostTiles(m, { busy, host: st && st.host, freeMiB: r.freeMiB, gpu: runGpu })
   const groups = ChatLib.monitorGroups(st, { profiles: S.profiles, gpus: S.gpus, now, power: !!ht.power })
   const tiles = [] // every tile; the groups pick theirs by id
 

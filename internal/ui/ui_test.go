@@ -864,7 +864,7 @@ func TestPageHasPowerAndEnergy(t *testing.T) {
 		}
 	}
 	js := string(e.do(t, "GET", "/app.js", "").body)
-	for _, s := range []string{`tile("Power"`, `id: "t-power"`, "power: !!ht.power", "ChatLib.energyLine(ru)", "Profile energy: "} {
+	for _, s := range []string{`tile("Power"`, `id: "t-power"`, "power: !!ht.power", "ChatLib.runGpu(S.gpus, ", "ChatLib.energyLine(ru)", "Profile energy: "} {
 		if !strings.Contains(js, s) {
 			t.Fatalf("app.js has no %q", s)
 		}
