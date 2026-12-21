@@ -84,8 +84,9 @@ func (m *energyMeter) addSample(at time.Time, w *float64) (totalWh, requestWh fl
 
 // addRequest records a request that ended at end and ran for dur. Time shared with an earlier
 // counted request counts once. Its energy comes with the first sample at or after end (or flush).
+// Before the first power sample (the poller samples at once at start) nothing is kept.
 func (m *energyMeter) addRequest(end time.Time, dur time.Duration) {
-	if dur <= 0 {
+	if dur <= 0 || len(m.curve) == 0 { // no power sample yet (a GPU without power): nothing to count
 		return
 	}
 	from := end.Add(-dur)

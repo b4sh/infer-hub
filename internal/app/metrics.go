@@ -161,7 +161,6 @@ func (a *App) startVRAMPoller() {
 			a.sampleMem(ctx, gen)
 			select {
 			case <-ctx.Done():
-				a.flushEnergy(gen)
 				return
 			case <-t.C:
 			}
@@ -204,20 +203,6 @@ func (a *App) sampleVRAM(ctx context.Context, gen, dev int) {
 	}
 }
 
-// flushEnergy counts the requests still waiting for a sample (the server stopped) and writes
-// the run's energy to the profile's counters.
-func (a *App) flushEnergy(gen int) {
-	m := &a.metrics
-	m.mu.Lock()
-	if gen != m.gen || len(m.energy.curve) == 0 {
-		m.mu.Unlock()
-		return
-	}
-	reqWh := m.energy.flush()
-	m.mu.Unlock()
-	a.addEnergy(0, reqWh, true)
-}
-
 func (a *App) hostMem() (sysmem.HostMem, error) {
 	if a.opt.HostMem != nil {
 		return a.opt.HostMem()
@@ -257,13 +242,22 @@ func (a *App) sampleMem(ctx context.Context, gen int) {
 }
 
 // stopVRAMPoller stops sampling; the history stays until the next start.
+// stopVRAMPoller stops the poller and, synchronously (a new start right after must not skip
+// it), counts the requests still waiting for a sample and writes the run's energy.
 func (a *App) stopVRAMPoller() {
 	m := &a.metrics
 	m.mu.Lock()
 	stop := m.stop
 	m.stop = nil
+	if stop == nil {
+		m.mu.Unlock()
+		return
+	}
+	stop() // under m.mu: sampleVRAM checks ctx.Err() under it, so no sample comes after the flush
+	hadPower := len(m.energy.curve) > 0
+	reqWh := m.energy.flush()
 	m.mu.Unlock()
-	if stop != nil {
-		stop()
+	if hadPower {
+		a.addEnergy(0, reqWh, true)
 	}
 }

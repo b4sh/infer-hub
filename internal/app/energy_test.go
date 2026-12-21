@@ -90,12 +90,27 @@ func TestMeterRequests(t *testing.T) {
 
 	// two overlapping requests 1..5 and 3..7 count 1..7 once; a separate one 8..9 adds its own
 	m = energyMeter{}
+	m.addSample(sec(0), fp(360))
 	m.addRequest(sec(5), 4*time.Second)
 	m.addRequest(sec(7), 4*time.Second)
 	m.addRequest(sec(9), time.Second)
-	m.addRequest(sec(9), time.Second)             // fully inside a counted interval: nothing
-	_, r = feed(&m, 360, 360, 360, 360, 360, 360) // 0..10 s
+	m.addRequest(sec(9), time.Second) // fully inside a counted interval: nothing
+	r = 0
+	for i := 1; i <= 5; i++ { // 2..10 s
+		_, x := m.addSample(sec(float64(2*i)), fp(360))
+		r += x
+	}
 	near(t, "overlap", r, 0.7)
+
+	// a GPU without power: requests keep nothing (no growing list)
+	m = energyMeter{}
+	for i := 0; i < 100; i++ {
+		m.addSample(sec(float64(2*i)), nil)
+		m.addRequest(sec(float64(2*i+1)), time.Second)
+	}
+	if len(m.pending) != 0 || m.flush() != 0 {
+		t.Fatalf("pending without power: %d", len(m.pending))
+	}
 
 	// no duration: no energy
 	m = energyMeter{}

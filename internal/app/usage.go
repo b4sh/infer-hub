@@ -103,6 +103,16 @@ func (a *App) addEnergy(totalWh, reqWh float64, final bool) {
 	}
 }
 
+// dropPendingEnergy forgets a profile's energy not yet in the store (reset, delete), so it does
+// not come back with the next push.
+func (a *App) dropPendingEnergy(id string) {
+	a.mu.Lock()
+	if a.energyPend.profileID == id {
+		a.energyPend.totalWh, a.energyPend.reqWh = 0, 0
+	}
+	a.mu.Unlock()
+}
+
 func (a *App) openUsage() {
 	s, err := usage.Open(a.store.UsagePath(), a.opt.UsageInterval)
 	s.OnError = a.usageError
@@ -198,6 +208,7 @@ func (a *App) ResetUsage(id string) (Usage, *Error) {
 	} else if err != nil {
 		return Usage{}, errf(500, "", "%v", err)
 	}
+	a.dropPendingEnergy(id)
 	if err := a.usage.Reset(id); err != nil {
 		return Usage{}, errf(500, "", "%v", err)
 	}

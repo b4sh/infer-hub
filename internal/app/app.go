@@ -912,6 +912,7 @@ func (a *App) DeleteProfile(id string) *Error {
 		return errf(500, "", "%v", err)
 	}
 	a.forgetNew(id)
+	a.dropPendingEnergy(id)
 	if err := a.usage.Delete(id); err != nil {
 		a.usageError(err)
 	}

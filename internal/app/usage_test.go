@@ -13,6 +13,7 @@ import (
 	"infer-hub/internal/gpu"
 	"infer-hub/internal/supervisor"
 	"infer-hub/internal/testsrv"
+	"infer-hub/internal/usage"
 )
 
 // The fake server prints FAKE_REQUESTS "done" lines after it is ready: prompt 204, output 400,
@@ -208,8 +209,16 @@ func TestUsageEnergy(t *testing.T) {
 	time.Sleep(300 * time.Millisecond) // more samples: the energy grows while the server idles
 	e.app.StopServer()
 	e.waitState(t, supervisor.Stopped)
-	e.app.metrics.wg.Wait() // the poller's last flush
+	// the last flush is synchronous with the stop: the file already has the run's energy
 	u := e.app.Usage()
+	var f struct {
+		Profiles map[string]usage.Counters `json:"profiles"`
+	}
+	b, _ := os.ReadFile(e.store.UsagePath())
+	if err := json.Unmarshal(b, &f); err != nil || f.Profiles["m-default"].EnergyWh == nil ||
+		math.Abs(*f.Profiles["m-default"].EnergyWh-*u.Run.EnergyWh) > 1e-9 {
+		t.Fatalf("usage.json at stop: %s (run %v)", b, u.Run)
+	}
 	r, p := u.Run, u.Profiles["m-default"]
 	if r.EnergyWh == nil || r.RequestEnergyWh == nil || p.EnergyWh == nil || p.RequestEnergyWh == nil {
 		t.Fatalf("run %+v profile %+v", r, p)
@@ -255,5 +264,39 @@ func TestUsageNoEnergyWithoutPower(t *testing.T) {
 	f, _ := os.ReadFile(e.store.UsagePath())
 	if strings.Contains(string(b), "nergy") || strings.Contains(string(f), "nergy") {
 		t.Fatalf("energy without power: %s\n%s", b, f)
+	}
+}
+
+// Review fix: a reset (or delete) while the server runs also drops the energy not yet in the
+// store, so the profile's counters are empty at once and it does not come back.
+func TestUsageEnergyResetWhileRunning(t *testing.T) {
+	e := newEnv(t, true, "FAKE_REQUESTS=1")
+	e.app.opt.GPUs = func(context.Context) ([]gpu.GPU, error) {
+		return []gpu.GPU{{Name: "Fake GPU", TotalMiB: 16000, PowerW: fp(360)}}, nil
+	}
+	e.app.opt.VRAMInterval = 10 * time.Millisecond
+	if err := e.app.StartServer("m-default"); err != nil {
+		t.Fatal(err)
+	}
+	e.waitState(t, supervisor.Ready)
+	waitFor(t, "a counted request", func() bool { return e.app.Usage().Profiles["m-default"].Requests == 1 })
+	waitFor(t, "energy not yet pushed", func() bool {
+		e.app.mu.Lock()
+		defer e.app.mu.Unlock()
+		return e.app.energyPend.totalWh > 0
+	})
+	got, ae := e.app.ResetUsage("m-default")
+	if ae != nil {
+		t.Fatal(ae)
+	}
+	if _, ok := got.Profiles["m-default"]; ok {
+		t.Fatalf("counters right after reset: %+v", got.Profiles["m-default"])
+	}
+	e.app.StopServer()
+	e.waitState(t, supervisor.Stopped)
+	// only energy after the reset is counted: less than the run's total
+	p, r := e.app.Usage().Profiles["m-default"], e.app.Usage().Run
+	if p.EnergyWh == nil || *p.EnergyWh >= *r.EnergyWh || p.Requests != 0 {
+		t.Fatalf("after reset: profile %+v run %+v", p, r)
 	}
 }
