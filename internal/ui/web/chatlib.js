@@ -897,14 +897,14 @@ const ChatLib = (() => {
   }
 
   // memTile(usedMiB, totalMiB, serverMiB) -> { value, unit, sub, bad } of the Memory tile
-  // (Stage 25.5): used / total GiB with one decimal, free and the server's share below (the
-  // server part only with a value), bad when free < MEM_LOW_FRAC of total. No total -> "–".
+  // (Stage 25.5): used / total GiB with one decimal; sub = lines below: free, then the server's
+  // share (only with a value), bad when free < MEM_LOW_FRAC of total. No total -> "–".
   const MEM_LOW_FRAC = 0.05
   function memTile(usedMiB, totalMiB, serverMiB) {
     if (!(totalMiB > 0) || usedMiB == null) return { value: "–", unit: "", sub: "", bad: false }
     const g = (mib) => (mib / 1024).toFixed(1)
     const free = Math.max(0, totalMiB - usedMiB)
-    const sub = `${g(free)} GiB free${serverMiB != null ? ` · server ${g(serverMiB)} GiB` : ""}`
+    const sub = [`${g(free)} GiB free`, ...(serverMiB != null ? [`${g(serverMiB)} GiB server`] : [])]
     return { value: g(usedMiB), unit: `/ ${g(totalMiB)} GiB`, sub, bad: free < MEM_LOW_FRAC * totalMiB }
   }
 

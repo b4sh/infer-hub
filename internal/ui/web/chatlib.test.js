@@ -863,13 +863,13 @@ test("decodeTile: from liveDecode, back to the last request when done", () => {
 test("memTile: GiB, free threshold, server part only with a value", () => {
   assert.deepEqual(L.memTile(), { value: "–", unit: "", sub: "", bad: false })
   assert.deepEqual(L.memTile(1024, 0), { value: "–", unit: "", sub: "", bad: false })
-  assert.deepEqual(L.memTile(12595, 65459), { value: "12.3", unit: "/ 63.9 GiB", sub: "51.6 GiB free", bad: false })
-  assert.deepEqual(L.memTile(12595, 65459, 8397), { value: "12.3", unit: "/ 63.9 GiB", sub: "51.6 GiB free · server 8.2 GiB", bad: false })
-  assert.equal(L.memTile(1000, 1000, 0).sub, "0.0 GiB free · server 0.0 GiB") // 0 is a value
+  assert.deepEqual(L.memTile(12595, 65459), { value: "12.3", unit: "/ 63.9 GiB", sub: ["51.6 GiB free"], bad: false })
+  assert.deepEqual(L.memTile(12595, 65459, 8397), { value: "12.3", unit: "/ 63.9 GiB", sub: ["51.6 GiB free", "8.2 GiB server"], bad: false })
+  assert.deepEqual(L.memTile(1000, 1000, 0).sub, ["0.0 GiB free", "0.0 GiB server"]) // 0 is a value
   // red below 5 % free: 10000 MiB total -> threshold 500 MiB
   assert.equal(L.memTile(9500, 10000).bad, false) // exactly 5 % free
   assert.equal(L.memTile(9501, 10000).bad, true)
-  assert.equal(L.memTile(10200, 10000).sub, "0.0 GiB free") // used over total: no negative free
+  assert.deepEqual(L.memTile(10200, 10000).sub, ["0.0 GiB free"]) // used over total: no negative free
   assert.equal(L.MEM_LOW_FRAC, 0.05)
 })
 
@@ -881,11 +881,11 @@ test("hostTiles: the run's samples only while a server runs", () => {
   const host = { totalMiB: 32768, availMiB: 24576 }
   const run = L.hostTiles(metrics, { busy: true, host, freeMiB: 1500 })
   assert.deepEqual(run.vram, { value: "14.5", unit: "/ 16.0 GiB", sub: "1,536 MiB free", max: 16384, samples: metrics.vram })
-  assert.deepEqual(run.mem, { value: "20.0", unit: "/ 32.0 GiB", sub: "12.0 GiB free · server 11.0 GiB", bad: false, max: 32768, samples: metrics.mem })
+  assert.deepEqual(run.mem, { value: "20.0", unit: "/ 32.0 GiB", sub: ["12.0 GiB free", "11.0 GiB server"], bad: false, max: 32768, samples: metrics.mem })
   // stopped / failed: nothing of the last run
   const off = L.hostTiles(metrics, { busy: false, host, freeMiB: 1500 })
   assert.deepEqual(off.vram, { value: "–", unit: "", sub: "sampled while a server runs", max: 0, samples: [] })
-  assert.deepEqual(off.mem, { value: "8.0", unit: "/ 32.0 GiB", sub: "24.0 GiB free", bad: false, max: 0, samples: [] })
+  assert.deepEqual(off.mem, { value: "8.0", unit: "/ 32.0 GiB", sub: ["24.0 GiB free"], bad: false, max: 0, samples: [] })
 })
 
 test("hostTiles: no samples yet, no data", () => {

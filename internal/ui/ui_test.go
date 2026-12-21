@@ -1071,7 +1071,7 @@ func TestPageHasMemoryTile(t *testing.T) {
 		t.Fatal("Memory tile is not after VRAM")
 	}
 	lib := string(e.do(t, "GET", "/chatlib.js", "").body)
-	for _, s := range []string{"GiB free", "· server ", "function memTile"} {
+	for _, s := range []string{"GiB free", " GiB server", "function memTile"} {
 		if !strings.Contains(lib, s) {
 			t.Fatalf("chatlib.js has no %q", s)
 		}
