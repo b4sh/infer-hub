@@ -300,3 +300,16 @@ func TestUsageEnergyResetWhileRunning(t *testing.T) {
 		t.Fatalf("after reset: profile %+v run %+v", p, r)
 	}
 }
+
+// Energy a late sample added after the stop's flush is written at shutdown, not lost.
+func TestUsageEnergyPendingAtShutdown(t *testing.T) {
+	e := newEnv(t, true)
+	e.app.mu.Lock()
+	e.app.energyPend = energyPending{profileID: "m-default", totalWh: 0.25, reqWh: 0.1}
+	e.app.mu.Unlock()
+	e.app.Shutdown()
+	b, _ := os.ReadFile(e.store.UsagePath())
+	if !strings.Contains(string(b), `"energyWh": 0.25,`) || !strings.Contains(string(b), `"requestEnergyWh": 0.1,`) {
+		t.Fatalf("usage.json after shutdown: %s", b)
+	}
+}

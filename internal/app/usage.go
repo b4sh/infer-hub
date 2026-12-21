@@ -103,6 +103,19 @@ func (a *App) addEnergy(totalWh, reqWh float64, final bool) {
 	}
 }
 
+// pushPendingEnergy adds the energy not yet in the store to it (at shutdown, after the poller
+// ended: a sample taken just before the stop may have added energy after the last flush).
+func (a *App) pushPendingEnergy() {
+	a.mu.Lock()
+	p := &a.energyPend
+	id, t, r := p.profileID, p.totalWh, p.reqWh
+	p.totalWh, p.reqWh = 0, 0
+	a.mu.Unlock()
+	if id != "" && (t > 0 || r > 0) {
+		a.usage.AddEnergy(id, t, r, time.Now())
+	}
+}
+
 // dropPendingEnergy forgets a profile's energy not yet in the store (reset, delete), so it does
 // not come back with the next push.
 func (a *App) dropPendingEnergy(id string) {

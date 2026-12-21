@@ -241,9 +241,9 @@ func (a *App) sampleMem(ctx context.Context, gen int) {
 	a.emit(SrcApp, EvMetric, MetricEvent{Mem: &s})
 }
 
-// stopVRAMPoller stops sampling; the history stays until the next start.
-// stopVRAMPoller stops the poller and, synchronously (a new start right after must not skip
-// it), counts the requests still waiting for a sample and writes the run's energy.
+// stopVRAMPoller stops sampling (the history stays until the next start) and, synchronously (a
+// new start right after must not skip it), counts the requests still waiting for a sample and
+// writes the run's energy.
 func (a *App) stopVRAMPoller() {
 	m := &a.metrics
 	m.mu.Lock()

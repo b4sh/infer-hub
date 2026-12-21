@@ -1274,6 +1274,8 @@ func (a *App) Shutdown() {
 		close(a.flushNow) // write pending failure records now
 	}
 	a.pending.Wait()
+	// the poller has ended (wg.Wait above): energy of a late sample goes to the store now
+	a.pushPendingEnergy()
 	if err := a.usage.Close(); err != nil { // after the server stopped: no more requests
 		a.usageError(err)
 	}
