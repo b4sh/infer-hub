@@ -171,16 +171,17 @@ type App struct {
 
 	opMu sync.Mutex // serializes settings changes and start/stop/restart
 
-	mu        sync.Mutex
-	settings  config.Settings
-	setup     Setup
-	newModels []string
-	proxySrv  *http.Server
-	proxyErr  string
-	accept    chan struct{} // closed when the supervisor enters "starting"
-	closed    bool
-	tuner     *tunerRun // current or last parameter-assistant run
-	runUsage  *RunUsage // token counters of the current or last server run
+	mu         sync.Mutex
+	settings   config.Settings
+	setup      Setup
+	newModels  []string
+	proxySrv   *http.Server
+	proxyErr   string
+	accept     chan struct{} // closed when the supervisor enters "starting"
+	closed     bool
+	tuner      *tunerRun     // current or last parameter-assistant run
+	runUsage   *RunUsage     // token counters of the current or last server run
+	energyPend energyPending // run energy not yet in the usage store (Stage 38)
 
 	pyMaker *pyenv.Maker // Basalt's Python environments (§3.5)
 	prepare *prepareRun  // current or last Settings "Prepare Python" run

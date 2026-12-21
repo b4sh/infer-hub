@@ -139,7 +139,7 @@ func TestFlushAndClose(t *testing.T) {
 		Schema   int                        `json:"schema"`
 		Profiles map[string]json.RawMessage `json:"profiles"`
 	}
-	if err := json.Unmarshal(b, &f); err != nil || f.Schema != 1 || !strings.Contains(string(f.Profiles["a"]), `"since": "2026-12-03T10:00:00Z"`) {
+	if err := json.Unmarshal(b, &f); err != nil || f.Schema != 2 || !strings.Contains(string(f.Profiles["a"]), `"since": "2026-12-03T10:00:00Z"`) {
 		t.Fatalf("file: %s %v", b, err)
 	}
 	if m, _ := filepath.Glob(filepath.Join(filepath.Dir(path), "*.tmp")); len(m) != 0 {
@@ -151,7 +151,7 @@ func TestOpenBadFiles(t *testing.T) {
 	dir := t.TempDir()
 	for name, body := range map[string]string{
 		"broken": "{not json",
-		"newer":  `{"schema":2,"profiles":{"a":{"requests":1}}}`,
+		"newer":  `{"schema":3,"profiles":{"a":{"requests":1}}}`,
 	} {
 		path := filepath.Join(dir, name+".json")
 		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
@@ -254,4 +254,60 @@ func TestCost(t *testing.T) {
 	if got, ok := Cost(Counters{}, &config.Pricing{InPerMTok: 3, OutPerMTok: 15}); !ok || got != 0 {
 		t.Fatalf("empty: %v %v", got, ok)
 	}
+}
+
+// Stage 38.4: energy counters are absent until energy is added, sum up, survive a reload, are
+// cleared by Reset; a schema 1 file loads without them.
+func TestEnergy(t *testing.T) {
+	s, path := open(t, time.Hour)
+	s.Add("a", 10, 0, 10, t0)
+	if c, _ := s.Get("a"); c.EnergyWh != nil || c.RequestEnergyWh != nil {
+		t.Fatalf("energy without AddEnergy: %+v", c)
+	}
+	s.Flush()
+	if b, _ := os.ReadFile(path); strings.Contains(string(b), "nergy") {
+		t.Fatalf("energy in file: %s", b)
+	}
+	s.AddEnergy("a", 1.5, 0.5, t0.Add(time.Minute))
+	s.AddEnergy("a", 2, 0, t0.Add(2*time.Minute))
+	s.AddEnergy("a", -1, -1, t0) // negative counts as 0
+	s.AddEnergy("", 1, 1, t0)    // no profile: ignored
+	c, _ := s.Get("a")
+	if *c.EnergyWh != 3.5 || *c.RequestEnergyWh != 0.5 || !c.Since.Equal(t0) || c.Requests != 1 {
+		t.Fatalf("%+v", c)
+	}
+	// energy before any request sets since; a later request keeps it
+	s.AddEnergy("b", 1, 0, t0)
+	s.Add("b", 1, 0, 1, t0.Add(time.Hour))
+	if c, _ := s.Get("b"); !c.Since.Equal(t0) || c.Requests != 1 || *c.EnergyWh != 1 {
+		t.Fatalf("b: %+v", c)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(path)
+	if !strings.Contains(string(b), `"energyWh": 3.5,`) || !strings.Contains(string(b), `"requestEnergyWh": 0.5,`) {
+		t.Fatalf("file: %s", b)
+	}
+	s2, err := Open(path, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Close()
+	if c, _ := s2.Get("a"); c.EnergyWh == nil || *c.EnergyWh != 3.5 {
+		t.Fatalf("reloaded: %+v", c)
+	}
+	s2.Reset("a")
+	s2.Add("a", 1, 0, 1, t0)
+	if c, _ := s2.Get("a"); c.EnergyWh != nil {
+		t.Fatalf("after reset: %+v", c)
+	}
+
+	old := filepath.Join(t.TempDir(), "usage.json")
+	os.WriteFile(old, []byte(`{"schema":1,"profiles":{"a":{"requests":3,"since":"2026-12-03T10:00:00Z"}}}`), 0o644)
+	s3, err := Open(old, time.Hour)
+	if c, _ := s3.Get("a"); err != nil || c.Requests != 3 || c.EnergyWh != nil {
+		t.Fatalf("schema 1: %+v %v", c, err)
+	}
+	s3.Close()
 }

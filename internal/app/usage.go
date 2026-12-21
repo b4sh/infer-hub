@@ -35,6 +35,74 @@ type Usage struct {
 	Run      *RunUsage               `json:"run,omitempty"`
 }
 
+// Energy (Stage 38) reaches usage.json at most every energyPushEvery (and with requests and at
+// stop), and the usage event at most every energyEmitEvery, so an idle server does not write
+// the file every 2 s.
+const (
+	energyPushEvery = time.Minute
+	energyEmitEvery = 10 * time.Second
+)
+
+// energyPending is run energy not yet added to the usage store.
+type energyPending struct {
+	profileID       string
+	totalWh, reqWh  float64
+	pushed, emitted time.Time
+}
+
+// addEnergy adds GPU energy of the main server to this run's counters and (batched) to the
+// profile's. Called only when the GPU reported power, so the counters exist only then.
+func (a *App) addEnergy(totalWh, reqWh float64, final bool) {
+	now := time.Now()
+	runID := ""
+	if run := a.sup.Status().Run; run != nil && !final {
+		runID = run.ProfileID
+	}
+	a.mu.Lock()
+	p := &a.energyPend
+	id := p.profileID
+	if runID != "" {
+		id = runID
+	}
+	if id == "" {
+		a.mu.Unlock()
+		return
+	}
+	if p.profileID != id && p.profileID != "" && (p.totalWh > 0 || p.reqWh > 0) {
+		a.usage.AddEnergy(p.profileID, p.totalWh, p.reqWh, now)
+		p.totalWh, p.reqWh = 0, 0
+	}
+	p.profileID = id
+	if a.runUsage == nil || a.runUsage.ProfileID != id {
+		a.runUsage = &RunUsage{ProfileID: id}
+	}
+	a.runUsage.AddEnergyTo(totalWh, reqWh)
+	p.totalWh += totalWh
+	p.reqWh += reqWh
+	push := final || reqWh > 0 || now.Sub(p.pushed) >= energyPushEvery
+	emit := final || reqWh > 0 || now.Sub(p.emitted) >= energyEmitEvery
+	var t, r float64
+	if push {
+		t, r = p.totalWh, p.reqWh
+		p.totalWh, p.reqWh, p.pushed = 0, 0, now
+	}
+	if emit {
+		p.emitted = now
+	}
+	a.mu.Unlock()
+	if push {
+		a.usage.AddEnergy(id, t, r, now)
+	}
+	if final { // the server stopped: write now, as for the token counters
+		if err := a.usage.Flush(); err != nil {
+			a.usageError(err)
+		}
+	}
+	if emit {
+		a.emit(SrcApp, EvUsage, a.Usage())
+	}
+}
+
 func (a *App) openUsage() {
 	s, err := usage.Open(a.store.UsagePath(), a.opt.UsageInterval)
 	s.OnError = a.usageError
@@ -100,7 +168,15 @@ func (a *App) Usage() Usage {
 		return nil
 	}
 	out := Usage{Profiles: map[string]ProfileUsage{}}
-	for id, c := range a.usage.All() {
+	all := a.usage.All()
+	a.mu.Lock()
+	if p := a.energyPend; p.profileID != "" && (p.totalWh > 0 || p.reqWh > 0) { // not yet in the store
+		c := all[p.profileID]
+		c.AddEnergyTo(p.totalWh, p.reqWh)
+		all[p.profileID] = c
+	}
+	a.mu.Unlock()
+	for id, c := range all {
 		out.Profiles[id] = ProfileUsage{Counters: c, Cost: cost(id, c)}
 	}
 	a.mu.Lock()

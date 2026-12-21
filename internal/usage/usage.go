@@ -16,20 +16,37 @@ import (
 	"infer-hub/internal/config"
 )
 
-// Schema is the current version of usage.json.
-const Schema = 1
+// Schema is the current version of usage.json (2: energy counters, Stage 38).
+const Schema = 2
 
 // DefaultInterval is the longest a counted request waits before it is written.
 const DefaultInterval = 5 * time.Second
 
-// Counters are one profile's totals since Since (the first request after creation or reset).
+// Counters are one profile's totals since Since (the first request or energy after creation or
+// reset).
 type Counters struct {
-	Requests     int64     `json:"requests"`
-	PromptTokens int64     `json:"promptTokens"`
-	CachedTokens int64     `json:"cachedTokens"`
-	OutputTokens int64     `json:"outputTokens"`
-	Since        time.Time `json:"since"`
-	LastAt       time.Time `json:"lastAt"`
+	Requests     int64 `json:"requests"`
+	PromptTokens int64 `json:"promptTokens"`
+	CachedTokens int64 `json:"cachedTokens"`
+	OutputTokens int64 `json:"outputTokens"`
+	// GPU energy (Stage 38): all of it while the server ran, and the part spent on requests;
+	// nil until energy was added (a GPU without power never adds any).
+	EnergyWh        *float64  `json:"energyWh,omitempty"`
+	RequestEnergyWh *float64  `json:"requestEnergyWh,omitempty"`
+	Since           time.Time `json:"since"`
+	LastAt          time.Time `json:"lastAt"`
+}
+
+// AddEnergyTo adds Wh to c's energy counters, making them present.
+func (c *Counters) AddEnergyTo(totalWh, requestWh float64) {
+	t, r := max(totalWh, 0), max(requestWh, 0)
+	if c.EnergyWh != nil {
+		t += *c.EnergyWh
+	}
+	if c.RequestEnergyWh != nil {
+		r += *c.RequestEnergyWh
+	}
+	c.EnergyWh, c.RequestEnergyWh = &t, &r
 }
 
 type file struct {
@@ -110,7 +127,7 @@ func (s *Store) Add(id string, prompt, cached, output int, at time.Time) {
 		return
 	}
 	v := s.data[id]
-	if v.Requests == 0 {
+	if v.Since.IsZero() {
 		v.Since = at
 	}
 	v.Requests++
@@ -118,6 +135,28 @@ func (s *Store) Add(id string, prompt, cached, output int, at time.Time) {
 	v.CachedTokens += c
 	v.OutputTokens += o
 	v.LastAt = at
+	s.data[id] = v
+	s.dirty = true
+	if s.timer == nil {
+		s.timer = time.AfterFunc(s.interval, s.flushFromTimer)
+	}
+}
+
+// AddEnergy adds GPU energy (Wh, negative counts as 0) to a profile; written like Add.
+func (s *Store) AddEnergy(id string, totalWh, requestWh float64, at time.Time) {
+	if id == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	v := s.data[id]
+	if v.Since.IsZero() {
+		v.Since = at
+	}
+	v.AddEnergyTo(totalWh, requestWh)
 	s.data[id] = v
 	s.dirty = true
 	if s.timer == nil {

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"math"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"infer-hub/internal/config"
+	"infer-hub/internal/gpu"
 	"infer-hub/internal/supervisor"
 	"infer-hub/internal/testsrv"
 )
@@ -164,7 +166,7 @@ func TestUsageBrokenFile(t *testing.T) {
 // A usage.json of a newer version is never overwritten (an older exe started on the same config).
 func TestUsageNewerSchemaKept(t *testing.T) {
 	e := newEnv(t, true)
-	body := `{"schema":2,"profiles":{"m-default":{"requests":7}}}`
+	body := `{"schema":3,"profiles":{"m-default":{"requests":7}}}`
 	if err := os.WriteFile(e.store.UsagePath(), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -184,5 +186,74 @@ func TestUsageNewerSchemaKept(t *testing.T) {
 	a2.Shutdown()
 	if b, _ := os.ReadFile(e.store.UsagePath()); string(b) != body {
 		t.Fatalf("usage.json overwritten: %s", b)
+	}
+}
+
+// Stage 38.4: with a GPU that reports power the run and the profile get energy counters (in the
+// API, the events and usage.json, kept across an app restart); without power there are none.
+func TestUsageEnergy(t *testing.T) {
+	e := newEnv(t, true, "FAKE_REQUESTS=3")
+	e.app.opt.GPUs = func(context.Context) ([]gpu.GPU, error) {
+		return []gpu.GPU{{Name: "Fake GPU", TotalMiB: 16000, UsedMiB: 1000, PowerW: fp(360), PowerLimitW: fp(400)}}, nil
+	}
+	e.app.opt.VRAMInterval = 20 * time.Millisecond
+	if err := e.app.StartServer("m-default"); err != nil {
+		t.Fatal(err)
+	}
+	e.waitState(t, supervisor.Ready)
+	waitFor(t, "run energy and 3 requests", func() bool {
+		r := e.app.Usage().Run
+		return r != nil && r.Requests == 3 && r.EnergyWh != nil && *r.EnergyWh > 0
+	})
+	time.Sleep(300 * time.Millisecond) // more samples: the energy grows while the server idles
+	e.app.StopServer()
+	e.waitState(t, supervisor.Stopped)
+	e.app.metrics.wg.Wait() // the poller's last flush
+	u := e.app.Usage()
+	r, p := u.Run, u.Profiles["m-default"]
+	if r.EnergyWh == nil || r.RequestEnergyWh == nil || p.EnergyWh == nil || p.RequestEnergyWh == nil {
+		t.Fatalf("run %+v profile %+v", r, p)
+	}
+	// 360 W = 0.1 Wh per s; the run lasted at least 0.3 s; requests take part of it
+	if *r.EnergyWh < 0.03 || *r.RequestEnergyWh > *r.EnergyWh || math.Abs(*p.EnergyWh-*r.EnergyWh) > 1e-9 ||
+		math.Abs(*p.RequestEnergyWh-*r.RequestEnergyWh) > 1e-9 {
+		t.Fatalf("run %v/%v profile %v/%v", *r.EnergyWh, *r.RequestEnergyWh, *p.EnergyWh, *p.RequestEnergyWh)
+	}
+	evs := e.events.find(SrcApp, EvUsage)
+	if last := evs[len(evs)-1].Data.(Usage); last.Run == nil || last.Run.EnergyWh == nil {
+		t.Fatalf("last usage event without energy: %+v", last.Run)
+	}
+	a2, err := New(Options{Store: e.store, Version: "test", ServeEnv: testsrv.Env()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := a2.Usage().Profiles["m-default"]; got.EnergyWh == nil || math.Abs(*got.EnergyWh-*p.EnergyWh) > 1e-9 {
+		t.Fatalf("after restart: %+v", got)
+	}
+	a2.Shutdown()
+
+	// reset clears them
+	if got, ae := e.app.ResetUsage("m-default"); ae != nil || len(got.Profiles) != 0 {
+		t.Fatalf("reset: %+v %v", got, ae)
+	}
+}
+
+func TestUsageNoEnergyWithoutPower(t *testing.T) {
+	e := newEnv(t, true, "FAKE_REQUESTS=2") // newEnv's GPU reports no power
+	e.app.opt.VRAMInterval = 20 * time.Millisecond
+	if err := e.app.StartServer("m-default"); err != nil {
+		t.Fatal(err)
+	}
+	e.waitState(t, supervisor.Ready)
+	waitFor(t, "2 requests and VRAM samples", func() bool {
+		r := e.app.Usage().Run
+		return r != nil && r.Requests == 2 && len(e.app.Metrics().VRAM) > 3
+	})
+	e.app.StopServer()
+	e.waitState(t, supervisor.Stopped)
+	b, _ := json.Marshal(e.app.Usage())
+	f, _ := os.ReadFile(e.store.UsagePath())
+	if strings.Contains(string(b), "nergy") || strings.Contains(string(f), "nergy") {
+		t.Fatalf("energy without power: %s\n%s", b, f)
 	}
 }

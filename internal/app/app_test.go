@@ -94,7 +94,9 @@ func newEnv(t *testing.T, ready bool, fake ...string) *env {
 	}
 	e := &env{store: store, models: models, events: &recorder{}}
 	e.app, err = New(Options{Store: store, Version: "test", ServeEnv: testsrv.Env(fake...),
-		OnEvent: e.events.add, KillGrace: 300 * time.Millisecond})
+		OnEvent: e.events.add, KillGrace: 300 * time.Millisecond,
+		// not the real nvidia-smi: tests do not depend on the machine's GPU (one without power)
+		GPUs: func(context.Context) ([]gpu.GPU, error) { return []gpu.GPU{{Name: "Fake GPU", TotalMiB: 16000}}, nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -756,7 +758,8 @@ func TestShutdownWritesPendingFailure(t *testing.T) {
 
 func fakeGPUs(e *env) {
 	e.app.opt.GPUs = func(context.Context) ([]gpu.GPU, error) {
-		return []gpu.GPU{{Index: 0, Name: "Fake GPU", TotalMiB: 16000, FreeMiB: 15000, UsedMiB: 1000}}, nil
+		p, l := 200.0, 300.0 // with power: the tuner's servers must still add no energy
+		return []gpu.GPU{{Index: 0, Name: "Fake GPU", TotalMiB: 16000, FreeMiB: 15000, UsedMiB: 1000, PowerW: &p, PowerLimitW: &l}}, nil
 	}
 }
 

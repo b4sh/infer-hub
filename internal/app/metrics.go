@@ -88,6 +88,7 @@ type metrics struct {
 	requests []RequestSample
 	vram     []VRAMSample
 	mem      []MemSample
+	energy   energyMeter        // GPU energy of the run (Stage 38)
 	gen      int                // bumped at each reset; a poller only adds samples of its own gen
 	stop     context.CancelFunc // stops the running VRAM poller, nil when none
 	wg       sync.WaitGroup
@@ -122,6 +123,7 @@ func (a *App) onMetricsServerEvent(e supervisor.Event) {
 		m := &a.metrics
 		m.mu.Lock()
 		m.requests = pushCapped(m.requests, s, MaxRequestSamples)
+		m.energy.addRequest(s.At, requestDuration(s))
 		m.mu.Unlock()
 		a.emit(SrcApp, EvMetric, MetricEvent{Request: &s})
 	}
@@ -139,6 +141,7 @@ func (a *App) startVRAMPoller() {
 	m.gen++
 	gen := m.gen
 	m.requests, m.vram, m.mem = nil, nil, nil
+	m.energy = energyMeter{}
 	ctx, cancel := context.WithCancel(context.Background())
 	m.stop = cancel
 	m.wg.Add(1)
@@ -158,6 +161,7 @@ func (a *App) startVRAMPoller() {
 			a.sampleMem(ctx, gen)
 			select {
 			case <-ctx.Done():
+				a.flushEnergy(gen)
 				return
 			case <-t.C:
 			}
@@ -192,8 +196,26 @@ func (a *App) sampleVRAM(ctx context.Context, gen, dev int) {
 		return
 	}
 	m.vram = pushCapped(m.vram, s, MaxVRAMSamples)
+	totalWh, reqWh := m.energy.addSample(s.At, s.PowerW)
 	m.mu.Unlock()
 	a.emit(SrcApp, EvMetric, MetricEvent{VRAM: &s})
+	if s.PowerW != nil {
+		a.addEnergy(totalWh, reqWh, false)
+	}
+}
+
+// flushEnergy counts the requests still waiting for a sample (the server stopped) and writes
+// the run's energy to the profile's counters.
+func (a *App) flushEnergy(gen int) {
+	m := &a.metrics
+	m.mu.Lock()
+	if gen != m.gen || len(m.energy.curve) == 0 {
+		m.mu.Unlock()
+		return
+	}
+	reqWh := m.energy.flush()
+	m.mu.Unlock()
+	a.addEnergy(0, reqWh, true)
 }
 
 func (a *App) hostMem() (sysmem.HostMem, error) {
