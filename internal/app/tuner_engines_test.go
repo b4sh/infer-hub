@@ -73,6 +73,12 @@ func TestTunerLlamaAPI(t *testing.T) {
 	}
 	_, err = e.app.StartTuner(TunerRequest{ProfileID: "l-default", Options: tuner.Options{Target: tuner.TargetFast}})
 	kindOf(t, err, 400, KindInvalid) // no drafter
+	// a cap too low for the parallel requests is refused at once, not by a run without events (41.7)
+	_, low := e.app.StartTuner(TunerRequest{ProfileID: "l-default", Options: tuner.Options{MaxConcurrency: 16, MaxContext: 32768}})
+	kindOf(t, low, 400, KindInvalid)
+	if !strings.Contains(low.Message, "65536") || e.app.TunerStatus().Running {
+		t.Fatal(low.Message)
+	}
 	if !strings.Contains(err.Message, "no drafter") {
 		t.Fatal(err.Message)
 	}

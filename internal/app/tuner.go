@@ -126,6 +126,9 @@ func (a *App) StartTuner(req TunerRequest) (*TunerState, *Error) {
 	if opts.MaxContext == 0 && eng.ExtendsContext(pv.Options) {
 		return nil, errf(400, KindInvalid, "the profile scales RoPE (rope-* / yarn-* options): set a maximum context cap, the training context is not an upper bound")
 	}
+	if _, _, err := tuner.Plan(&pv.Profile, st.ModelsDir, opts); err != nil {
+		return nil, errf(400, KindInvalid, "%v", err)
+	}
 	cmd, prepare, e := a.engineCommand(eng, st)
 	if e != nil {
 		return nil, e

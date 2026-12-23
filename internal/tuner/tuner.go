@@ -277,24 +277,33 @@ func (o Options) Normalize() (Options, error) {
 	return o, nil
 }
 
+// Plan checks the options for profile p and gives the engine's plan of the run. Callers that start
+// Run in the background call it first: Run returns its error without an event.
+func Plan(p *config.Profile, modelsDir string, opts Options) (Options, engine.TunePlan, error) {
+	o, err := opts.Normalize()
+	if err != nil {
+		return o, engine.TunePlan{}, err
+	}
+	plan := engine.ForProfile(p).TunePlan(p, modelsDir, engine.TuneRequest{Target: o.Target, Spec: o.Spec, Parallel: o.MaxConcurrency})
+	plan.Slots = max(1, plan.Slots)
+	if plan.WarmUp && plan.Slots > 1 { // the warm-up prompt and image must fit one slot
+		least := ceilTo(plan.Slots*warmUpSlot, o.Granularity)
+		if o.MaxContext > 0 && o.MaxContext < least {
+			return o, plan, fmt.Errorf("maxContext must be at least %d: %d parallel requests share it, %d tokens each", least, plan.Slots, warmUpSlot)
+		}
+		o.MinContext = max(o.MinContext, least)
+	}
+	return o, plan, nil
+}
+
 // Run tunes profile p. Cancel ctx to stop (error kind "cancelled"); the running probe is killed.
 // On failure the returned *Error carries the partial result.
 func Run(ctx context.Context, cfg Config, p config.Profile, opts Options) (*Result, error) {
-	o, err := opts.Normalize()
+	o, plan, err := Plan(&p, cfg.ModelsDir, opts)
 	if err != nil {
 		return nil, &Error{Kind: KindInvalid, Message: err.Error()}
 	}
-	t := &Tuner{cfg: cfg, opts: o, base: p, gran: o.Granularity, eng: engine.ForProfile(&p)}
-	t.plan = t.eng.TunePlan(&p, cfg.ModelsDir, engine.TuneRequest{Target: o.Target, Spec: o.Spec, Parallel: o.MaxConcurrency})
-	t.plan.Slots = max(1, t.plan.Slots)
-	if t.plan.WarmUp && t.plan.Slots > 1 { // the warm-up prompt and image must fit one slot
-		least := ceilTo(t.plan.Slots*warmUpSlot, o.Granularity)
-		if o.MaxContext > 0 && o.MaxContext < least {
-			return nil, &Error{Kind: KindInvalid, Message: fmt.Sprintf("maxContext must be at least %d: %d parallel requests share it, %d tokens each", least, t.plan.Slots, warmUpSlot)}
-		}
-		o.MinContext = max(o.MinContext, least)
-		t.opts = o
-	}
+	t := &Tuner{cfg: cfg, opts: o, base: p, gran: o.Granularity, eng: engine.ForProfile(&p), plan: plan}
 	t.res = &Result{BaseProfileID: p.ID, Spec: t.plan.Spec, MaxConcurrency: o.MaxConcurrency, Granularity: o.Granularity,
 		MinContext: ceilTo(o.MinContext, o.Granularity), MarginSteps: *o.MarginSteps, Probes: []Probe{},
 		CtxTrain: t.plan.CtxTrain, Save: t.plan.Save, StartedAt: time.Now()}
