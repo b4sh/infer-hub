@@ -158,9 +158,9 @@ type Result struct {
 type Run struct {
 	ProfileID      string         `json:"profileId"`
 	Engine         string         `json:"engine,omitempty"`
-	Model          string         `json:"model,omitempty"`   // the profile's model file as started (Stage 39 review)
-	MoE            *bool          `json:"moe,omitempty"`     // Stage 39: of the file started; absent = unknown
-	Options        map[string]any `json:"options,omitempty"` // Stage 39.7: as started, normalized
+	Model          string         `json:"model,omitempty"` // the profile's model file as started (Stage 39 review)
+	MoE            *bool          `json:"moe,omitempty"`   // Stage 39: of the file started; absent = unknown
+	Options        map[string]any `json:"options"`         // Stage 39.7: as started, normalized; {} when none (not absent: the UI would fall back to the profile)
 	Port           int            `json:"port"`
 	IniPath        string         `json:"iniPath"`
 	Argv           []string       `json:"argv,omitempty"`

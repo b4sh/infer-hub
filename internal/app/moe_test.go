@@ -252,3 +252,36 @@ func TestRunOptionsKeptAfterEdit(t *testing.T) {
 		t.Fatalf("status JSON %s", b)
 	}
 }
+
+// Stage 39.7 review: a run started with no options has "options": {} in the status (not absent,
+// which would make the Monitor take the edited profile's options), on every engine.
+func TestRunOptionsEmpty(t *testing.T) {
+	e := basaltEnv(t)
+	ctx := context.Background()
+	patch, _ := json.Marshal(map[string]any{"llamaServerExe": copyAs(t, "llama-server.exe")})
+	if _, err := e.app.UpdateSettings(ctx, patch); err != nil {
+		t.Fatal(err)
+	}
+	if err := llamacpp.WriteTestGGUF(filepath.Join(e.models, "l.gguf"), "llama", "L"); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"m.ninfer", "b.basalt", "l.gguf"} {
+		id := "e-" + strings.ReplaceAll(file, ".", "-")
+		p := config.NewProfile(id, file)
+		p.Options = map[string]any{}
+		if _, err := e.app.CreateProfile(p); err != nil {
+			t.Fatalf("%s: %v", file, err)
+		}
+		if err := e.app.StartServer(id); err != nil {
+			t.Fatalf("%s: %v", file, err)
+		}
+		if st := waitStart(t, e); st != supervisor.Ready {
+			t.Fatalf("%s: %s %+v", file, st, lastError(e))
+		}
+		b, _ := json.Marshal(e.app.Status(ctx, false).Server.Run)
+		if !strings.Contains(string(b), `"options":{}`) {
+			t.Errorf("%s: status run %s", file, b)
+		}
+		e.app.StopServer()
+	}
+}

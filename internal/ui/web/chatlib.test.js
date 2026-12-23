@@ -1196,6 +1196,12 @@ test("monitorGroups: spec badge and Draft acceptance follow the run's options", 
   const l = g("q", "llamacpp", { "ctx-size": 32768 })
   assert.equal(l.head.spec, "")
   assert.ok(!l.tiles.includes("t-acc"))
+  // started with no options at all: not the profile's (which now has dspark)
+  const none = g("q", "ninfer", {})
+  assert.equal(none.head.spec, "")
+  assert.ok(none.tiles.includes("t-acc")) // ninfer's default drafting is not "off"
+  assert.equal(g("q", "llamacpp", {}).head.spec, "")
+  assert.ok(!g("q", "llamacpp", {}).tiles.includes("t-acc"))
   // no run options: the profile's
   assert.equal(g("q", "ninfer").head.spec, "DSpark")
   assert.equal(g("b0", "basalt").head.spec, "")
