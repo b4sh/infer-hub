@@ -1167,7 +1167,8 @@ const ChatLib = (() => {
   // monitorGroups(status, { profiles, gpus, now, power }) -> the Monitor's tile groups in page order
   // (Stage 27.1, §5.2): [{ id, title, head, tiles }], tiles = element ids; power adds the Host's
   // Power tile (Stage 38.5). status is /api/status;
-  // profiles (/api/profiles) give the run's name, model and spec, gpus (/api/gpu) the GPU name.
+  // profiles (/api/profiles) give the run's name (and model and options when the run has none:
+  // the run's own, as started, come first; Stage 39.5, 39.7), gpus (/api/gpu) the GPU name.
   // Text fields without data are "". Heads:
   //   engine:  { state, bad, engine, profile, model, moe, spec, status, details, lastRun }; engine
   //            .. spec only while a server runs, model = the run's model file (the profile's
@@ -1207,7 +1208,7 @@ const ChatLib = (() => {
     const r = s.run || {}
     const proxy = st.proxy || {}
     const prof = (profiles || []).find((x) => x.id === r.profileId) || {}
-    const options = prof.options || {}
+    const options = r.options || prof.options || {} // as started (Stage 39.7), else the profile's
     const engine = r.engine || prof.engine || engineOf(prof.model)
     const name = prof.name || r.profileId || ""
     const busy = ["starting", "ready", "stopping"].includes(s.state)

@@ -214,3 +214,41 @@ func TestMoEProfileViews(t *testing.T) {
 		t.Errorf("missing file: %+v moe %q", v.ModelExists, moeJSON(t, v))
 	}
 }
+
+// Stage 39.7: the run keeps the options it started with (normalized); a later edit of the
+// profile's spec does not change them.
+func TestRunOptionsKeptAfterEdit(t *testing.T) {
+	e := newEnv(t, true)
+	ctx := context.Background()
+	p := config.DefaultProfile("n", "m.ninfer")
+	p.Options["spec"] = "dspark"
+	if _, err := e.app.CreateProfile(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.app.StartServer("n"); err != nil {
+		t.Fatal(err)
+	}
+	if st := waitStart(t, e); st != supervisor.Ready {
+		t.Fatalf("%s %+v", st, lastError(e))
+	}
+	defer e.app.StopServer()
+	run := e.app.Status(ctx, false).Server.Run
+	if run.Options["spec"] != "dspark" || run.Options["max-context"] == nil {
+		t.Fatalf("run options %v", run.Options)
+	}
+	pv, perr := e.app.Profile("n")
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	pv.Profile.Options["spec"] = "none"
+	if _, err := e.app.PutProfile("n", pv.Profile); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.app.Status(ctx, false).Server.Run.Options["spec"]; got != "dspark" {
+		t.Fatalf("run spec after the edit: %v", got)
+	}
+	b, _ := json.Marshal(e.app.Status(ctx, false).Server.Run)
+	if !strings.Contains(string(b), `"options":{`) || !strings.Contains(string(b), `"spec":"dspark"`) {
+		t.Fatalf("status JSON %s", b)
+	}
+}

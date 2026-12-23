@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net/http"
 	"os"
@@ -155,29 +156,30 @@ type Result struct {
 
 // Run describes the current (or last) start and what the server reported since.
 type Run struct {
-	ProfileID      string     `json:"profileId"`
-	Engine         string     `json:"engine,omitempty"`
-	Model          string     `json:"model,omitempty"` // the profile's model file as started (Stage 39 review)
-	MoE            *bool      `json:"moe,omitempty"`   // Stage 39: of the file started; absent = unknown
-	Port           int        `json:"port"`
-	IniPath        string     `json:"iniPath"`
-	Argv           []string   `json:"argv,omitempty"`
-	StartedAt      time.Time  `json:"startedAt"`
-	Step           string     `json:"step,omitempty"` // PrepareStep while Request.Prepare runs
-	ReadyAt        *time.Time `json:"readyAt,omitempty"`
-	URL            string     `json:"url,omitempty"`
-	Context        int        `json:"context"`
-	InitialContext int        `json:"initialContext"`
-	StepDowns      []StepDown `json:"stepDowns"`
-	KVTokens       int        `json:"kvTokens,omitempty"`
-	FreeMiB        *float64   `json:"freeMiB,omitempty"`
-	Requests       int        `json:"requests"`
-	ToolCalls      int        `json:"toolCalls"`
-	ToolMarkup     int        `json:"toolMarkup"`
-	LastDecodeTokS float64    `json:"lastDecodeTokS,omitempty"`
-	MeanDecodeTokS float64    `json:"meanDecodeTokS,omitempty"`
-	SpecAccepted   int        `json:"specAccepted"` // summed over requests (dspark etc.)
-	SpecDrafted    int        `json:"specDrafted"`
+	ProfileID      string         `json:"profileId"`
+	Engine         string         `json:"engine,omitempty"`
+	Model          string         `json:"model,omitempty"`   // the profile's model file as started (Stage 39 review)
+	MoE            *bool          `json:"moe,omitempty"`     // Stage 39: of the file started; absent = unknown
+	Options        map[string]any `json:"options,omitempty"` // Stage 39.7: as started, normalized
+	Port           int            `json:"port"`
+	IniPath        string         `json:"iniPath"`
+	Argv           []string       `json:"argv,omitempty"`
+	StartedAt      time.Time      `json:"startedAt"`
+	Step           string         `json:"step,omitempty"` // PrepareStep while Request.Prepare runs
+	ReadyAt        *time.Time     `json:"readyAt,omitempty"`
+	URL            string         `json:"url,omitempty"`
+	Context        int            `json:"context"`
+	InitialContext int            `json:"initialContext"`
+	StepDowns      []StepDown     `json:"stepDowns"`
+	KVTokens       int            `json:"kvTokens,omitempty"`
+	FreeMiB        *float64       `json:"freeMiB,omitempty"`
+	Requests       int            `json:"requests"`
+	ToolCalls      int            `json:"toolCalls"`
+	ToolMarkup     int            `json:"toolMarkup"`
+	LastDecodeTokS float64        `json:"lastDecodeTokS,omitempty"`
+	MeanDecodeTokS float64        `json:"meanDecodeTokS,omitempty"`
+	SpecAccepted   int            `json:"specAccepted"` // summed over requests (dspark etc.)
+	SpecDrafted    int            `json:"specDrafted"`
 	// Basalt (§3.4): last request's draft acceptance and expert cache hit (%), Monitor warnings
 	// (RAM guard, start retry) and the last one's text.
 	LastAcceptPct    *float64 `json:"lastAcceptPct,omitempty"`
@@ -186,6 +188,15 @@ type Run struct {
 	LastWarning      string   `json:"lastWarning,omitempty"`
 	decodeSum        float64
 	decodeN          int
+}
+
+// runOptions is a copy of p's options under the names the engine reads.
+func runOptions(p config.Profile) map[string]any {
+	out := make(map[string]any, len(p.Options))
+	for k, v := range engine.ForProfile(&p).NormalizeOptions(p.Options) {
+		out[k] = v
+	}
+	return out
 }
 
 func copyBool(b *bool) *bool {
@@ -269,6 +280,7 @@ func (s *Supervisor) Status() Status {
 		r := *s.run
 		r.StepDowns = append([]StepDown{}, r.StepDowns...)
 		r.Argv = append([]string(nil), r.Argv...)
+		r.Options = maps.Clone(r.Options)
 		st.Run = &r
 	}
 	return st
@@ -317,7 +329,8 @@ func (s *Supervisor) Start(req Request) (*Result, error) {
 	quit, done := make(chan struct{}), make(chan struct{})
 	s.quit, s.quitOnce, s.runDone = quit, &sync.Once{}, done
 	s.lastErr = nil
-	s.run = &Run{ProfileID: req.Profile.ID, Engine: req.Engine, Model: req.Profile.Model, MoE: copyBool(req.MoE), Port: req.Port, IniPath: req.IniPath, StartedAt: time.Now(), StepDowns: []StepDown{}}
+	s.run = &Run{ProfileID: req.Profile.ID, Engine: req.Engine, Model: req.Profile.Model, MoE: copyBool(req.MoE),
+		Options: runOptions(req.Profile), Port: req.Port, IniPath: req.IniPath, StartedAt: time.Now(), StepDowns: []StepDown{}}
 	s.mu.Unlock()
 	s.setState(Starting)
 

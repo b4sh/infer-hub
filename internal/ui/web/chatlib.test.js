@@ -1177,6 +1177,30 @@ test("monitorGroups: the head names the run's model file, the profile's when the
   assert.equal(model({}), "Qwen4-30B.ninfer")
 })
 
+// Stage 39.7: spec badge and Draft acceptance follow the options the run started with.
+test("monitorGroups: spec badge and Draft acceptance follow the run's options", () => {
+  const g = (id, engine, options) => L.monitorGroups(readyRunWith(id, engine, options ? { options } : {}), groupCtx)[0]
+  // profile "q" now has spec dspark; the run started with spec none
+  const offRun = g("q", "ninfer", { spec: "none" })
+  assert.equal(offRun.head.spec, "")
+  assert.ok(!offRun.tiles.includes("t-acc"))
+  // profile "plain" now has spec none; the run started with dspark
+  const onRun = g("plain", "ninfer", { spec: "dspark" })
+  assert.equal(onRun.head.spec, "DSpark")
+  assert.ok(onRun.tiles.includes("t-acc"))
+  // Basalt: profile "b0" now has spec 0; the run started with drafter dflash2
+  const b = g("b0", "basalt", { drafter: "dflash2" })
+  assert.equal(b.head.spec, "DFlash 2")
+  assert.ok(b.tiles.includes("t-acc"))
+  // llama.cpp: started without a drafter
+  const l = g("q", "llamacpp", { "ctx-size": 32768 })
+  assert.equal(l.head.spec, "")
+  assert.ok(!l.tiles.includes("t-acc"))
+  // no run options: the profile's
+  assert.equal(g("q", "ninfer").head.spec, "DSpark")
+  assert.equal(g("b0", "basalt").head.spec, "")
+})
+
 test("monitorGroups: MoE / dense badge in the Engine head, all engines, only while a server runs", () => {
   const moe = (state, engine, m) => L.monitorGroups(groupStatus(state, { profileId: "q", engine, moe: m }), groupCtx)[0].head.moe
   for (const engine of ["ninfer", "basalt", "llamacpp"]) {
