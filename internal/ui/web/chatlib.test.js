@@ -994,7 +994,7 @@ test("powerTile: only when the GPU reports power", () => {
     { usedMiB: 1, totalMiB: 2 }, // a reading without power: left out of the mean and chart
     { usedMiB: 1, totalMiB: 2, powerW: 250.4, powerLimitW: 300 },
   ]
-  assert.deepEqual(L.powerTile(vs, { busy: true }), { value: "250", unit: "W", sub: "limit 300 W · mean 175 W", samples: [vs[0], vs[2]], max: 300 })
+  assert.deepEqual(L.powerTile(vs, { busy: true }), { value: "250", unit: "W", sub: ["limit 300 W", "mean 175 W"], samples: [vs[0], vs[2]], max: 300 })
   // the last sample decides while running; the GPU list until the first sample and when stopped
   assert.equal(L.powerTile([{ usedMiB: 1, totalMiB: 2 }], { busy: true, gpu: { powerW: 10 } }), null)
   assert.deepEqual(L.powerTile([], { busy: true, gpu: { powerW: 10 } }), { value: "–", unit: "", sub: "", samples: [], max: 0 })
@@ -1004,7 +1004,7 @@ test("powerTile: only when the GPU reports power", () => {
   assert.equal(L.powerTile(vs, { busy: false }), null)
   // no limit: no limit text, the chart scales to the highest point
   const nl = L.powerTile([{ powerW: 50 }, { powerW: 100 }], { busy: true })
-  assert.equal(nl.sub, "mean 75 W")
+  assert.deepEqual(nl.sub, ["mean 75 W"])
   assert.ok(Math.abs(nl.max - 110) < 1e-9)
   // hostTiles carries it
   assert.equal(L.hostTiles({ vram: vs, mem: [] }, { busy: true }).power.value, "250")

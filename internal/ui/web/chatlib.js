@@ -1018,7 +1018,7 @@ const ChatLib = (() => {
     const ps = vs.filter(has)
     const mean = ps.reduce((a, x) => a + x.powerW, 0) / ps.length
     const limit = last.powerLimitW
-    const sub = [limit != null && `limit ${Math.round(limit)} W`, `mean ${Math.round(mean)} W`].filter(Boolean).join(" · ")
+    const sub = [limit != null && `limit ${Math.round(limit)} W`, `mean ${Math.round(mean)} W`].filter(Boolean)
     return { value: String(Math.round(last.powerW)), unit: "W", sub, samples: ps, max: limit || Math.max(...ps.map((x) => x.powerW)) * 1.1 }
   }
 
