@@ -1,6 +1,9 @@
 package engine
 
 import (
+	"fmt"
+	"strconv"
+
 	"infer-hub/internal/basalt"
 	"infer-hub/internal/config"
 	"infer-hub/internal/launch"
@@ -24,11 +27,11 @@ func (basaltEngine) MoE(modelPath string) *bool { return basalt.MoE(modelPath) }
 
 func (basaltEngine) Catalog(family string) []memopts.Entry { return basalt.Catalog(family) }
 
-func (basaltEngine) Validate(p *config.Profile, modelsDir string) error {
-	return basalt.Validate(p, modelsDir)
-}
+func (basaltEngine) Validate(p *config.Profile) error { return basalt.Validate(p) }
 
-func (basaltEngine) Warnings(*config.Profile, string) []string { return nil }
+func (basaltEngine) Warnings(p *config.Profile, modelsDir string) []string {
+	return basalt.Warnings(p.Options, basalt.Family(p.ModelPath(modelsDir)))
+}
 
 func (basaltEngine) LaunchExt() string { return ".json" }
 
@@ -55,9 +58,26 @@ func (basaltEngine) Parse(line string) *logparse.Event { return basalt.Parse(lin
 // 200 with `"loaded": true` (§3.4, 21.10).
 func (basaltEngine) HealthPath() string { return "/health" }
 
-func (basaltEngine) ToolMarker(string) string                            { return proxy.BasaltMarker }
-func (basaltEngine) ContextKey() string                                  { return "max-context" }
-func (basaltEngine) UnsetContext(*config.Profile, string) (int, bool)    { return 0, false }
-func (basaltEngine) NormalizeOptions(opts map[string]any) map[string]any { return opts }
-func (basaltEngine) StepDown(map[string]any) bool                        { return true }
-func (basaltEngine) LogsToolCalls() bool                                 { return false }
+func (basaltEngine) ToolMarker(string) string { return proxy.BasaltMarker }
+func (basaltEngine) ContextKey() string       { return "max-context" }
+
+// UnsetContext: a max-context moved to another section by a prefix (`entry.max-context`) is the
+// engine's; the number in it when it is one.
+func (basaltEngine) UnsetContext(p *config.Profile, _ string) (int, bool) {
+	v, ok := basalt.BareNames(p.Options)["max-context"]
+	if !ok {
+		return 0, false
+	}
+	n, err := strconv.Atoi(fmt.Sprint(v))
+	if err != nil || n < 0 {
+		n = 0
+	}
+	return n, true
+}
+
+func (basaltEngine) NormalizeOptions(opts map[string]any) map[string]any {
+	return basalt.NormalizeKeys(opts)
+}
+func (basaltEngine) BareOptions(opts map[string]any) map[string]any { return basalt.BareNames(opts) }
+func (basaltEngine) StepDown(map[string]any) bool                   { return true }
+func (basaltEngine) LogsToolCalls() bool                            { return false }

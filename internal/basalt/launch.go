@@ -5,8 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
-	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -19,6 +18,7 @@ import (
 const (
 	ScopeEntry  = "entry"  // models[0], next to "model"
 	ScopeEngine = "engine" // the "engine" object
+	ScopeServer = "server" // the "server" object; only by the prefix `server.` (§3.6)
 )
 
 // KV lists the kv values per family (the list the engine's error names, §3.4); a family not
@@ -116,6 +116,7 @@ func effortValues(family string) []string {
 	return append([]string{}, EffortsAll...)
 }
 
+// entry is a catalog option as it is for a family; anyEntry whatever the family.
 func entry(key, family string) (memopts.Entry, bool) {
 	for _, e := range Catalog(family) {
 		if e.Key == key {
@@ -134,8 +135,6 @@ func anyEntry(key string) (memopts.Entry, bool) {
 	return memopts.Entry{}, false
 }
 
-var keyRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
-
 // reserved keys and why a profile may not set them.
 var reserved = map[string]string{
 	"host":   "is set by the launcher (Basalt listens on 127.0.0.1)",
@@ -145,46 +144,102 @@ var reserved = map[string]string{
 	"python": "comes from settings.basaltPython",
 }
 
-// ValidateOptions checks option names and values for a family: no reserved keys and only
-// catalog keys, since Basalt skips unknown engine keys silently (§3.4).
-func ValidateOptions(opts map[string]any, family string) []string {
-	var probs []string
+// split takes a normalized key apart: the section its prefix names ("" without one) and the
+// option's bare name.
+func split(key string) (section, name string) {
+	for _, s := range []string{ScopeEngine, ScopeServer, ScopeEntry} {
+		if rest, ok := strings.CutPrefix(key, s+"."); ok {
+			return s, launch.NormalizeName(rest)
+		}
+	}
+	return "", key
+}
+
+// SectionOf is where an option goes in the launch JSON: its prefix, else the catalog's scope, else
+// the model entry, where a flag the model does not have stops the start (§3.6).
+func SectionOf(key string) string {
+	s, name := split(key)
+	if s != "" {
+		return s
+	}
+	if e, ok := anyEntry(name); ok {
+		return e.Scope
+	}
+	return ScopeEntry
+}
+
+// key is Rules.Key: the prefix stays in the stored name, except one that names the section the
+// catalog has for the option anyway, so the runner finds `engine.max-context` as max-context.
+func key(raw string) (string, string) {
+	s, name := split(launch.NormalizeName(raw))
+	if s == "" {
+		return name, name
+	}
+	if e, ok := anyEntry(name); ok && e.Scope == s {
+		return name, name
+	}
+	return s + "." + name, name
+}
+
+var rules = launch.Rules{Key: key, Value: launch.CheckValue,
+	Reserved: func(name string) (string, bool) { why, ok := reserved[name]; return why, ok }}
+
+// NormalizeKeys returns opts under the names the profile stores (§3.6).
+func NormalizeKeys(opts map[string]any) map[string]any { return rules.Normalize(opts) }
+
+// BareNames is opts without section prefixes: what the engine gets, whatever the section.
+func BareNames(opts map[string]any) map[string]any {
+	out := make(map[string]any, len(opts))
+	for k, v := range NormalizeKeys(opts) {
+		_, name := split(k)
+		out[name] = v
+	}
+	return out
+}
+
+// Warnings are the option checks that do not stop a save or start (§3.6): an option outside the
+// catalog or of another family, a value outside the catalog's list or range. Options with
+// errors (Validate) are skipped.
+func Warnings(opts map[string]any, family string) []string {
+	opts, _ = rules.Check(opts)
 	keys := make([]string, 0, len(opts))
 	for k := range opts {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
+	var out []string
 	for _, k := range keys {
-		if !keyRE.MatchString(k) {
-			probs = append(probs, fmt.Sprintf("invalid option name %q", k))
-			continue
-		}
-		if why, ok := reserved[k]; ok {
-			probs = append(probs, fmt.Sprintf("option %q %s", k, why))
-			continue
-		}
-		e, ok := entry(k, family)
+		_, name := split(k)
+		e, ok := entry(name, family)
 		if !ok {
-			if other, known := anyEntry(k); known {
-				probs = append(probs, fmt.Sprintf("%s is only for %s models", k, other.Family))
-			} else {
-				probs = append(probs, fmt.Sprintf("unknown Basalt option %q", k))
+			if other, known := anyEntry(name); known {
+				out = append(out, fmt.Sprintf("%s is only for %s models", k, other.Family))
+				continue
 			}
+			where := "written to the model entry"
+			switch SectionOf(k) {
+			case ScopeEngine:
+				where = `written to "engine", where Basalt skips a flag the model does not have`
+			case ScopeServer:
+				where = `written to "server"`
+			}
+			out = append(out, fmt.Sprintf("unknown Basalt option %q: %s", name, where))
 			continue
 		}
 		if msg := memopts.CheckValue(&e, opts[k], family); msg != "" {
-			probs = append(probs, k+" "+msg)
+			out = append(out, k+" "+msg)
 		}
 	}
-	return probs
+	return out
 }
 
-// Validate checks a profile's own fields and its options (problems as *launch.Error).
-func Validate(p *config.Profile, modelsDir string) error {
+// Validate checks a profile's own fields and its options: only what the launch file cannot hold
+// is an error (§3.6; problems as *launch.Error).
+func Validate(p *config.Profile) error {
 	if err := p.Validate(); err != nil {
 		return err
 	}
-	if probs := ValidateOptions(p.Options, Family(p.ModelPath(modelsDir))); len(probs) > 0 {
+	if _, probs := rules.Check(p.Options); len(probs) > 0 {
 		return &launch.Error{Problems: probs}
 	}
 	return nil
@@ -192,26 +247,14 @@ func Validate(p *config.Profile, modelsDir string) error {
 
 // Build validates the profile (with overrides) and renders the launch JSON: {"version": 2,
 // "models": [{"model": <abs path>, <entry options>}], "engine": {<engine options>},
-// "server": {"port": in.Port}} (§3.4). Launch.Ini holds the JSON text.
+// "server": {<server. options>, "port": in.Port}} (§3.4, §3.6). Launch.Ini holds the JSON text.
 func Build(in launch.Input) (*launch.Launch, error) {
 	p := in.Profile
 	if err := p.Validate(); err != nil {
 		return nil, err
 	}
-	opts := make(map[string]any, len(p.Options)+len(in.Overrides))
-	for k, v := range p.Options {
-		opts[k] = v
-	}
-	for k, v := range in.Overrides {
-		if v == nil {
-			delete(opts, k)
-		} else {
-			opts[k] = v
-		}
-	}
+	opts, probs := rules.Check(rules.Merge(p.Options, in.Overrides))
 	modelPath := p.ModelPath(in.ModelsDir)
-	family := Family(modelPath)
-	probs := ValidateOptions(opts, family)
 	if !filepath.IsAbs(modelPath) {
 		probs = append(probs, "model path is not absolute (models directory not set?): "+modelPath)
 	}
@@ -223,23 +266,18 @@ func Build(in launch.Input) (*launch.Launch, error) {
 	}
 	model := map[string]any{"model": modelPath}
 	eng := map[string]any{}
+	srv := map[string]any{"port": in.Port}
+	sections := map[string]map[string]any{ScopeEntry: model, ScopeEngine: eng, ScopeServer: srv}
 	for k, v := range opts {
-		e, _ := entry(k, family)
-		if e.Scope == ScopeEntry {
-			model[k] = v
-		} else {
-			eng[k] = v
-		}
+		_, name := split(k)
+		sections[SectionOf(k)][name] = v
 	}
 	doc := struct {
 		Version int              `json:"version"`
 		Models  []map[string]any `json:"models"`
 		Engine  map[string]any   `json:"engine"`
-		Server  struct {
-			Port int `json:"port"`
-		} `json:"server"`
-	}{Version: 2, Models: []map[string]any{model}, Engine: eng}
-	doc.Server.Port = in.Port
+		Server  map[string]any   `json:"server"`
+	}{Version: 2, Models: []map[string]any{model}, Engine: eng, Server: srv}
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)

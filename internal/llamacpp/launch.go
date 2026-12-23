@@ -1,8 +1,6 @@
 package llamacpp
 
 import (
-	"encoding/json"
-	"fmt"
 	"math"
 	"path/filepath"
 	"regexp"
@@ -16,8 +14,6 @@ import (
 
 // Host is the address llama-server binds to.
 const Host = "127.0.0.1"
-
-var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
 // reserved names and why a profile may not set them (§3.8); every `hf-*` name too.
 var reserved = map[string]string{
@@ -40,13 +36,6 @@ var reserved = map[string]string{
 // PathOptions may be relative to the models directory; the launch makes them absolute.
 var PathOptions = []string{"mmproj", "model-draft"}
 
-// NormalizeName is §3.6's name normalization: trimmed, lower case, `_` → `-`, leading `--` off.
-func NormalizeName(k string) string {
-	k = strings.ToLower(strings.TrimSpace(k))
-	k = strings.ReplaceAll(k, "_", "-")
-	return strings.TrimPrefix(k, "--")
-}
-
 // reservedWhy: k or its `no-` form (`no-log-prefix` is `--no-log-prefix`, the false of
 // `log-prefix`) is reserved.
 func reservedWhy(k string) (string, bool) {
@@ -62,83 +51,16 @@ func reservedWhy(k string) (string, bool) {
 	return "", false
 }
 
-// FormatValue renders a value as one argument; errors for what cannot be written (§3.6).
-func FormatValue(v any) (string, error) {
-	switch x := v.(type) {
-	case int:
-		return strconv.Itoa(x), nil
-	case int64:
-		return strconv.FormatInt(x, 10), nil
-	case float64:
-		if math.IsNaN(x) || math.IsInf(x, 0) {
-			return "", fmt.Errorf("must be a finite number")
-		}
-		return strconv.FormatFloat(x, 'f', -1, 64), nil
-	case json.Number:
-		f, err := x.Float64()
-		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
-			return "", fmt.Errorf("must be a finite number")
-		}
-		return string(x), nil
-	case string:
-		if strings.TrimSpace(x) == "" {
-			return "", fmt.Errorf("must not be empty")
-		}
-		if strings.ContainsAny(x, "\r\n\x00") {
-			return "", fmt.Errorf("must be a single line")
-		}
-		return x, nil
-	default:
-		return "", fmt.Errorf("must be a string, number or boolean")
-	}
-}
-
-// normalize returns the options under their normalized names, and the errors of §3.6:
-// malformed or reserved names, values that cannot be written, a name given twice.
-func normalize(opts map[string]any) (map[string]any, []string) {
-	keys := make([]string, 0, len(opts))
-	for k := range opts {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	out := make(map[string]any, len(opts))
-	from := map[string]string{}
-	var probs []string
-	for _, raw := range keys {
-		k := NormalizeName(raw)
-		if !nameRE.MatchString(k) {
-			probs = append(probs, fmt.Sprintf("invalid option name %q", raw))
-			continue
-		}
-		if why, ok := reservedWhy(k); ok {
-			probs = append(probs, fmt.Sprintf("option %q %s", k, why))
-			continue
-		}
-		if prev, dup := from[k]; dup {
-			probs = append(probs, fmt.Sprintf("options %q and %q are the same option %q", prev, raw, k))
-			continue
-		}
-		v := opts[raw]
-		if _, isBool := v.(bool); !isBool {
-			if _, err := FormatValue(v); err != nil {
-				probs = append(probs, k+" "+err.Error())
-				continue
-			}
-		}
-		from[k] = raw
-		out[k] = v
-	}
-	return out, probs
-}
+var rules = launch.Rules{Reserved: reservedWhy, Value: launch.CheckValue}
 
 // Problems are the errors of a profile's options (§3.6): only what the launch cannot write.
 func Problems(opts map[string]any) []string {
-	_, probs := normalize(opts)
+	_, probs := rules.Check(opts)
 	return probs
 }
 
 // Validate checks a profile's own fields and its options (problems as *launch.Error).
-func Validate(p *config.Profile, _ string) error {
+func Validate(p *config.Profile) error {
 	if err := p.Validate(); err != nil {
 		return err
 	}
@@ -186,11 +108,7 @@ func Build(in launch.Input) (*launch.Launch, error) {
 	if err := p.Validate(); err != nil {
 		return nil, err
 	}
-	merged := make(map[string]any, len(p.Options)+len(in.Overrides))
-	for k, v := range p.Options {
-		merged[k] = v
-	}
-	opts, probs := normalize(merged)
+	opts, probs := rules.Check(p.Options)
 	for k, v := range in.Overrides {
 		if v == nil {
 			delete(opts, k)
@@ -222,7 +140,7 @@ func Build(in launch.Input) (*launch.Launch, error) {
 				args = append(args, "--no-"+k)
 			}
 		default:
-			s, err := FormatValue(v)
+			s, err := launch.FormatValue(v)
 			if err != nil {
 				return nil, &launch.Error{Problems: []string{k + " " + err.Error()}}
 			}
@@ -267,28 +185,9 @@ func Argv(exe string, args []string) []string { return append([]string{exe}, arg
 // Dir is the working directory: the exe's folder (its DLLs are there).
 func Dir(exe string) string { return filepath.Dir(exe) }
 
-// NormalizeKeys returns opts with each name normalized (NormalizeName), so the rest of the runner
-// (context, step-down, the UI) reads `ctx-size` however it was written (`--ctx-size`,
-// `CTX_SIZE`). Names that are malformed or that two keys normalize to stay as they are: the
-// launch's checks report them. Nil stays nil.
-func NormalizeKeys(opts map[string]any) map[string]any {
-	if opts == nil {
-		return nil
-	}
-	count := map[string]int{}
-	for raw := range opts {
-		count[NormalizeName(raw)]++
-	}
-	out := make(map[string]any, len(opts))
-	for raw, v := range opts {
-		k := NormalizeName(raw)
-		if !nameRE.MatchString(k) || count[k] > 1 {
-			k = raw
-		}
-		out[k] = v
-	}
-	return out
-}
+// NormalizeKeys returns opts under the names the launch writes (`--ctx-size`, `CTX_SIZE` →
+// `ctx-size`).
+func NormalizeKeys(opts map[string]any) map[string]any { return rules.Normalize(opts) }
 
 // UnsetContext is the context llama-server uses without ctx-size: with fit off the model's
 // trained context (`<arch>.context_length` in the GGUF header), with fit on the one fit picks,

@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"infer-hub/internal/launch"
 	"infer-hub/internal/memopts"
 )
 
@@ -24,7 +25,7 @@ func catalogEntry(key string) (memopts.Entry, bool) {
 // without model-draft, model-draft without a draft spec-type, a sidecar outside the model's
 // folder. modelPath is the model's absolute path. Options with errors (Problems) are skipped.
 func Warnings(opts map[string]any, modelsDir, modelPath string) []string {
-	norm, _ := normalize(opts)
+	norm, _ := rules.Check(opts)
 	keys := make([]string, 0, len(norm))
 	for k := range norm {
 		keys = append(keys, k)
@@ -34,7 +35,7 @@ func Warnings(opts map[string]any, modelsDir, modelPath string) []string {
 	for _, k := range keys {
 		v := norm[k]
 		if k == "verbosity" || k == "log-verbosity" {
-			s, _ := FormatValue(v) // normalize dropped values that cannot be written
+			s, _ := launch.FormatValue(v) // Check dropped values that cannot be written
 			if n, err := strconv.Atoi(s); err == nil && n < 3 {
 				out = append(out, fmt.Sprintf("%s %d hides llama-server's info lines: no usage, speed or capacity in the Monitor (3 or more keeps them)", k, n))
 			}

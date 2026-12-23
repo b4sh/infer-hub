@@ -1364,3 +1364,22 @@ test("pythonRequirementsTitle names the runner environment's file (Stage 37.6)",
   assert.equal(L.pythonRequirementsTitle({ pythonSource: "runner" }), "")
   assert.equal(L.pythonRequirementsTitle(undefined), "")
 })
+
+// Stage 33.3: options come back as they were stored; an option set twice is an error.
+test("mergeRows and keepStored: stored values keep their type, a name set twice is an error", () => {
+  const stored = { "ple-io": "direct", port_text: "8", vision: true, n: 5 }
+  const rows = [{ k: "--ple-io", v: "direct" }, { k: "port_text", v: "8" }, { k: "n", v: "6" }, { k: " ", v: "x" }, { k: "engine.x", v: "true" }]
+  assert.deepEqual(L.mergeRows({ kv: "int8" }, rows, stored), { options: { kv: "int8", "ple-io": "direct", port_text: "8", n: 6, "engine.x": true }, error: "" })
+  assert.equal(L.keepStored(true, "true", (t) => t), true) // a list field: true stored for an enum
+  assert.equal(L.keepStored(true, "off", (t) => t), "off")
+  assert.equal(L.keepStored(undefined, " 7 "), 7)
+  const twice = L.mergeRows({ kv: "int8" }, [{ k: "kv", v: "fp8" }, { k: "a", v: "1" }, { k: "a", v: "2" }], {})
+  assert.deepEqual(twice, { options: { kv: "int8", a: 1 }, error: 'option "kv" is set twice' })
+})
+
+test("firstOf: the first message and the count of the others", () => {
+  assert.equal(L.firstOf([]), "")
+  assert.equal(L.firstOf(undefined), "")
+  assert.equal(L.firstOf(["a"]), "a")
+  assert.equal(L.firstOf(["a", "b", "c"]), "a (+2 more)")
+})

@@ -835,6 +835,33 @@ const ChatLib = (() => {
     return t
   }
 
+  // keepStored(stored, raw, conv) -> the value of a field or row holding the text raw: the stored
+  // value while the text still shows it (a string "8" stays a string, true stays a boolean in a
+  // list field), else conv(text) (SPEC §3.6: an option comes back unchanged).
+  const keepStored = (stored, raw, conv = typedOption) => {
+    const t = String(raw).trim()
+    return stored != null && String(stored).trim() === t ? stored : conv(t)
+  }
+
+  // mergeRows(options, rows, stored) -> { options, error }: the Custom options rows on top of the
+  // fields' options. A row without a name is skipped; a name that a field or another row already
+  // has is an error (one of the two would be lost). Other spellings of one name (`KV_DTYPE`) are
+  // found by the server.
+  function mergeRows(options, rows, stored) {
+    const out = { ...options }
+    let error = ""
+    for (const { k, v } of rows) {
+      const name = k.trim().replace(/^--/, "")
+      if (!name) continue
+      if (Object.hasOwn(out, name)) error = error || `option "${name}" is set twice`
+      else out[name] = keepStored((stored || {})[name], v)
+    }
+    return { options: out, error }
+  }
+
+  // firstOf(messages) -> the first one and how many more there are (the line beside Save / Start).
+  const firstOf = (l) => (l && l.length ? l[0] + (l.length > 1 ? ` (+${l.length - 1} more)` : "") : "")
+
   // liveDecode() -> tracker of streamed requests for the Decode speed tile (Stage 24.5). Feed
   // decode-live event data with add(d, now); value(now) -> null or { tokS, n }: the sum of the
   // active requests' tok/s and their count. An entry is dropped on done and when it had no
@@ -1275,7 +1302,7 @@ const ChatLib = (() => {
     return `${(r.models || []).length} model file(s), nothing new.`
   }
 
-  return { MAX_TEXT_BYTES, COMMON, SERVER_KEYS, BASALT_COMMON, BASALT_KEYS, LLAMA_COMMON, LLAMA_KEYS, contextKey, sidecarChoices, drafterSpecType, specLabel, engineOf, commonKeys, serverKeys, familyLabel, engineLabel, newProfileOptions, fieldKeys, defaultVisionResidency, visionResidencyFix, defaultSpec, defaultDraftTokens, splitOptions, typedOption, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, fenceFor, langFor, attachText, formatText, imageType, checkImage, scaleSize, encodeType, buildContent, imageIds, visionResidency, visionMismatch, kib, parseMarkdown, parseInline, sortProfiles, fmtCount, compactTokens, fmtCost, approxCost, parsePrice, pricingFrom, usageCost, LIVE_STALE_MS, liveDecode, decodeTile, MEM_LOW_FRAC, memTile, runGpu, fmtEnergy, energyLine, powerTile, hostTiles, MIN_PREFILL_TOKENS, prefillStats, prefillTile, REQUEST_PARTS, timeLine, trendLine, rateLine, proxyOff, invalidSettings, startWithWindowsHint, startupField, engineVersion, moeLabel, monitorGroups, rescanMessage, pythonMethod, pythonRequirementsTitle }
+  return { MAX_TEXT_BYTES, COMMON, SERVER_KEYS, BASALT_COMMON, BASALT_KEYS, LLAMA_COMMON, LLAMA_KEYS, contextKey, sidecarChoices, drafterSpecType, specLabel, engineOf, commonKeys, serverKeys, familyLabel, engineLabel, newProfileOptions, fieldKeys, defaultVisionResidency, visionResidencyFix, defaultSpec, defaultDraftTokens, splitOptions, typedOption, keepStored, mergeRows, firstOf, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, fenceFor, langFor, attachText, formatText, imageType, checkImage, scaleSize, encodeType, buildContent, imageIds, visionResidency, visionMismatch, kib, parseMarkdown, parseInline, sortProfiles, fmtCount, compactTokens, fmtCost, approxCost, parsePrice, pricingFrom, usageCost, LIVE_STALE_MS, liveDecode, decodeTile, MEM_LOW_FRAC, memTile, runGpu, fmtEnergy, energyLine, powerTile, hostTiles, MIN_PREFILL_TOKENS, prefillStats, prefillTile, REQUEST_PARTS, timeLine, trendLine, rateLine, proxyOff, invalidSettings, startWithWindowsHint, startupField, engineVersion, moeLabel, monitorGroups, rescanMessage, pythonMethod, pythonRequirementsTitle }
 })()
 
 if (typeof module !== "undefined") module.exports = ChatLib

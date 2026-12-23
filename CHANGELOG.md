@@ -10,6 +10,16 @@
 - The Monitor's Engine head and the profile cards show whether the model is `MoE` or `dense`,
   read from the model file (all engines). The Expert cache hit tile (Basalt) is shown only for MoE models, or
   once the engine reports a value when the file does not tell.
+- Profiles take any option of their engine. Basalt options the runner does not know (such as
+  `ple-io`) are passed on; the prefixes `engine.`, `server.` and `entry.` pick the section of
+  Basalt's launch file. ninfer's `structured-output` can be turned off.
+
+### Changed
+- A value or option the runner does not expect no longer stops a save or a start of a Basalt or
+  ninfer profile: the editor shows a warning, and when the engine refuses it, the start failure
+  shows the engine's text. Only options the runner sets itself (`model`, `host`, `port`, …) and
+  what cannot be written to the launch file are refused.
+- Option names may be pasted as `--Name_Like_This`.
 
 ### Fixed
 - The Monitor's Engine head (model file, speculative decoding badge), the Draft acceptance

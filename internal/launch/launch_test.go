@@ -3,6 +3,7 @@ package launch
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -88,67 +89,146 @@ func TestBuildRelativeModelWithoutModelsDir(t *testing.T) {
 	}
 }
 
-func TestValidation(t *testing.T) {
-	bad := map[string]map[string]any{
-		`invalid option name "--spec"`:                     {"--spec": "none"},
-		`invalid option name "Max"`:                        {"Max": 1},
-		`"host" is set by the launcher`:                    {"host": "0.0.0.0"},
-		`"port" is set by the launcher`:                    {"port": 1},
-		`"config" is set by the launcher`:                  {"config": "x.ini"},
-		`"model" comes from`:                               {"model": "x"},
-		`"structured-output" is always on`:                 {"structured-output": false},
-		"max-context must be a positive integer":           {"max-context": 0},
-		"max-context must be a positive integer ":          {"max-context": "81920"},
-		"max-context must be a positive integer  ":         {"max-context": 1.5},
-		"prefill-chunk must be a positive multiple of 128": {"prefill-chunk": 1000},
-		"max-concurrency must be 1..64 or auto":            {"max-concurrency": 65},
-		"max-concurrency must be 1..64 or auto ":           {"max-concurrency": json.Number("0")},
-		"default-max-tokens must be a positive integer":    {"default-max-tokens": -5},
-		"device must be a device index":                    {"device": -1},
-		"spec must be one of none, mtp":                    {"spec": "fast"},
-		"spec mtp needs draft-tokens":                      {"spec": "mtp"},
-		"draft-tokens must be 1..15":                       {"draft-tokens": 16},
-		"model-id must be a non-empty string":              {"model-id": 3},
-		"x must be a string, number or boolean":            {"x": []any{1}},
-		"x must be a string, number or boolean ":           {"x": nil},
-		"x must be a single line":                          {"x": "a\nb"},
-		"x must not be empty":                              {"x": ""},
-		"x must not be empty ":                             {"x": " a"},
-		"x must be a number":                               {"x": json.Number("1e")},
+// warns: the options save and build, and the one warning holds want.
+func warns(t *testing.T, p *config.Profile, dir, want string) {
+	t.Helper()
+	if err := Validate(p); err != nil {
+		t.Errorf("%v: refused: %v", p.Options, err)
 	}
-	for want, opts := range bad {
-		err := Validate(profile(opts), "")
+	if _, err := Build(Input{Profile: p, ModelsDir: dir, Now: now}); err != nil {
+		t.Errorf("%v: Build: %v", p.Options, err)
+	}
+	if w := strings.Join(Warnings(p.Options, dir, p.ModelPath(dir)), "; "); !strings.Contains(w, strings.TrimSpace(want)) {
+		t.Errorf("%v: warnings %q, want %q", p.Options, w, want)
+	}
+}
+
+// §3.6: errors are only reserved names and what the ini cannot hold.
+func TestValidationErrors(t *testing.T) {
+	bad := []struct {
+		want string
+		opts map[string]any
+	}{
+		{`invalid option name "bad name"`, map[string]any{"bad name": "none"}},
+		{`invalid option name ""`, map[string]any{"": 1}},
+		{`invalid option name "a=b"`, map[string]any{"a=b": 1}},
+		{`invalid option name "engine.x"`, map[string]any{"engine.x": 1}}, // sections are Basalt's
+		{`"host" is set by the launcher`, map[string]any{"host": "0.0.0.0"}},
+		{`"host" is set by the launcher`, map[string]any{"--Host": "0.0.0.0"}},
+		{`"port" is set by the launcher`, map[string]any{"port": 1}},
+		{`"config" is set by the launcher`, map[string]any{"config": "x.ini"}},
+		{`"model" comes from`, map[string]any{" MODEL ": "x"}},
+		{`options "Kv_Dtype" and "kv-dtype" are the same option "kv-dtype"`, map[string]any{"Kv_Dtype": "bf16", "kv-dtype": "bf16"}},
+		{"x must be a string, number or boolean", map[string]any{"x": []any{1}}},
+		{"x must be a string, number or boolean", map[string]any{"x": nil}},
+		{"x must be a single line", map[string]any{"x": "a\nb"}},
+		{"x must not be empty", map[string]any{"x": ""}},
+		{"x must not be empty", map[string]any{"x": "  "}},
+		{"x must not have surrounding spaces", map[string]any{"x": " a"}},
+		{"x must be a finite number", map[string]any{"x": json.Number("1e")}},
+		{"x must be a finite number", map[string]any{"x": math.Inf(1)}},
+	}
+	for _, c := range bad {
+		err := Validate(profile(c.opts))
 		var le *Error
-		if !errors.As(err, &le) || !strings.Contains(err.Error(), strings.TrimSpace(want)) {
-			t.Errorf("%v: got %v", opts, err)
+		if !errors.As(err, &le) || len(le.Problems) != 1 || !strings.Contains(le.Problems[0], c.want) {
+			t.Errorf("%v: got %v, want %q", c.opts, err, c.want)
 		}
-		if _, err := Build(Input{Profile: profile(opts), ModelsDir: `C:\m`, Now: now}); err == nil {
-			t.Errorf("Build accepted %v", opts)
+		if _, err := Build(Input{Profile: profile(c.opts), ModelsDir: `C:\m`, Now: now}); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("Build %v: %v", c.opts, err)
+		}
+	}
+	// profile's own fields are checked too
+	p := profile(map[string]any{})
+	p.ID = "../x"
+	if err := Validate(p); err == nil {
+		t.Fatal("bad id accepted")
+	}
+	// all errors reported at once; warnings leave the bad options out
+	opts := map[string]any{"host": "x", "y": "", "max-context": 0}
+	err := Validate(profile(opts))
+	var le *Error
+	if !errors.As(err, &le) || len(le.Problems) != 2 {
+		t.Fatalf("got %v", err)
+	}
+	if w := Warnings(opts, "", ""); len(w) != 1 || w[0] != "max-context must be a positive integer" {
+		t.Fatalf("warnings %q", w)
+	}
+	// an override is checked too
+	if _, err = Build(Input{Profile: profile(map[string]any{}), ModelsDir: `C:\m`, Now: now, Overrides: map[string]any{"port": 1}}); err == nil {
+		t.Fatal("reserved override accepted")
+	}
+}
+
+// Former errors of common values are warnings, and the ini holds the option as given.
+func TestValueWarnings(t *testing.T) {
+	for _, c := range []struct {
+		want, line string
+		opts       map[string]any
+	}{
+		{"max-context must be a positive integer", "max-context = 0", map[string]any{"max-context": 0}},
+		{"max-context must be a positive integer", "max-context = 80k", map[string]any{"max-context": "80k"}},
+		{"max-context must be a positive integer", "max-context = 1.5", map[string]any{"max-context": 1.5}},
+		{"prefill-chunk must be a positive multiple of 128", "prefill-chunk = 1000", map[string]any{"prefill-chunk": 1000}},
+		{"max-concurrency must be 1..64 or auto", "max-concurrency = 65", map[string]any{"max-concurrency": 65}},
+		{"max-concurrency must be 1..64 or auto", "max-concurrency = 0", map[string]any{"max-concurrency": json.Number("0")}},
+		{"default-max-tokens must be a positive integer", "default-max-tokens = -5", map[string]any{"default-max-tokens": -5}},
+		{"device must be a device index", "device = -1", map[string]any{"device": -1}},
+		{"spec must be one of none, mtp", "spec = fast", map[string]any{"spec": "fast"}},
+		{"spec mtp needs draft-tokens", "spec = mtp", map[string]any{"spec": "mtp"}},
+		{"draft-tokens must be 1..15", "draft-tokens = 16", map[string]any{"draft-tokens": 16, "spec": "mtp"}},
+		{"model-id must be a non-empty string", "model-id = 3", map[string]any{"model-id": 3}},
+		{"ngram-table must be a file path", "ngram-table = 5", map[string]any{"ngram-table": 5}},
+	} {
+		p := profile(c.opts)
+		if c.opts["ngram-table"] != nil {
+			p.Model = "Qwen4.ninfer"
+		}
+		warns(t, p, `C:\m`, c.want)
+		l, err := Build(Input{Profile: p, ModelsDir: `C:\m`, Now: now})
+		if err != nil || !strings.Contains(l.Ini, c.line+"\n") {
+			t.Errorf("%v: ini lacks %q: %v", c.opts, c.line, err)
 		}
 	}
 	good := map[string]any{
 		"max-context": 81920, "prefill-chunk": json.Number("2048"), "max-concurrency": "auto",
 		"default-max-tokens": 4096.0, "device": 0, "spec": "mtp", "draft-tokens": 3, "model-id": "m", "kv-dtype": "rk4v4",
 	}
-	if err := Validate(profile(good), ""); err != nil {
-		t.Fatal(err)
+	if w := Warnings(good, "", `C:\m\Inkling.ninfer`); len(w) != 0 {
+		t.Fatal(w)
 	}
-	// profile's own fields are checked too
-	p := profile(good)
-	p.ID = "../x"
-	if err := Validate(p, ""); err == nil {
-		t.Fatal("bad id accepted")
+}
+
+// structured-output is on unless the profile sets it; false warns (§3.6).
+func TestStructuredOutput(t *testing.T) {
+	for _, c := range []struct {
+		v          any
+		line, warn string
+	}{
+		{nil, "structured-output = true", ""},
+		{true, "structured-output = true", ""},
+		{false, "structured-output = false", "not held to their schema"},
+	} {
+		p := profile(map[string]any{})
+		if c.v != nil {
+			p.Options["Structured_Output"] = c.v
+		}
+		l, err := Build(Input{Profile: p, ModelsDir: `C:\m`, Now: now})
+		if err != nil || strings.Count(l.Ini, "structured-output") != 1 || !strings.Contains(l.Ini, c.line+"\n") {
+			t.Fatalf("%v: %v\n%+v", c.v, err, l)
+		}
+		if w := strings.Join(Warnings(p.Options, `C:\m`, ""), ";"); (c.warn == "") != (w == "") || !strings.Contains(w, c.warn) {
+			t.Fatalf("%v: warnings %q", c.v, w)
+		}
 	}
-	// all problems reported at once
-	err := Validate(profile(map[string]any{"host": "x", "max-context": 0}), "")
-	var le *Error
-	if !errors.As(err, &le) || len(le.Problems) != 2 {
-		t.Fatalf("got %v", err)
-	}
-	// an override can make a valid profile invalid
-	_, err = Build(Input{Profile: profile(good), ModelsDir: `C:\m`, Now: now, Overrides: map[string]any{"port": 1}})
-	if err == nil {
-		t.Fatal("reserved override accepted")
+}
+
+// Names are normalized in the ini, and a step-down override finds the profile's own spelling.
+func TestNormalizedNames(t *testing.T) {
+	p := profile(map[string]any{"--Max_Context": 32768, " My_Flag ": "x"})
+	l, err := Build(Input{Profile: p, ModelsDir: `C:\m`, Now: now, Overrides: map[string]any{"max-context": 16384}})
+	if err != nil || !strings.Contains(l.Ini, "max-context = 16384\nmy-flag = x\n") || strings.Contains(l.Ini, "32768") {
+		t.Fatalf("%v\n%+v", err, l)
 	}
 }
 
@@ -178,13 +258,7 @@ func TestValidateMemoryOptions(t *testing.T) {
 		{other, map[string]any{"cuda-graph": "off"}, "cuda-graph must be true or false"},
 	}
 	for _, c := range bad {
-		err := Validate(withModel(c.model, c.opts), "")
-		if err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%s %v: got %v, want %q", c.model, c.opts, err, c.want)
-		}
-		if _, err := Build(Input{Profile: withModel(c.model, c.opts), ModelsDir: `C:\m`, Now: now}); err == nil {
-			t.Errorf("Build accepted %s %v", c.model, c.opts)
-		}
+		warns(t, withModel(c.model, c.opts), `C:\m`, c.want)
 	}
 	good := []struct {
 		model string
@@ -196,15 +270,9 @@ func TestValidateMemoryOptions(t *testing.T) {
 		{other, map[string]any{"some-free-option": "anything", "n-experts": 3}}, // free keys untouched
 	}
 	for _, c := range good {
-		if err := Validate(withModel(c.model, c.opts), ""); err != nil {
-			t.Errorf("%s %v: %v", c.model, c.opts, err)
+		if w := Warnings(c.opts, "", c.model); len(w) != 0 {
+			t.Errorf("%s %v: %v", c.model, c.opts, w)
 		}
-	}
-	// the catalog applies to overrides too
-	_, err := Build(Input{Profile: withModel(ink, map[string]any{}), ModelsDir: `C:\m`, Now: now,
-		Overrides: map[string]any{"rope-yarn": true}})
-	if err == nil {
-		t.Fatal("override outside the family accepted")
 	}
 }
 
@@ -235,13 +303,7 @@ func TestValidateVisionOptions(t *testing.T) {
 		{q4, map[string]any{"draft-tokens": 2}, "draft-tokens needs spec"},
 	}
 	for _, c := range bad {
-		err := Validate(withModel(c.model, c.opts), "")
-		if err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%s %v: got %v, want %q", c.model, c.opts, err, c.want)
-		}
-		if _, err := Build(Input{Profile: withModel(c.model, c.opts), ModelsDir: `C:\m`, Now: now}); err == nil {
-			t.Errorf("Build accepted %s %v", c.model, c.opts)
-		}
+		warns(t, withModel(c.model, c.opts), `C:\m`, c.want)
 	}
 	good := []struct {
 		model string
@@ -258,19 +320,13 @@ func TestValidateVisionOptions(t *testing.T) {
 		{q4, map[string]any{"vision": true, "vision-residency": "resident", "spec": "mtp", "draft-tokens": 3}},
 	}
 	for _, c := range good {
-		if err := Validate(withModel(c.model, c.opts), ""); err != nil {
-			t.Errorf("%s %v: %v", c.model, c.opts, err)
+		if w := Warnings(c.opts, "", c.model); len(w) != 0 {
+			t.Errorf("%s %v: %v", c.model, c.opts, w)
 		}
 	}
 	l, err := Build(Input{Profile: withModel(qw, map[string]any{"vision": true, "vision-residency": "cpu"}), ModelsDir: `C:\m`, Now: now})
 	if err != nil || !strings.Contains(l.Ini, "\nvision = true\nvision-residency = cpu\n") {
 		t.Fatalf("%v\n%v", err, l)
-	}
-	// an override (e.g. a tuner probe) is checked as well
-	_, err = Build(Input{Profile: withModel(ink, map[string]any{"vision": true, "vision-residency": "overlay"}), ModelsDir: `C:\m`,
-		Now: now, Overrides: map[string]any{"vision-residency": nil}})
-	if err == nil {
-		t.Fatal("Inkling 2 vision without residency accepted")
 	}
 }
 
@@ -364,11 +420,9 @@ func TestBuildVRAMSavingIni(t *testing.T) {
 	}
 	p.Options["expert-residency"] = "device"
 	p.Options["expert-route-bias"] = json.Number("2")
-	_, err = Build(Input{Profile: p, ModelsDir: `C:\Models`, Now: now})
-	if err == nil || !strings.Contains(err.Error(), "expert-host-mib needs expert-residency = host") ||
-		!strings.Contains(err.Error(), "expert-route-bias needs expert-residency = host or disk") ||
-		!strings.Contains(err.Error(), "expert-route-bias must be 0..1") {
-		t.Fatalf("err = %v", err)
+	for _, want := range []string{"expert-host-mib needs expert-residency = host",
+		"expert-route-bias needs expert-residency = host or disk", "expert-route-bias must be 0..1"} {
+		warns(t, p, `C:\Models`, want)
 	}
 }
 
@@ -403,8 +457,8 @@ func TestNgramTable(t *testing.T) {
 		!strings.Contains(l.Ini, "ngram-table = "+abs+"\n") {
 		t.Fatalf("absolute: %v", err)
 	}
-	if err := Validate(qwen4("Qwen4-bound.ninfer", nil), dir); err != nil {
-		t.Fatalf("bound model: %v", err)
+	if w := Warnings(nil, dir, filepath.Join(dir, "Qwen4-bound.ninfer")); len(w) != 0 {
+		t.Fatalf("bound model: %v", w)
 	}
 
 	for _, c := range []struct {
@@ -419,12 +473,7 @@ func TestNgramTable(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p := qwen4(c.model, c.opts)
-			for _, err := range []error{Validate(p, dir), func() error { _, err := Build(Input{Profile: p, ModelsDir: dir, Now: now}); return err }()} {
-				var le *Error
-				if !errors.As(err, &le) || len(le.Problems) != 1 || !strings.Contains(le.Problems[0], c.want) {
-					t.Fatalf("got %v, want %q", err, c.want)
-				}
-			}
+			warns(t, p, dir, c.want)
 		})
 	}
 }

@@ -68,15 +68,19 @@ func TestBasaltUIAPI(t *testing.T) {
 	}
 	for _, x := range []struct {
 		effort string
-		code   int
-	}{{"xhigh", 200}, {"medium", 400}} {
+		warn   bool
+	}{{"medium", true}, {"xhigh", false}} {
 		p, err := e.app.Profile(id)
 		if err != nil {
 			t.Fatal(err)
 		}
 		p.Profile.Options["reasoning-effort"] = x.effort
 		b, _ := json.Marshal(p.Profile)
-		want(t, e.do(t, "PUT", "/api/profiles/"+id, string(b)), x.code)
+		r := e.do(t, "PUT", "/api/profiles/"+id, string(b))
+		want(t, r, 200)
+		if strings.Contains(string(r.body), "reasoning-effort must be one of") != x.warn {
+			t.Fatalf("%s: %s", x.effort, r.body)
+		}
 	}
 	if p, err := e.app.Profile(id); err != nil || p.Profile.Options["reasoning-effort"] != "xhigh" {
 		t.Fatalf("saved %+v %v", p, err)
@@ -123,7 +127,7 @@ func TestBasaltUIPage(t *testing.T) {
 	js := string(e.do(t, "GET", "/app.js", "").body)
 	for _, s := range []string{
 		"ChatLib.fieldKeys(S.catalog.entries.map((e) => e.key), draftEngine())",
-		"ChatLib.serverKeys(draftEngine())", "Other Basalt flags are refused.",
+		"ChatLib.serverKeys(draftEngine())", "Any other Basalt option: Custom options.",
 		"basaltExe: $(\"s-basalt\").value.trim()", "basaltPython: $(\"s-basalt-python\").value.trim()",
 		"engineBadge(eng)", "engineBadge(engineOfItem(m))", "ChatLib.familyLabel(",
 		`"Set basalt.exe in Settings"`, "!exeMissing(p)",

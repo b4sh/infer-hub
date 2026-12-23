@@ -20,11 +20,11 @@ func (ninfer) Family(modelPath string) string        { return memopts.Family(mod
 func (ninfer) MoE(modelPath string) *bool            { return memopts.MoE(modelPath) }
 func (ninfer) Catalog(family string) []memopts.Entry { return memopts.For(family) }
 
-func (ninfer) Validate(p *config.Profile, modelsDir string) error {
-	return launch.Validate(p, modelsDir)
-}
+func (ninfer) Validate(p *config.Profile) error { return launch.Validate(p) }
 
-func (ninfer) Warnings(*config.Profile, string) []string { return nil }
+func (ninfer) Warnings(p *config.Profile, modelsDir string) []string {
+	return launch.Warnings(p.Options, modelsDir, p.ModelPath(modelsDir))
+}
 
 func (ninfer) LaunchExt() string { return ".ini" }
 
@@ -50,6 +50,7 @@ func (ninfer) HealthPath() string { return "" }
 func (ninfer) ToolMarker(string) string                            { return proxy.Marker }
 func (ninfer) ContextKey() string                                  { return "max-context" }
 func (ninfer) UnsetContext(*config.Profile, string) (int, bool)    { return 0, false }
-func (ninfer) NormalizeOptions(opts map[string]any) map[string]any { return opts }
+func (ninfer) NormalizeOptions(opts map[string]any) map[string]any { return launch.NormalizeKeys(opts) }
+func (ninfer) BareOptions(opts map[string]any) map[string]any      { return launch.NormalizeKeys(opts) }
 func (ninfer) StepDown(map[string]any) bool                        { return true }
 func (ninfer) LogsToolCalls() bool                                 { return true }

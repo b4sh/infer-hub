@@ -305,13 +305,32 @@ func TestPortBusy(t *testing.T) {
 
 func TestInvalidProfile(t *testing.T) {
 	e := setup(t, 16384)
-	e.req.Profile.Options["prefill-chunk"] = json.Number("100")
+	e.req.Profile.Options["--Port"] = json.Number("100")
 	_, err := e.sup.Start(e.req)
 	if kind(t, err) != KindInvalidProfile || len(err.(*Error).Problems) == 0 || e.ev.count(EvSpawn) != 0 {
 		t.Fatal(err)
 	}
 	if _, statErr := os.Stat(e.req.IniPath); statErr == nil {
 		t.Fatal("ini written for an invalid profile")
+	}
+}
+
+// §3.6: what the runner only warns about starts, with the options as given; a context that is
+// not a whole number is the engine's to decide, so there is no step-down.
+func TestStartWithWarnings(t *testing.T) {
+	e := setup(t, 16384)
+	e.req.Profile.Options = map[string]any{"Prefill_Chunk": json.Number("100"), "max-context": json.Number("1.5"), "my-flag": "x"}
+	if _, err := e.sup.Start(e.req); err != nil {
+		t.Fatal(err)
+	}
+	ini := e.launches(t)[0].Ini
+	for _, l := range []string{"prefill-chunk = 100\n", "max-context = 1.5\n", "my-flag = x\n"} {
+		if !strings.Contains(ini, l) {
+			t.Fatalf("ini lacks %q:\n%s", l, ini)
+		}
+	}
+	if o := e.sup.Status().Run.Options; o["prefill-chunk"] != json.Number("100") {
+		t.Fatalf("run options %v", o)
 	}
 }
 

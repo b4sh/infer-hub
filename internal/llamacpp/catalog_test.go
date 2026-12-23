@@ -67,7 +67,7 @@ func TestWarnings(t *testing.T) {
 		if w := warn(c.opts); !strings.Contains(w, c.want) {
 			t.Errorf("%v: %q, want %q", c.opts, w, c.want)
 		}
-		if err := Validate(profile(`Muse\m.gguf`, c.opts), `C:\models`); err != nil {
+		if err := Validate(profile(`Muse\m.gguf`, c.opts)); err != nil {
 			t.Errorf("%v: a warning is an error: %v", c.opts, err)
 		}
 	}

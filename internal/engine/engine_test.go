@@ -81,7 +81,7 @@ func TestNinferDelegates(t *testing.T) {
 
 	dir := t.TempDir()
 	p := config.DefaultProfile("m-default", "m.ninfer")
-	if err := e.Validate(&p, dir); err != nil {
+	if err := e.Validate(&p); err != nil {
 		t.Fatal(err)
 	}
 	ini := filepath.Join(dir, "m.ini")
@@ -95,7 +95,7 @@ func TestNinferDelegates(t *testing.T) {
 	}
 	bad := p
 	bad.Options = map[string]any{"port": 1}
-	if err := e.Validate(&bad, dir); err == nil {
+	if err := e.Validate(&bad); err == nil {
 		t.Fatal("bad option accepted")
 	}
 }
@@ -121,7 +121,7 @@ func TestBasaltDelegates(t *testing.T) {
 	dir := t.TempDir()
 	p := config.DefaultProfile("m-default", "m.basalt")
 	Basalt.ApplyDefaults(&p, dir, nil)
-	if err := Basalt.Validate(&p, dir); err != nil {
+	if err := Basalt.Validate(&p); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "m.json")
@@ -171,7 +171,7 @@ func TestLlamaDelegates(t *testing.T) {
 	dir := t.TempDir()
 	p := config.DefaultProfile("m-default", "m.gguf")
 	Llama.ApplyDefaults(&p, dir, nil)
-	if err := Llama.Validate(&p, dir); err != nil {
+	if err := Llama.Validate(&p); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "m.args")
@@ -198,7 +198,27 @@ func TestLlamaDelegates(t *testing.T) {
 	}
 	bad := p
 	bad.Options = map[string]any{"host": "0.0.0.0"}
-	if err := Llama.Validate(&bad, dir); err == nil {
+	if err := Llama.Validate(&bad); err == nil {
 		t.Fatal("reserved option accepted")
+	}
+}
+
+// §3.6: a max-context that a prefix moves to the model entry is still the run's context.
+func TestBasaltPrefixedContext(t *testing.T) {
+	for _, c := range []struct {
+		opts map[string]any
+		n    int
+		own  bool
+	}{
+		{map[string]any{"entry.max-context": 4096}, 4096, true},
+		{map[string]any{"entry.max-context": "big"}, 0, true},
+		{map[string]any{"kv": "int8"}, 0, false},
+	} {
+		if n, own := Basalt.UnsetContext(&config.Profile{Options: c.opts}, ""); n != c.n || own != c.own {
+			t.Errorf("%v: %d %v", c.opts, n, own)
+		}
+	}
+	if o := Basalt.NormalizeOptions(map[string]any{"engine.max-context": 1}); o["max-context"] != 1 {
+		t.Error(o)
 	}
 }

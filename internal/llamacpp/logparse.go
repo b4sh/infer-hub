@@ -188,6 +188,6 @@ func ToolMarker(family string) string {
 
 // FitOff: the options turn llama.cpp's fit off (it is on by default).
 func FitOff(opts map[string]any) bool {
-	norm, _ := normalize(opts)
+	norm, _ := rules.Check(opts)
 	return norm["fit"] == "off"
 }

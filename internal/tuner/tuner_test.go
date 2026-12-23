@@ -305,6 +305,20 @@ func TestProbeFailure(t *testing.T) {
 	e.noProbeFolders(t)
 }
 
+// §3.6: option warnings do not stop the tuner, errors do.
+func TestWarningsDoNotStop(t *testing.T) {
+	e := setup(t)
+	p := base()
+	p.Options["prefill-chunk"], p.Options["kv-dtype"] = 100, "fp99"
+	if _, err := Run(context.Background(), e.cfg, p, Options{Bench: noBench(), MaxContext: 65536}); err != nil {
+		t.Fatal(err)
+	}
+	p.Options["port"] = 1
+	if _, err := Run(context.Background(), e.cfg, p, Options{Bench: noBench()}); err == nil || !regexp.MustCompile(`"port" is set by`).MatchString(err.Error()) {
+		t.Fatalf("err %v", err)
+	}
+}
+
 // Probe files never go to the config launch folder; leftovers of a crashed run are removed,
 // other entries of the temp base stay.
 func TestRemoveLeftovers(t *testing.T) {

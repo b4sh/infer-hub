@@ -121,13 +121,13 @@ func TestBuildErrors(t *testing.T) {
 		if ps := problems(t, err); !strings.Contains(strings.Join(ps, "; "), c.want) {
 			t.Errorf("%v: %v, want %q", c.opts, ps, c.want)
 		}
-		if err := Validate(profile("m.gguf", c.opts), `C:\m`); err == nil {
+		if err := Validate(profile("m.gguf", c.opts)); err == nil {
 			t.Errorf("%v: Validate passed", c.opts)
 		}
 	}
 	// not errors: unknown options, values outside the catalog (warnings, 36.5)
 	ok := map[string]any{"bogus-flag": 3, "cache-type-k": "q3", "n-gpu-layers": -5, "no-thing": false}
-	if err := Validate(profile("m.gguf", ok), `C:\m`); err != nil {
+	if err := Validate(profile("m.gguf", ok)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Build(launch.Input{Profile: profile("m.gguf", nil), Port: 8081}); err == nil {

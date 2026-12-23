@@ -93,6 +93,8 @@ const S = {
   logLines: [],
   metrics: { requests: [], vram: [], mem: [] }, // history of the current run (/api/metrics + SSE)
   usage: { profiles: {}, run: null }, // token counters (/api/usage + SSE "usage")
+  stored: {}, // the draft's options as last rendered: unchanged fields keep these values
+  optionError: "", // an option set twice in the editor
   priceError: "", // invalid price field text in the editor
   settingsOpen: false,
   live: ChatLib.liveDecode(), // streamed requests for the Decode speed tile (SSE "decode-live")
@@ -897,10 +899,11 @@ function renderEngineFields() {
     : "Max tokens per conversation. More context uses more VRAM."
   $("mem-hint").replaceChildren(
     ...(b
-      ? ["Empty = Basalt default. ", el("span", { class: "badge", textContent: "entry" }), " options go in the model entry of the launch JSON, ", el("span", { class: "badge", textContent: "engine" }), " options in \"engine\". ", el("span", { class: "badge warn", textContent: "lossy" }), " options change the output. Other Basalt flags are refused."]
+      ? ["Empty = Basalt default. ", el("span", { class: "badge", textContent: "entry" }), " options go in the model entry of the launch JSON, ", el("span", { class: "badge", textContent: "engine" }), " options in \"engine\". ", el("span", { class: "badge warn", textContent: "lossy" }), " options change the output. Any other Basalt option: Custom options."]
       : l ? ["Empty = llama-server default. mmproj and model-draft pick a file from the model's folder. ", el("span", { class: "badge warn", textContent: "lossy" }), " options change the output. Any other llama-server option: Custom options (true = --name, false = --no-name)."]
       : ["Empty = ninfer default. ", el("span", { class: "badge warn", textContent: "lossy" }), " options change the output. Other ninfer options: Custom options."]),
   )
+  $("free-hint-basalt").classList.toggle("hidden", !b)
   $("misc-title").textContent = b ? "Strict tools, notes" : "Step-down, strict tools, notes"
   $("preview-ini-label").textContent = l ? "Arguments file (.args)" : "Launch file"
 }
@@ -916,6 +919,7 @@ async function renderEditor() {
   }
   if (S.draft !== d) return // another profile was selected meanwhile
   const o = d.options
+  S.stored = { ...o }
   $("editor-title").textContent = d.name
   $("editor-source").textContent = d.source === "default" ? "" : d.source || "" // "default" only misleads
   $("editor-source").className = `badge${d.source === "tuner" ? " accent" : ""}`
@@ -932,11 +936,13 @@ async function renderEditor() {
   const res = $("f-vision-residency")
   res.replaceChildren(el("option", { value: "", textContent: "server default (cpu)" }), ...VISION_RESIDENCIES.map((v) => el("option", { value: v, textContent: v })))
   if (o["vision-residency"] != null && !VISION_RESIDENCIES.includes(String(o["vision-residency"])))
-    res.append(el("option", { value: String(o["vision-residency"]), textContent: `${o["vision-residency"]} (invalid)` }))
+    res.append(el("option", { value: String(o["vision-residency"]), textContent: `${o["vision-residency"]} (not in the list)` }))
   res.value = o["vision-residency"] ?? ""
   renderEngineFields()
   renderMem(o)
   S.free = ChatLib.splitOptions(o, ChatLib.fieldKeys(S.catalog.entries.map((e) => e.key), draftEngine())).free
+  // ninfer's image switch shows true / false only: another value is a row
+  if (!isBasalt() && !isLlama() && o.vision != null && typeof o.vision !== "boolean") S.free.unshift({ k: "vision", v: String(o.vision) })
   renderFree()
   $("f-sd-enabled").checked = d.contextStepDown.enabled
   $("f-sd-step").value = d.contextStepDown.step
@@ -986,11 +992,11 @@ const matchingTables = () => S.tables.filter((t) => S.draft && (t.models || []).
 // The form field of an option a catalog requirement names (spec is a basic field).
 const optionField = (key) => $(key === "spec" && !isBasalt() ? "f-spec" : `mem-${key}`)
 
-// Clears the Server options fields whose requirement no longer holds (expert-host-mib without
-// host experts, draft-tokens without a drafter).
-function clearUnmet() {
+// After a change of the option key: clears the Server options fields that need another value of
+// it (expert-host-mib without host experts, draft-tokens without a drafter).
+function clearUnmet(key) {
   for (const x of serverEntries()) {
-    const f = x.requires && !requirementMet(x) && $(`mem-${x.key}`)
+    const f = x.requires && x.requires.key === key && !requirementMet(x) && $(`mem-${x.key}`)
     if (f) f.value = ""
   }
 }
@@ -1028,7 +1034,7 @@ function renderBasicControls() {
   }
   for (const e of serverEntries()) {
     const f = e.requires && $(`mem-${e.key}`)
-    if (f) f.disabled = !requirementMet(e) // e.g. host experts only (§3.1)
+    if (f) f.disabled = !requirementMet(e) && f.value === "" // e.g. host experts only (§3.1); a stored value stays editable
   }
   $("free-count").textContent = S.free.length ? `${S.free.length} option${S.free.length > 1 ? "s" : ""}` : ""
 }
@@ -1045,7 +1051,7 @@ function setSpec(on) {
       renderFree()
     }
   } else sel.value = "none"
-  clearUnmet()
+  clearUnmet("spec")
   changed()
 }
 
@@ -1088,9 +1094,9 @@ function renderMem(o) {
     } else if (e.type === "enum" || e.type === "bool") {
       const vals = e.type === "bool" ? ["true", "false"] : e.values || []
       field = el("select", { id }, el("option", { value: "", textContent: def }), ...vals.map((v) => el("option", { value: v, textContent: v })))
-      if (cur != null && !vals.includes(String(cur))) field.append(el("option", { value: String(cur), textContent: `${cur} (invalid)` }))
+      if (cur != null && !vals.includes(String(cur))) field.append(el("option", { value: String(cur), textContent: `${cur} (not in the list)` }))
       field.addEventListener("change", () => {
-        clearUnmet() // options that need another value of this one (expert-host-mib without host experts)
+        clearUnmet(e.key) // options that need another value of this one (expert-host-mib without host experts)
         changed()
       })
     } else {
@@ -1140,7 +1146,7 @@ function readForm() {
   const o = {}
   const set = (k, raw, conv = typed) => {
     const t = raw.trim()
-    if (t !== "") o[k] = conv(t)
+    if (t !== "") o[k] = ChatLib.keepStored(S.stored[k], t, conv)
   }
   set(ChatLib.contextKey(draftEngine()), $("f-max-context").value)
   if (!isBasalt() && !isLlama()) {
@@ -1148,17 +1154,16 @@ function readForm() {
     set("model-id", $("f-model-id").value, (t) => t)
     set("spec", $("f-spec").value, (t) => t)
     if ($("f-vision").checked) o.vision = true
+    else if (S.stored.vision === false) o.vision = false
     set("vision-residency", $("f-vision-residency").value, (t) => t)
   }
   for (const e of serverEntries()) {
     const f = $(`mem-${e.key}`)
     if (f) set(e.key, f.value, e.type === "enum" || e.type === "path" ? (t) => t : typed)
   }
-  for (const { k, v } of S.free) {
-    const name = k.trim().replace(/^--/, "")
-    if (name) o[name] = typed(v)
-  }
-  d.options = o
+  const merged = ChatLib.mergeRows(o, S.free, S.stored)
+  S.optionError = merged.error
+  d.options = merged.options
   d.contextStepDown = { enabled: $("f-sd-enabled").checked, step: Number($("f-sd-step").value), min: Number($("f-sd-min").value) }
   d.strictTools = { enabled: $("f-strict").checked, only: $("f-strict-only").value.split(",").map((s) => s.trim()).filter(Boolean) }
   d.notes = $("f-notes").value
@@ -1185,23 +1190,26 @@ function schedulePreview() {
       $("preview-ini").textContent = r.ok ? r.ini : ""
       $("preview-path").textContent = r.ok ? `(${r.iniPath})` : ""
       $("preview-cmd").textContent = r.ok ? r.commandLine : ""
-      const errs = [...(S.priceError ? [S.priceError] : []), ...(r.errors || [])]
+      const errs = [S.priceError, S.optionError, ...(r.errors || [])].filter(Boolean)
       $("preview-errors").replaceChildren(...errs.map((e) => el("li", { textContent: e })))
-      // option checks that do not stop a start (§3.6; llama.cpp, §3.8)
+      // option checks that do not stop a save or start (§3.6)
       $("preview-warnings").replaceChildren(...(r.warnings || []).map((w) => el("li", { textContent: w })))
-      $("basic-errors").textContent = errs.length ? errs[0] + (errs.length > 1 ? ` (+${errs.length - 1} more)` : "") : ""
+      $("basic-errors").textContent = ChatLib.firstOf(errs)
+      $("basic-warnings").textContent = r.warnings && r.warnings.length ? `Warning: ${ChatLib.firstOf(r.warnings)}` : ""
+      $("basic-warnings").title = (r.warnings || []).join("\n")
     } catch (e) {
       $("preview-ini").textContent = $("preview-cmd").textContent = ""
       $("preview-errors").replaceChildren(el("li", { textContent: e.message }))
       $("preview-warnings").replaceChildren()
       $("basic-errors").textContent = e.message
+      $("basic-warnings").textContent = ""
     }
   }, 200)
 }
 
 async function saveDraft() {
   readForm()
-  if (S.priceError) throw new Error(S.priceError)
+  if (S.priceError || S.optionError) throw new Error(S.priceError || S.optionError)
   const saved = await api("PUT", `/api/profiles/${encodeURIComponent(S.draft.id)}`, S.draft)
   clearBanner("save") // an error banner from an earlier failed save
   setDirty(false)
@@ -2512,7 +2520,7 @@ async function init() {
   $("btn-usage-reset").onclick = resetUsage
   for (const id of ["f-model", "f-vision-residency", "f-sd-enabled", "f-strict"]) $(id).addEventListener("change", changed)
   $("f-spec").addEventListener("change", () => {
-    clearUnmet() // draft-tokens needs a drafter
+    clearUnmet("spec") // draft-tokens needs a drafter
     changed()
   })
   $("f-vision").addEventListener("change", (e) => setVision(e.target.checked))

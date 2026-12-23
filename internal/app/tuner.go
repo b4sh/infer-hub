@@ -113,6 +113,7 @@ func (a *App) StartTuner(req TunerRequest) (*TunerState, *Error) {
 		}
 		return nil, errf(400, KindInvalid, "the parameter assistant works with ninfer profiles only (%s)", why)
 	}
+	pv.Options = engine.Ninfer.NormalizeOptions(pv.Options)
 	st := a.Settings()
 	if !pv.ModelExists {
 		return nil, errf(409, KindNoModel, "model file not found: %s", pv.ModelPath(st.ModelsDir))

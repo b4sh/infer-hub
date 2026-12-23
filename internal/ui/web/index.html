@@ -165,7 +165,8 @@
           <details>
             <summary><svg class="i chev"><use href="#i-chev"/></svg>Custom options <span class="sub" id="free-count"></span></summary>
             <div class="body">
-              <p class="hint">Option name without <code>--</code>; <code>true</code>/<code>false</code> and numbers are typed.</p>
+              <p class="hint">Option name without <code>--</code>; <code>true</code>/<code>false</code> and numbers are typed. Options the runner does not know are passed to the engine as they are.</p>
+              <p class="hint hidden" id="free-hint-basalt">Basalt: an option goes in the model entry of the launch JSON, where Basalt stops the start on a flag the model does not have. A prefix picks another section: <code>engine.name</code>, <code>server.name</code>, <code>entry.name</code>.</p>
               <div id="free-options"></div>
               <button id="btn-add-opt" class="btn sm"><svg class="i"><use href="#i-plus"/></svg>Add option</button>
             </div>
@@ -246,6 +247,7 @@
           <button id="btn-open-tuner" class="btn ghost"><svg class="i"><use href="#i-gauge"/></svg>Find max context</button>
           <div class="spacer"></div>
           <span id="basic-errors" class="err"></span>
+          <span id="basic-warnings" class="warn-text"></span>
         </div>
       </section>
     </div>

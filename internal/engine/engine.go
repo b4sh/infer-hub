@@ -31,10 +31,11 @@ type Engine interface {
 	// Catalog is the option catalog for a family (§3.1).
 	Catalog(family string) []memopts.Entry
 
-	// Validate checks a profile's own fields and its options for this engine; option problems
-	// come as *launch.Error.
-	Validate(p *config.Profile, modelsDir string) error
-	// Warnings are option checks that do not stop a save or start (§3.6; llama.cpp only so far).
+	// Validate checks a profile's own fields and its options for this engine: only what refuses
+	// a save or start (§3.6). Option problems come as *launch.Error.
+	Validate(p *config.Profile) error
+	// Warnings are option checks that do not stop a save or start (§3.6); options with errors
+	// are skipped.
 	Warnings(p *config.Profile, modelsDir string) []string
 	// LaunchExt is the launch file's extension (".ini").
 	LaunchExt() string
@@ -64,9 +65,11 @@ type Engine interface {
 	// the engine has no rule of its own (the supervisor assumes its default); n 0 = not known
 	// before the server logs it (llama.cpp with fit on).
 	UnsetContext(p *config.Profile, modelsDir string) (n int, own bool)
-	// NormalizeOptions returns the options under the names the engine reads (§3.6, §3.8); the
-	// same map when the engine does not rename.
+	// NormalizeOptions returns a copy of the options under the names a profile stores (§3.6).
 	NormalizeOptions(opts map[string]any) map[string]any
+	// BareOptions is NormalizeOptions without Basalt's section prefixes: the names the engine
+	// reads.
+	BareOptions(opts map[string]any) map[string]any
 	// StepDown: the runner's context step-down may run for these options (llama.cpp: only with
 	// fit off, §3.8).
 	StepDown(opts map[string]any) bool

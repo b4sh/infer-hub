@@ -23,8 +23,8 @@ func (llamaEngine) MoE(modelPath string) *bool { return llamacpp.MoE(modelPath) 
 
 func (llamaEngine) Catalog(family string) []memopts.Entry { return llamacpp.Catalog(family) }
 
-func (llamaEngine) Validate(p *config.Profile, modelsDir string) error {
-	return llamacpp.Validate(p, modelsDir)
+func (llamaEngine) Validate(p *config.Profile) error {
+	return llamacpp.Validate(p)
 }
 
 func (llamaEngine) Warnings(p *config.Profile, modelsDir string) []string {
@@ -70,3 +70,7 @@ func (llamaEngine) NormalizeOptions(opts map[string]any) map[string]any {
 // StepDown: only with fit off; fit (on by default) fits the model itself (§3.8).
 func (llamaEngine) StepDown(opts map[string]any) bool { return llamacpp.FitOff(opts) }
 func (llamaEngine) LogsToolCalls() bool               { return false }
+
+func (llamaEngine) BareOptions(opts map[string]any) map[string]any {
+	return llamacpp.NormalizeKeys(opts)
+}

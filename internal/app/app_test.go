@@ -305,7 +305,7 @@ func TestProfilesCRUD(t *testing.T) {
 	kindOf(t, err, 400, KindInvalid)
 
 	bad := p
-	bad.Options = map[string]any{"prefill-chunk": json.Number("100"), "port": json.Number("1")}
+	bad.Options = map[string]any{"config": "x", "prefill-chunk": json.Number("100"), "port": json.Number("1")}
 	_, err = e.app.PutProfile("fast", bad)
 	kindOf(t, err, 400, KindInvalid)
 	if len(err.Problems) != 2 {
@@ -893,18 +893,21 @@ func TestMemoryOptionsCatalogAndValidation(t *testing.T) {
 		t.Fatalf("none: %+v", none)
 	}
 
-	// profile save rejects invalid catalog values; free keys are not checked
+	// a save takes values outside the catalog with warnings (§3.6); free keys are not checked
 	p := config.NewProfile("mem", "m.ninfer")
 	p.Options["loop-kv"] = "last-full" // m.ninfer has no family
 	p.Options["kv-headroom-mib"] = json.Number("-1")
-	_, err := e.app.CreateProfile(p)
-	kindOf(t, err, 400, KindInvalid)
-	if len(err.Problems) != 2 {
-		t.Fatalf("problems %v", err.Problems)
+	saved, err := e.app.CreateProfile(p)
+	if err != nil || len(saved.Warnings) != 2 {
+		t.Fatalf("%+v %v", saved, err)
 	}
+	if got, err := e.app.Profile("mem"); err != nil || len(got.Warnings) != 0 || got.Options["loop-kv"] != "last-full" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	p.ID = "mem2"
 	p.Options = map[string]any{"kv-headroom-mib": json.Number("512"), "cuda-graph": false, "my-free-option": "x"}
-	if _, err := e.app.CreateProfile(p); err != nil {
-		t.Fatal(err)
+	if v, err := e.app.CreateProfile(p); err != nil || len(v.Warnings) != 0 {
+		t.Fatalf("%+v %v", v, err)
 	}
 	pv := e.app.Preview(p)
 	if !pv.OK || !strings.Contains(pv.Ini, "cuda-graph = false\n") || !strings.Contains(pv.Ini, "kv-headroom-mib = 512\n") {
@@ -935,8 +938,9 @@ func TestFamilyFromManifest(t *testing.T) {
 
 	p := config.NewProfile("cav", "Caveling-2-Mini.ninfer")
 	p.Options["kv-dtype"] = "fp8" // rejected by ninfer for Inkling 2
-	_, err := e.app.CreateProfile(p)
-	kindOf(t, err, 400, KindInvalid)
+	if pv := e.app.Preview(p); !pv.OK || len(pv.Warnings) != 1 || !strings.Contains(pv.Warnings[0], "kv-dtype must be one of mxfp8") {
+		t.Fatalf("%+v", pv)
+	}
 	p.Options["kv-dtype"] = "mxfp8"
 	p.Options["loop-kv"] = "last-full"
 	if _, err := e.app.CreateProfile(p); err != nil {

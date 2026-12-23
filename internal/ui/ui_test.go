@@ -218,7 +218,7 @@ func TestProfilesAPI(t *testing.T) {
 	}
 	want(t, e.do(t, "GET", "/api/profiles/nope", ""), 404)
 	want(t, e.do(t, "PUT", "/api/profiles/p1", `{"id":"p2","model":"m.ninfer"}`), 400)
-	r = e.do(t, "PUT", "/api/profiles/p1", `{"model":"m.ninfer","options":{"spec":"turbo"}}`)
+	r = e.do(t, "PUT", "/api/profiles/p1", `{"model":"m.ninfer","options":{"--Port":1}}`)
 	want(t, r, 400)
 	if !strings.Contains(string(r.body), "problems") {
 		t.Fatalf("%s", r.body)
@@ -496,10 +496,10 @@ func TestOptionsCatalogAPI(t *testing.T) {
 	if c.Family != "inkling2" {
 		t.Fatalf("%+v", c)
 	}
-	// profile save with an invalid catalog value -> 400 with problems
+	// profile save with a value outside the catalog -> saved, with a warning (§3.6)
 	r = e.do(t, "POST", "/api/profiles", `{"id":"p1","model":"m.ninfer","options":{"kv-dtype":"fp4"}}`)
-	want(t, r, 400)
-	if !strings.Contains(string(r.body), "kv-dtype must be one of") {
+	want(t, r, 201)
+	if !strings.Contains(string(r.body), `"warnings":["kv-dtype must be one of`) {
 		t.Fatalf("%s", r.body)
 	}
 }
@@ -847,7 +847,7 @@ func TestPageHasUsage(t *testing.T) {
 	}
 	js := string(e.do(t, "GET", "/app.js", "").body)
 	for _, s := range []string{`api("GET", "/api/usage")`, `"/api/usage/reset"`, `e.type === "usage"`, `tile("Tokens"`,
-		"ChatLib.pricingFrom(", "ChatLib.usageCost(", "if (S.priceError) throw"} {
+		"ChatLib.pricingFrom(", "ChatLib.usageCost(", "if (S.priceError || S.optionError) throw"} {
 		if !strings.Contains(js, s) {
 			t.Fatalf("app.js has no %q", s)
 		}
@@ -967,7 +967,7 @@ func TestChatBodyLimit(t *testing.T) {
 	want(t, e.do(t, "POST", "/api/chat", body(maxChatBody-100)), 200)
 }
 
-// Image input switch (§5.5): basic-view switch, Advanced fields, and the API rejecting cpu on Inkling 2.
+// Image input switch (§5.5): basic-view switch, Advanced fields, and the API warning about cpu on Inkling 2.
 func TestPageHasVisionSwitch(t *testing.T) {
 	e := newEnv(t, true)
 	page := string(e.do(t, "GET", "/", "").body)
@@ -987,11 +987,11 @@ func TestPageHasVisionSwitch(t *testing.T) {
 		}
 	}
 	r := e.do(t, "POST", "/api/profiles", `{"id":"ink","model":"Inkling-2-Mini.ninfer","options":{"vision":true,"vision-residency":"cpu"}}`)
-	want(t, r, 400)
+	want(t, r, 201)
 	if !strings.Contains(string(r.body), "vision-residency cpu is not supported on Inkling 2") {
 		t.Fatalf("%s", r.body)
 	}
-	want(t, e.do(t, "POST", "/api/profiles", `{"id":"ink","model":"Inkling-2-Mini.ninfer","options":{"vision":true,"vision-residency":"overlay"}}`), 201)
+	want(t, e.do(t, "PUT", "/api/profiles/ink", `{"id":"ink","model":"Inkling-2-Mini.ninfer","options":{"vision":true,"vision-residency":"overlay"}}`), 200)
 	var pv app.Preview
 	e.do(t, "POST", "/api/preview", `{"id":"q","model":"m.ninfer","options":{"vision":true,"vision-residency":"cpu","vision-max-merged":512}}`).json(t, &pv)
 	if !pv.OK || !strings.Contains(pv.Ini, "vision = true\nvision-max-merged = 512\nvision-residency = cpu\n") {

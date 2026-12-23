@@ -792,6 +792,8 @@ type ProfileView struct {
 	New         bool   `json:"new,omitempty"` // default profile created for a model found in this session
 	// MoE of the profile's current model file (Stage 39.6; absent = unknown or no file).
 	MoE *bool `json:"moe,omitempty"`
+	// Warnings are the option checks that did not stop a save (§3.6); only in its response.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // profileView is the view of p for the models dir dir.
@@ -891,7 +893,7 @@ func (a *App) putProfile(p config.Profile) (*ProfileView, *Error) {
 	}
 	eng := engine.ForProfile(&p)
 	p.Options = eng.NormalizeOptions(p.Options) // stored under the names the runner reads (§3.8)
-	if err := eng.Validate(&p, a.Settings().ModelsDir); err != nil {
+	if err := eng.Validate(&p); err != nil {
 		return nil, validationError(err)
 	}
 	if err := a.store.PutProfile(p); err != nil {
@@ -899,7 +901,11 @@ func (a *App) putProfile(p config.Profile) (*ProfileView, *Error) {
 	}
 	a.forgetNew(p.ID) // a saved profile has been reviewed: no longer "new"
 	a.emit(SrcApp, EvProfiles, map[string]any{"ids": []string{p.ID}})
-	return a.Profile(p.ID)
+	v, e := a.Profile(p.ID)
+	if e == nil {
+		v.Warnings = eng.Warnings(&p, a.Settings().ModelsDir)
+	}
+	return v, e
 }
 
 // forgetNew drops id from the default profiles created for new models in this session.
@@ -981,11 +987,12 @@ type Preview struct {
 func (a *App) Preview(p config.Profile) Preview {
 	st := a.Settings()
 	eng := engine.ForProfile(&p)
+	warnings := eng.Warnings(&p, st.ModelsDir)
 	l, err := eng.Build(launch.Input{Profile: &p, ModelsDir: st.ModelsDir, Version: a.opt.Version, Now: time.Now(), Port: st.ServerPort})
 	if err != nil {
 		var le *launch.Error
 		if errors.As(err, &le) {
-			return Preview{Errors: le.Problems}
+			return Preview{Errors: le.Problems, Warnings: warnings}
 		}
 		return Preview{Errors: []string{err.Error()}}
 	}
@@ -1002,7 +1009,7 @@ func (a *App) Preview(p config.Profile) Preview {
 	c.LaunchPath, c.Port, c.Args = ini, st.ServerPort, l.Args
 	argv := eng.Argv(c)
 	return Preview{OK: true, Ini: l.Ini, IniPath: ini, Argv: argv, CommandLine: CommandLine(argv),
-		Warnings: eng.Warnings(&p, st.ModelsDir)}
+		Warnings: warnings}
 }
 
 // CommandLine joins argv for display, quoting arguments with spaces or quotes.
@@ -1060,7 +1067,7 @@ func (a *App) prepareStart(id string) (*pendingStart, *Error) {
 	p := pv.Profile
 	st := a.Settings()
 	eng := engine.ForProfile(&p)
-	if err := eng.Validate(&p, st.ModelsDir); err != nil {
+	if err := eng.Validate(&p); err != nil {
 		return nil, validationError(err)
 	}
 	cmd := eng.Command(st)
@@ -1104,7 +1111,7 @@ func (a *App) launchLocked(ps *pendingStart) *Error {
 	a.mu.Unlock()
 	a.proxy.SetStrict(proxy.Strict{Enabled: p.StrictTools.Enabled, Only: p.StrictTools.Only})
 	a.proxy.SetMarker(eng.ToolMarker(eng.Family(p.ModelPath(st.ModelsDir))))
-	a.proxy.SetLiveMode(liveMode(eng != engine.Ninfer, p.Options["spec"]))
+	a.proxy.SetLiveMode(liveMode(eng != engine.Ninfer, eng.BareOptions(p.Options)["spec"]))
 	if st.LastProfileID != id {
 		if next, err := a.store.UpdateSettings(func(s *config.Settings) { s.LastProfileID = id }); err == nil {
 			a.mu.Lock()

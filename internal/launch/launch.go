@@ -1,5 +1,5 @@
 // Package launch turns a profile into a ninfer-serve launch file (`key = value` ini) and argv.
-// The launcher owns host, port, config, model and structured-output; a profile cannot set them.
+// The launcher owns host, port, config and model; a profile cannot set them.
 package launch
 
 import (
@@ -8,7 +8,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -31,16 +30,21 @@ var VisionResidencies = []string{"cpu", "overlay", "resident"}
 // SpecValues are the accepted values of `spec`.
 var SpecValues = []string{"none", "mtp", "dflash", "dflash2", "dspark", "dspine"}
 
-var keyRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
-
 // reserved keys and why a profile may not set them.
 var reserved = map[string]string{
-	"host":              "is set by the launcher (always " + Host + ")",
-	"port":              "is set by the launcher (settings.serverPort)",
-	"config":            "is set by the launcher",
-	"model":             "comes from the profile's model field",
-	"structured-output": "is always on",
+	"host":   "is set by the launcher (always " + Host + ")",
+	"port":   "is set by the launcher (settings.serverPort)",
+	"config": "is set by the launcher",
+	"model":  "comes from the profile's model field",
 }
+
+var rules = Rules{
+	Reserved: func(name string) (string, bool) { why, ok := reserved[name]; return why, ok },
+	Value:    func(v any) error { _, err := formatValue(v); return err },
+}
+
+// NormalizeKeys returns opts under the names the launch writes (§3.6).
+func NormalizeKeys(opts map[string]any) map[string]any { return rules.Normalize(opts) }
 
 // Input is what Build needs.
 type Input struct {
@@ -58,30 +62,33 @@ type Input struct {
 type Launch struct {
 	Ini       string
 	ModelPath string
-	Options   map[string]any // effective options after overrides (without model/structured-output)
+	Options   map[string]any // effective options after overrides (without model and the structured-output default)
 	Args      []string       // the argv after the exe, for engines that take options there (llama.cpp)
 }
 
-// Error lists every validation problem.
+// Error lists every problem that refuses a save or start (§3.6).
 type Error struct{ Problems []string }
 
 func (e *Error) Error() string { return "invalid launch options: " + strings.Join(e.Problems, "; ") }
 
-// Validate checks option names and values of a profile (and its own fields); the model's family
-// comes from its file in modelsDir (§3.1).
-func Validate(p *config.Profile, modelsDir string) error {
+// Validate checks a profile's own fields and its options: only what the launch file cannot hold
+// is an error (§3.6), the rest is in Warnings.
+func Validate(p *config.Profile) error {
 	if err := p.Validate(); err != nil {
 		return err
 	}
-	if probs := problems(p.Options, modelsDir, p.ModelPath(modelsDir)); len(probs) > 0 {
+	if _, probs := rules.Check(p.Options); len(probs) > 0 {
 		return &Error{probs}
 	}
 	return nil
 }
 
-// problems is validateOptions for the model's family plus the n-gram table checks.
-func problems(opts map[string]any, modelsDir, modelPath string) []string {
-	return append(validateOptions(opts, memopts.Family(modelPath)), tableProblems(opts, modelsDir, modelPath)...)
+// Warnings are the option checks that do not stop a save or start (§3.6): common values, the
+// memory / context catalog for the family of the model at modelPath, vision, spec and the n-gram
+// table. Options with errors (Validate) are skipped.
+func Warnings(opts map[string]any, modelsDir, modelPath string) []string {
+	opts, _ = rules.Check(opts)
+	return append(optionWarnings(opts, memopts.Family(modelPath)), tableWarnings(opts, modelsDir, modelPath)...)
 }
 
 // TablePath resolves an ngram-table value against modelsDir (absolute paths are kept).
@@ -92,10 +99,10 @@ func TablePath(modelsDir, table string) string {
 	return filepath.Join(modelsDir, table)
 }
 
-// tableProblems (§3.3): ngram-table names an existing n-gram table that matches the model; a
+// tableWarnings (§3.3): ngram-table names an existing n-gram table that matches the model; a
 // model that stores its table separately needs one. A model whose manifest cannot be read is
 // not checked against the table.
-func tableProblems(opts map[string]any, modelsDir, modelPath string) []string {
+func tableWarnings(opts map[string]any, modelsDir, modelPath string) []string {
 	model, merr := memopts.CachedManifest(modelPath)
 	v, set := opts["ngram-table"]
 	if !set {
@@ -105,7 +112,7 @@ func tableProblems(opts map[string]any, modelsDir, modelPath string) []string {
 		return nil
 	}
 	s, ok := v.(string)
-	if !ok || strings.TrimSpace(s) == "" {
+	if !ok {
 		return nil // reported by the catalog check
 	}
 	path := TablePath(modelsDir, s)
@@ -128,35 +135,23 @@ func tableProblems(opts map[string]any, modelsDir, modelPath string) []string {
 	return nil
 }
 
-// validateOptions checks names, reserved keys, common values and the memory / context catalog
-// (§3.1) for the model family; other keys are free and only checked for a printable value.
-func validateOptions(opts map[string]any, family string) []string {
+// optionWarnings checks common values and the memory / context catalog (§3.1) for the model
+// family; other keys are free.
+func optionWarnings(opts map[string]any, family string) []string {
 	var probs []string
 	for _, k := range sortedKeys(opts) {
-		v := opts[k]
-		if !keyRE.MatchString(k) {
-			probs = append(probs, fmt.Sprintf("invalid option name %q", k))
-			continue
-		}
-		if why, ok := reserved[k]; ok {
-			probs = append(probs, fmt.Sprintf("option %q %s", k, why))
-			continue
-		}
-		if msg := checkValue(k, v); msg != "" {
+		if msg := checkValue(k, opts[k]); msg != "" {
 			probs = append(probs, k+" "+msg)
 		}
 	}
 	if opts["spec"] == "mtp" && opts["draft-tokens"] == nil {
 		probs = append(probs, "spec mtp needs draft-tokens (1..15; ninfer's own default is 3)")
 	}
-	probs = append(probs, visionProblems(opts, family)...)
+	probs = append(probs, visionWarnings(opts, family)...)
 	return append(probs, memopts.Validate(opts, family)...)
 }
 
 func checkValue(k string, v any) string {
-	if _, err := formatValue(v); err != nil {
-		return err.Error()
-	}
 	n, isInt := asInt(v)
 	switch k {
 	case "max-context", "default-max-tokens":
@@ -203,16 +198,22 @@ func checkValue(k string, v any) string {
 		}
 		return "must be one of " + strings.Join(SpecValues, ", ")
 	case "model-id":
-		if s, ok := v.(string); !ok || s == "" {
+		if _, ok := v.(string); !ok {
 			return "must be a non-empty string"
+		}
+	case "structured-output":
+		if on, ok := v.(bool); !ok {
+			return "must be true or false"
+		} else if !on {
+			return "false: tool calls are not held to their schema"
 		}
 	}
 	return ""
 }
 
-// visionProblems: Inkling 2's vision tower runs only on the GPU, so with vision on it needs
+// visionWarnings: Inkling 2's vision tower runs only on the GPU, so with vision on it needs
 // vision-residency overlay or resident (ninfer's default, cpu, is rejected; SPEC §8 Stage 13.2).
-func visionProblems(opts map[string]any, family string) []string {
+func visionWarnings(opts map[string]any, family string) []string {
 	if allowed := memopts.VisionResidencies(family); allowed != nil {
 		if r, ok := opts["vision-residency"].(string); ok && !slices.Contains(allowed, r) {
 			return []string{fmt.Sprintf("vision-residency %s is not supported on this model (use %s)", r, strings.Join(allowed, " or "))}
@@ -249,36 +250,16 @@ func asInt(v any) (int64, bool) {
 	return 0, false
 }
 
-// formatValue renders an option value for the ini file.
+// formatValue renders an option value for the ini file, which drops surrounding spaces.
 func formatValue(v any) (string, error) {
-	switch x := v.(type) {
-	case bool:
-		return strconv.FormatBool(x), nil
-	case int:
-		return strconv.Itoa(x), nil
-	case int64:
-		return strconv.FormatInt(x, 10), nil
-	case float64:
-		if math.IsNaN(x) || math.IsInf(x, 0) {
-			return "", fmt.Errorf("must be a finite number")
-		}
-		return strconv.FormatFloat(x, 'f', -1, 64), nil
-	case json.Number:
-		if _, err := x.Float64(); err != nil {
-			return "", fmt.Errorf("must be a number")
-		}
-		return string(x), nil
-	case string:
-		if x == "" || strings.TrimSpace(x) != x {
-			return "", fmt.Errorf("must not be empty or have surrounding spaces")
-		}
-		if strings.ContainsAny(x, "\r\n\x00") {
-			return "", fmt.Errorf("must be a single line")
-		}
-		return x, nil
-	default:
-		return "", fmt.Errorf("must be a string, number or boolean")
+	if b, ok := v.(bool); ok {
+		return strconv.FormatBool(b), nil
 	}
+	s, err := FormatValue(v)
+	if err == nil && strings.TrimSpace(s) != s {
+		err = fmt.Errorf("must not have surrounding spaces")
+	}
+	return s, err
 }
 
 // Build validates the profile (with overrides applied) and renders the launch file.
@@ -287,18 +268,8 @@ func Build(in Input) (*Launch, error) {
 	if err := p.Validate(); err != nil {
 		return nil, err
 	}
-	opts := make(map[string]any, len(p.Options)+len(in.Overrides))
-	for k, v := range p.Options {
-		opts[k] = v
-	}
-	for k, v := range in.Overrides {
-		if v == nil {
-			delete(opts, k) // nil override removes the option
-		} else {
-			opts[k] = v
-		}
-	}
-	if probs := problems(opts, in.ModelsDir, p.ModelPath(in.ModelsDir)); len(probs) > 0 {
+	opts, probs := rules.Check(rules.Merge(p.Options, in.Overrides))
+	if len(probs) > 0 {
 		return nil, &Error{probs}
 	}
 	modelPath := p.ModelPath(in.ModelsDir)
@@ -319,12 +290,14 @@ func Build(in Input) (*Launch, error) {
 	fmt.Fprintf(&b, "model = %s\n", modelPath)
 	for _, k := range orderedKeys(opts) {
 		s, _ := formatValue(opts[k])
-		if k == "ngram-table" {
+		if _, isStr := opts[k].(string); k == "ngram-table" && isStr {
 			s = TablePath(in.ModelsDir, s) // absolute, like model (§3.3)
 		}
 		fmt.Fprintf(&b, "%s = %s\n", k, s)
 	}
-	b.WriteString("structured-output = true\n")
+	if _, set := opts["structured-output"]; !set {
+		b.WriteString("structured-output = true\n") // the runner's default (§3.6)
+	}
 	return &Launch{Ini: b.String(), ModelPath: modelPath, Options: opts}, nil
 }
 

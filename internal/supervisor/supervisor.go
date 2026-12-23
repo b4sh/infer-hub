@@ -192,11 +192,10 @@ type Run struct {
 
 // runOptions is a copy of p's options under the names the engine reads.
 func runOptions(p config.Profile) map[string]any {
-	out := make(map[string]any, len(p.Options))
-	for k, v := range engine.ForProfile(&p).NormalizeOptions(p.Options) {
-		out[k] = v
+	if out := engine.ForProfile(&p).BareOptions(p.Options); out != nil {
+		return out
 	}
-	return out
+	return map[string]any{}
 }
 
 func copyBool(b *bool) *bool {
@@ -475,8 +474,8 @@ func (s *Supervisor) startAttempts(req Request, quit <-chan struct{}) (*Result, 
 		return nil, nil, &Error{Kind: KindInvalidProfile, Message: err.Error()}
 	}
 	eng := engine.ForProfile(p)
-	p.Options = eng.NormalizeOptions(p.Options) // a new map when renamed: req's caller keeps its own
-	if err := eng.Validate(p, req.ModelsDir); err != nil {
+	p.Options = eng.NormalizeOptions(p.Options) // a new map: req's caller keeps its own
+	if err := eng.Validate(p); err != nil {
 		var le *launch.Error
 		if errors.As(err, &le) {
 			return nil, nil, &Error{Kind: KindInvalidProfile, Message: err.Error(), Problems: le.Problems}
@@ -485,14 +484,14 @@ func (s *Supervisor) startAttempts(req Request, quit <-chan struct{}) (*Result, 
 	}
 	ctxKey := eng.ContextKey()
 	ctxTokens, ctxSet, ok := contextOf(p, ctxKey)
-	if !ok {
-		return nil, nil, &Error{Kind: KindInvalidProfile, Message: ctxKey + " must be an integer"}
-	}
 	// without a context the engine picks itself (llama.cpp: fit's choice or the model's trained
 	// context, 1M for some), stepping down from there would take hundreds of tries: no step-down
 	enginePicks := false
 	if n, own := eng.UnsetContext(p, req.ModelsDir); !ctxSet && own {
 		ctxTokens, enginePicks = n, true // n 0: not known until the server logs it (capacity line)
+	}
+	if !ok { // not a whole number: passed as it is, the engine decides (§3.6)
+		ctxTokens, ctxSet, enginePicks = 0, false, true
 	}
 	if !ports.IsFree(req.Port) {
 		e := &Error{Kind: KindPortBusy, Message: fmt.Sprintf("port %d is in use", req.Port)}

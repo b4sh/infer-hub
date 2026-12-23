@@ -137,7 +137,7 @@ func TestBasaltPreviewAndStart(t *testing.T) {
 	}
 	bad := p
 	bad.Options = map[string]any{"port": 1, "route-prior": 1}
-	if pv := e.app.Preview(bad); pv.OK || len(pv.Errors) != 2 {
+	if pv := e.app.Preview(bad); pv.OK || len(pv.Errors) != 1 || len(pv.Warnings) != 1 {
 		t.Fatalf("%+v", pv)
 	}
 }

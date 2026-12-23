@@ -3,8 +3,10 @@ package basalt
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -106,7 +108,27 @@ func problems(t *testing.T, err error) []string {
 	return le.Problems
 }
 
-// Each validation error, by Validate and by Build.
+type launchDoc struct {
+	Models []map[string]any
+	Engine map[string]any
+	Server map[string]any
+}
+
+func build(t *testing.T, p *config.Profile, dir string) launchDoc {
+	t.Helper()
+	l, err := Build(launch.Input{Profile: p, ModelsDir: dir, Port: 8090})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d launchDoc
+	if err := json.Unmarshal([]byte(l.Ini), &d); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// §3.6: errors are only reserved names and what the launch JSON cannot hold; by Validate and
+// by Build.
 func TestValidationErrors(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -114,25 +136,32 @@ func TestValidationErrors(t *testing.T) {
 		want string
 	}{
 		{"port", map[string]any{"port": 8080}, `option "port" is set by the launcher`},
+		{"server.port", map[string]any{"server.port": 8080}, `option "port" is set by the launcher`},
 		{"host", map[string]any{"host": "0.0.0.0"}, `option "host" is set by the launcher`},
+		{"--Host", map[string]any{"--Host": "0.0.0.0"}, `option "host" is set by the launcher`},
+		{"Server.--HOST", map[string]any{"Server.--HOST": "0.0.0.0"}, `option "host" is set by the launcher`},
 		{"model", map[string]any{"model": "x.basalt"}, `option "model" comes from the profile's model field`},
+		{"entry.model", map[string]any{"entry.model": "x.basalt"}, `option "model" comes from the profile's model field`},
+		{"config", map[string]any{"config": "x"}, `option "config"`},
 		{"python", map[string]any{"python": "p.exe"}, `option "python"`},
-		{"unknown", map[string]any{"route-prior": 1}, `unknown Basalt option "route-prior"`},
-		{"name", map[string]any{"Max_Context": 1}, `invalid option name "Max_Context"`},
-		{"kv family", map[string]any{"kv": "fp8"}, "kv must be one of fp16, int8, q4_0, nvfp4, k8v4, k8v5"},
-		{"kv type", map[string]any{"kv": 8}, "kv must be one of"},
-		{"running high", map[string]any{"max-running": 65}, "max-running must be 1..64"},
-		{"running low", map[string]any{"max-running": 0}, "max-running must be 1..64"},
-		{"int", map[string]any{"max-context": 1.5}, "max-context must be an integer"},
-		{"type", map[string]any{"max-context": "big"}, "max-context must be a number"},
-		{"negative", map[string]any{"ram-reserve-mib": json.Number("-1")}, "ram-reserve-mib must be >= 0"},
+		{"name", map[string]any{"max context": 1}, `invalid option name "max context"`},
+		{"empty name", map[string]any{" ": 1}, `invalid option name " "`},
+		{"empty after prefix", map[string]any{"engine.": 1}, `invalid option name "engine."`},
+		{"other prefix", map[string]any{"models.x": 1}, `invalid option name "models.x"`},
+		{"twice", map[string]any{"ple-io": "ram", "--PLE_IO": "direct"}, `options "--PLE_IO" and "ple-io" are the same option "ple-io"`},
+		{"twice in two sections", map[string]any{"engine.ple-io": "ram", "ple-io": "direct"}, "are the same option"},
+		{"empty", map[string]any{"ple-io": ""}, "ple-io must not be empty"},
+		{"lines", map[string]any{"ple-io": "a\nb"}, "ple-io must be a single line"},
+		{"list", map[string]any{"gpu": []any{0, 1}}, "gpu must be a string, number or boolean"},
+		{"null", map[string]any{"gpu": nil}, "gpu must be a string, number or boolean"},
+		{"number", map[string]any{"spec": math.NaN()}, "spec must be a finite number"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p, dir := qwenProfile(t)
 			for k, v := range c.opts {
 				p.Options[k] = v
 			}
-			probs := problems(t, Validate(p, dir))
+			probs := problems(t, Validate(p))
 			if len(probs) != 1 || !strings.Contains(probs[0], c.want) {
 				t.Fatalf("validate: %q, want %q", probs, c.want)
 			}
@@ -141,6 +170,76 @@ func TestValidationErrors(t *testing.T) {
 				t.Fatalf("build: %q", probs)
 			}
 		})
+	}
+}
+
+// Former catalog errors are warnings; the launch JSON holds the option as given, in its section.
+func TestWarnings(t *testing.T) {
+	for _, c := range []struct {
+		key     string
+		v       any
+		section string
+		want    string
+	}{
+		{"route-prior", 1.0, ScopeEntry, `unknown Basalt option "route-prior": written to the model entry`},
+		{"kv", "fp8", ScopeEntry, "kv must be one of fp16, int8, q4_0, nvfp4, k8v4, k8v5"},
+		{"kv", 8.0, ScopeEntry, "kv must be one of"},
+		{"max-running", 65.0, ScopeEntry, "max-running must be 1..64"},
+		{"max-running", 0.0, ScopeEntry, "max-running must be 1..64"},
+		{"max-context", 1.5, ScopeEngine, "max-context must be an integer"},
+		{"max-context", "big", ScopeEngine, "max-context must be a number"},
+		{"ram-reserve-mib", -1.0, ScopeEngine, "ram-reserve-mib must be >= 0"},
+	} {
+		p, dir := qwenProfile(t)
+		p.Options[c.key] = c.v
+		if err := Validate(p); err != nil {
+			t.Errorf("%s: refused: %v", c.key, err)
+		}
+		if w := Warnings(p.Options, "qwen4exp"); len(w) != 1 || !strings.Contains(w[0], c.want) {
+			t.Errorf("%s: warnings %q, want %q", c.key, w, c.want)
+		}
+		d := build(t, p, dir)
+		got := map[string]map[string]any{ScopeEntry: d.Models[0], ScopeEngine: d.Engine}[c.section]
+		if got[c.key] != c.v {
+			t.Errorf("%s: not in %s as given: %+v", c.key, c.section, d)
+		}
+	}
+	// options with errors are left out
+	if w := Warnings(map[string]any{"port": 1, "x": "", "kv": "int8"}, "qwen4exp"); len(w) != 0 {
+		t.Error(w)
+	}
+}
+
+// Section prefixes and name normalization (§3.6).
+func TestSections(t *testing.T) {
+	p, dir := qwenProfile(t)
+	p.Options = map[string]any{"--PLE_IO": "direct", "engine.ple-inflight": 64, "server.Debug": true,
+		"entry.max-context": 4096, "engine.KV": "int8", "drafter": "mtp"}
+	d := build(t, p, dir)
+	m := d.Models[0]
+	delete(m, "model")
+	if !reflect.DeepEqual(m, map[string]any{"ple-io": "direct", "max-context": 4096.0, "drafter": "mtp"}) ||
+		!reflect.DeepEqual(d.Engine, map[string]any{"ple-inflight": 64.0, "kv": "int8"}) ||
+		!reflect.DeepEqual(d.Server, map[string]any{"port": 8090.0, "debug": true}) {
+		t.Fatalf("%+v", d)
+	}
+	w := strings.Join(Warnings(p.Options, "qwen4exp"), "\n")
+	if strings.Count(w, "\n") != 2 || !strings.Contains(w, `"ple-inflight": written to "engine", where Basalt skips`) ||
+		!strings.Contains(w, `"debug": written to "server"`) || !strings.Contains(w, `"ple-io": written to the model entry`) {
+		t.Fatal(w)
+	}
+	// stored names: a prefix that names the catalog's own section is dropped, others stay
+	got := NormalizeKeys(map[string]any{"Engine.Max_Context": 1, "entry.ple-io": 2, "--server.debug": 3, "entry.kv": 4, "bad name": 5})
+	if !reflect.DeepEqual(got, map[string]any{"max-context": 1, "entry.ple-io": 2, "server.debug": 3, "kv": 4, "bad name": 5}) {
+		t.Fatal(got)
+	}
+	if b := BareNames(map[string]any{"engine.spec": 0, "kv": "int8"}); !reflect.DeepEqual(b, map[string]any{"spec": 0, "kv": "int8"}) {
+		t.Fatal(b)
+	}
+	// a catalog option of another family still goes where the catalog says
+	p.Options = map[string]any{"drafter": "mtp"}
+	if w := Warnings(p.Options, "inkling2"); len(w) != 1 || w[0] != "drafter is only for qwen4exp models" || SectionOf("drafter") != ScopeEntry {
+		t.Fatal(w)
 	}
 }
 
@@ -184,7 +283,7 @@ func TestCatalogFamilies(t *testing.T) {
 	p := config.DefaultProfile("x-default", "x.basalt")
 	Models{}.ApplyDefaults(&p, dir, nil)
 	p.Options["kv"] = "fp8"
-	if err := Validate(&p, dir); err != nil {
+	if err := Validate(&p); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -282,12 +381,12 @@ func TestCatalogValues(t *testing.T) {
 		{"lossy", map[string]any{"relaxed-drafting": true}, `unknown Basalt option "relaxed-drafting"`},
 		{"unchecked", map[string]any{"suffix-draft": 4}, `unknown Basalt option "suffix-draft"`},
 	} {
-		probs := ValidateOptions(c.opts, "qwen4exp")
+		probs := Warnings(c.opts, "qwen4exp")
 		if c.want == "" && len(probs) != 0 || c.want != "" && (len(probs) != 1 || !strings.Contains(probs[0], c.want)) {
 			t.Errorf("%s: %q, want %q", c.name, probs, c.want)
 		}
 	}
-	if probs := ValidateOptions(map[string]any{"drafter": "mtp"}, "inkling2"); len(probs) != 1 || probs[0] != "drafter is only for qwen4exp models" {
+	if probs := Warnings(map[string]any{"drafter": "mtp"}, "inkling2"); len(probs) != 1 || probs[0] != "drafter is only for qwen4exp models" {
 		t.Errorf("drafter on inkling2: %q", probs)
 	}
 }
@@ -301,13 +400,13 @@ func TestReasoningEffort(t *testing.T) {
 			t.Errorf("%q: %s lossy %v, want %s", fam, got, e.Lossy, want)
 		}
 		for _, v := range e.Values {
-			if probs := ValidateOptions(map[string]any{"reasoning-effort": v}, fam); len(probs) != 0 {
+			if probs := Warnings(map[string]any{"reasoning-effort": v}, fam); len(probs) != 0 {
 				t.Errorf("%q %s: %q", fam, v, probs)
 			}
 		}
 	}
 	for _, v := range []any{"medium", "max", "minimal", "XHIGH", true} {
-		if probs := ValidateOptions(map[string]any{"reasoning-effort": v}, "qwen4exp"); len(probs) != 1 || !strings.Contains(probs[0], "reasoning-effort must be one of none, low, high, xhigh") {
+		if probs := Warnings(map[string]any{"reasoning-effort": v}, "qwen4exp"); len(probs) != 1 || !strings.Contains(probs[0], "reasoning-effort must be one of none, low, high, xhigh") {
 			t.Errorf("%v: %q", v, probs)
 		}
 	}
