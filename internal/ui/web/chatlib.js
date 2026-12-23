@@ -1170,7 +1170,8 @@ const ChatLib = (() => {
   // profiles (/api/profiles) give the run's name, model and spec, gpus (/api/gpu) the GPU name.
   // Text fields without data are "". Heads:
   //   engine:  { state, bad, engine, profile, model, moe, spec, status, details, lastRun }; engine
-  //            .. spec only while a server runs, moe = "MoE" / "dense" from the run's model file
+  //            .. spec only while a server runs, model = the run's model file (the profile's
+  //            when the run has none), moe = "MoE" / "dense" from the run's model file
   //            ("" when unknown, Stage 39), details = "not running" or the failure text,
   //            lastRun = profile name when stopped
   // Expert cache hit (Stage 39.3): only on an engine that reports it (Basalt): a MoE model always,
@@ -1211,7 +1212,7 @@ const ChatLib = (() => {
       const up = since ? upTime(now - Date.parse(since)) : ""
       const label = s.state.charAt(0).toUpperCase() + s.state.slice(1)
       const parts = s.state === "ready" ? [label, up && `up ${up}`] : s.state === "starting" ? [label, r.step, up] : [label]
-      Object.assign(head, { engine, profile: name, model: prof.model || "", moe: r.moe === true ? "MoE" : r.moe === false ? "dense" : "", spec: specLabel(engine, options), status: parts.filter(Boolean).join(" · ") })
+      Object.assign(head, { engine, profile: name, model: r.model || prof.model || "", moe: r.moe === true ? "MoE" : r.moe === false ? "dense" : "", spec: specLabel(engine, options), status: parts.filter(Boolean).join(" · ") })
     } else if (s.state === "failed") {
       const e = s.lastError
       Object.assign(head, { status: "Failed", details: e ? [e.kind, e.message].filter(Boolean).join(": ") : "" })

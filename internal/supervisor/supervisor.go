@@ -157,7 +157,8 @@ type Result struct {
 type Run struct {
 	ProfileID      string     `json:"profileId"`
 	Engine         string     `json:"engine,omitempty"`
-	MoE            *bool      `json:"moe,omitempty"` // Stage 39: of the file started; absent = unknown
+	Model          string     `json:"model,omitempty"` // the profile's model file as started (Stage 39 review)
+	MoE            *bool      `json:"moe,omitempty"`   // Stage 39: of the file started; absent = unknown
 	Port           int        `json:"port"`
 	IniPath        string     `json:"iniPath"`
 	Argv           []string   `json:"argv,omitempty"`
@@ -316,7 +317,7 @@ func (s *Supervisor) Start(req Request) (*Result, error) {
 	quit, done := make(chan struct{}), make(chan struct{})
 	s.quit, s.quitOnce, s.runDone = quit, &sync.Once{}, done
 	s.lastErr = nil
-	s.run = &Run{ProfileID: req.Profile.ID, Engine: req.Engine, MoE: copyBool(req.MoE), Port: req.Port, IniPath: req.IniPath, StartedAt: time.Now(), StepDowns: []StepDown{}}
+	s.run = &Run{ProfileID: req.Profile.ID, Engine: req.Engine, Model: req.Profile.Model, MoE: copyBool(req.MoE), Port: req.Port, IniPath: req.IniPath, StartedAt: time.Now(), StepDowns: []StepDown{}}
 	s.mu.Unlock()
 	s.setState(Starting)
 

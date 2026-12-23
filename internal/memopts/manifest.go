@@ -53,20 +53,35 @@ var expertCountKeys = []string{"num_experts", "num_local_experts", "n_routed_exp
 
 // MoEOfConfig tells from a text component's config whether the model is MoE (Stage 39; the
 // local qwen3_5_text files are dense: no expert key, intermediate_size set):
-//   - an expert count key > 0 = MoE, 0 = dense; not a whole number >= 0 = unknown;
+//   - any expert count key > 0 = MoE;
+//   - else a count key that is not a whole number >= 0 (null included) = unknown;
+//   - else a count key (all 0) = dense;
 //   - else model_type or an architecture containing "moe" = MoE;
-//   - else any other key naming experts ("expert" in it) = unknown;
+//   - else any other key naming experts ("expert" or "moe" in it) = unknown;
 //   - else intermediate_size > 0 (a dense feed-forward width) = dense;
 //   - else unknown (nil).
 func MoEOfConfig(cfg map[string]json.RawMessage) *bool {
+	counted, bad := false, false
 	for _, k := range expertCountKeys {
-		if raw, ok := cfg[k]; ok {
-			var n float64
-			if err := json.Unmarshal(raw, &n); err != nil || n < 0 || n != float64(int64(n)) {
-				return nil
-			}
-			return boolPtr(n > 0)
+		raw, ok := cfg[k]
+		if !ok {
+			continue
 		}
+		var n *float64 // nil for JSON null
+		if err := json.Unmarshal(raw, &n); err != nil || n == nil || *n < 0 || *n != float64(int64(*n)) {
+			bad = true
+			continue
+		}
+		if *n > 0 {
+			return boolPtr(true)
+		}
+		counted = true
+	}
+	if bad {
+		return nil
+	}
+	if counted {
+		return boolPtr(false)
 	}
 	var typ string
 	var archs []string
@@ -78,7 +93,7 @@ func MoEOfConfig(cfg map[string]json.RawMessage) *bool {
 		}
 	}
 	for k := range cfg {
-		if strings.Contains(strings.ToLower(k), "expert") {
+		if l := strings.ToLower(k); strings.Contains(l, "expert") || strings.Contains(l, "moe") {
 			return nil
 		}
 	}

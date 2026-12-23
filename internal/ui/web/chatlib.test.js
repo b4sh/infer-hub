@@ -1164,6 +1164,12 @@ test("monitorGroups: Expert cache hit by engine and MoE / dense / unknown", () =
   assert.ok(!stopped(false).tiles.includes("t-hit"))
 })
 
+test("monitorGroups: the head names the run's model file, the profile's when the run has none", () => {
+  const model = (run) => L.monitorGroups(readyRunWith("q", "ninfer", run), groupCtx)[0].head.model
+  assert.equal(model({ model: "Old-dense.ninfer", moe: false }), "Old-dense.ninfer") // profile now names Qwen4-30B.ninfer
+  assert.equal(model({}), "Qwen4-30B.ninfer")
+})
+
 test("monitorGroups: MoE / dense badge in the Engine head, all engines, only while a server runs", () => {
   const moe = (state, engine, m) => L.monitorGroups(groupStatus(state, { profileId: "q", engine, moe: m }), groupCtx)[0].head.moe
   for (const engine of ["ninfer", "basalt", "llamacpp"]) {

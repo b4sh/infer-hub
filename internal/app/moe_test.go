@@ -121,8 +121,12 @@ func TestMoEModelsAndRun(t *testing.T) {
 		if _, err := e.app.PutProfile(id, pv.Profile); err != nil {
 			t.Fatalf("%s: edit: %v", file, err)
 		}
-		if got := moeJSON(t, e.app.Status(ctx, false).Server.Run); got != w {
+		run = e.app.Status(ctx, false).Server.Run
+		if got := moeJSON(t, run); got != w {
 			t.Errorf("run %s after edit: moe %q, want %q", file, got, w)
+		}
+		if run.Model != file { // the head names the file that runs, not the edited one
+			t.Errorf("run %s after edit: model %q", file, run.Model)
 		}
 		e.app.StopServer()
 	}

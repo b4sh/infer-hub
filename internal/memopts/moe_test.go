@@ -37,6 +37,10 @@ func TestMoE(t *testing.T) {
 		{"expert key without count", text(`{"model_type":"qwen4_exp_text","shared_expert_intermediate_size":512,"intermediate_size":1024}`), "unknown"},
 		{"no ffn width", text(`{"model_type":"qwen4_exp_text","architectures":["Qwen4ExpForCausalLM"]}`), "unknown"},
 		{"count a string", text(`{"model_type":"x","num_experts":"8"}`), "unknown"},
+		{"count null", text(`{"model_type":"qwen3_moe","num_experts":null,"intermediate_size":1024}`), "unknown"},
+		{"0 and another count > 0", text(`{"model_type":"x","num_experts":0,"n_routed_experts":64}`), "moe"},
+		{"0 and another count null", text(`{"model_type":"x","num_experts":0,"n_routed_experts":null}`), "unknown"},
+		{"moe key without count", text(`{"model_type":"x","moe_intermediate_size":512,"intermediate_size":1024}`), "unknown"},
 		{"no text component", `{"components":{"ngram":{"config":{"model_type":"n","vocab_size":1}}}}`, "unknown"},
 	}
 	for _, c := range cases {

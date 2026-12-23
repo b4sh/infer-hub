@@ -3,6 +3,7 @@ package llamacpp
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -30,6 +31,8 @@ func TestMoE(t *testing.T) {
 		{"no architecture", NewGGUF().U32("llama.expert_count", 8), "unknown"},
 		{"count not a number", NewGGUF().Str("general.architecture", "llama").Str("llama.expert_count", "8"), "unknown"},
 		{"count float", NewGGUF().Str("general.architecture", "llama").F32("llama.expert_count", 8), "unknown"},
+		{"count an array", NewGGUF().Str("general.architecture", "llama").StrArray("llama.expert_count", []string{"8"}), "unknown"},
+		{"count a long string", NewGGUF().Str("general.architecture", "llama").Str("llama.expert_count", strings.Repeat("8", 5000)), "unknown"},
 	}
 	for _, c := range cases {
 		if got := moeStr(MoE(writeB(t, c.b))); got != c.want {

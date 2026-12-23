@@ -113,11 +113,11 @@ func MoEOf(arch string, kv map[string]json.RawMessage) *bool {
 	if !ok {
 		return boolPtr(false)
 	}
-	var n float64
-	if err := json.Unmarshal(raw, &n); err != nil || n < 0 || n != float64(int64(n)) {
+	var n *float64 // nil for JSON null, which Unmarshal into a float64 would take as 0
+	if err := json.Unmarshal(raw, &n); err != nil || n == nil || *n < 0 || *n != float64(int64(*n)) {
 		return nil
 	}
-	return boolPtr(n > 0)
+	return boolPtr(*n > 0)
 }
 
 func boolPtr(b bool) *bool { return &b }

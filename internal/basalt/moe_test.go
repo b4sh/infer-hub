@@ -32,6 +32,8 @@ func TestMoE(t *testing.T) {
 		{"count a string", map[string]any{"general.architecture": "g", "g.expert_count": "8"}, "unknown"},
 		{"count negative", map[string]any{"general.architecture": "g", "g.expert_count": -1}, "unknown"},
 		{"count fraction", map[string]any{"general.architecture": "g", "g.expert_count": 1.5}, "unknown"},
+		{"count null", map[string]any{"general.architecture": "g", "g.expert_count": nil}, "unknown"},
+		{"count an array", map[string]any{"general.architecture": "g", "g.expert_count": []int{8}}, "unknown"},
 	}
 	for _, c := range cases {
 		p := filepath.Join(t.TempDir(), "m.basalt")

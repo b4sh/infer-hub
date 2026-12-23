@@ -54,6 +54,9 @@ type Header struct {
 	// KV holds the scalar metadata (uint64, int64, float64, bool, string up to 4 KiB); arrays
 	// and longer strings are skipped.
 	KV map[string]any
+	// Skipped holds the keys whose values were skipped (arrays, longer strings): present in
+	// the file but not in KV.
+	Skipped map[string]bool
 }
 
 // Int is a numeric KV value as int64 (false when missing or not an integer).
@@ -257,7 +260,7 @@ func ReadHeader(path string) (*Header, error) {
 	if err := r.read(head[4:]); err != nil {
 		return fail(err)
 	}
-	h := &Header{Version: binary.LittleEndian.Uint32(head[4:]), KV: map[string]any{}}
+	h := &Header{Version: binary.LittleEndian.Uint32(head[4:]), KV: map[string]any{}, Skipped: map[string]bool{}}
 	if h.Version != 2 && h.Version != 3 {
 		return nil, fmt.Errorf("%s: GGUF version %d, the runner reads versions 2 and 3", path, h.Version)
 	}
@@ -280,6 +283,8 @@ func ReadHeader(path string) (*Header, error) {
 		}
 		if v != nil {
 			h.KV[k] = v
+		} else {
+			h.Skipped[k] = true
 		}
 	}
 	h.Arch, _ = h.KV["general.architecture"].(string)
@@ -323,8 +328,12 @@ func (h *Header) MoE() *bool {
 	if h.Arch == "" {
 		return nil
 	}
-	v, ok := h.KV[h.Arch+".expert_count"]
+	key := h.Arch + ".expert_count"
+	v, ok := h.KV[key]
 	if !ok {
+		if h.Skipped[key] { // an array or a long string: not a count
+			return nil
+		}
 		return boolPtr(false)
 	}
 	switch n := v.(type) {
