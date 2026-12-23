@@ -168,17 +168,14 @@ func (a *App) startVRAMPoller() {
 	}()
 }
 
-// runDevice is the GPU the running profile selects (its `device` option, as in the tuner).
+// runDevice is the GPU the run selects: the `device` option it started with (Run.Options, Stage
+// 39.8; as in the tuner), not the stored profile, which may have been edited since.
 func (a *App) runDevice() int {
 	r := a.sup.Status().Run
 	if r == nil {
 		return 0
 	}
-	p, err := a.store.Profile(r.ProfileID)
-	if err != nil {
-		return 0
-	}
-	return gpu.Device(p.Options)
+	return gpu.Device(r.Options)
 }
 
 func (a *App) sampleVRAM(ctx context.Context, gen, dev int) {

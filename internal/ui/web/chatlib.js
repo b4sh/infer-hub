@@ -937,11 +937,13 @@ const ChatLib = (() => {
     return { value: String(Math.round(last.powerW)), unit: "W", sub, samples: ps, max: limit || Math.max(...ps.map((x) => x.powerW)) * 1.1 }
   }
 
-  // runGpu(gpus, profile) -> the GPU (from /api/gpu) the profile's `device` option selects, as
+  // runGpu(gpus, profile, run) -> the GPU (from /api/gpu) the `device` option selects, as
   // gpu.Device in Go: an integer (number or text), else 0; null when nvidia-smi lists no such
-  // index. Without a profile (no run yet), device 0.
-  function runGpu(gpus, profile) {
-    const d = profile && profile.options ? profile.options.device : undefined
+  // index. The options are the run's, as started (Stage 39.8), else the profile's; with neither
+  // (no run yet), device 0.
+  function runGpu(gpus, profile, run) {
+    const opts = (run && run.options) || (profile && profile.options)
+    const d = opts ? opts.device : undefined
     const n = typeof d === "number" ? d : typeof d === "string" && /^[+-]?\d+$/.test(d) ? Number(d) : 0
     const idx = Number.isInteger(n) ? n : 0
     return (gpus || []).find((g) => g.index === idx) || null

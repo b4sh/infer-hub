@@ -12,8 +12,9 @@
   once the engine reports a value when the file does not tell.
 
 ### Fixed
-- The Monitor's Engine head (model file, speculative decoding badge) and the Draft acceptance
-  tile show what the running server was started with, not a later edit of its profile.
+- The Monitor's Engine head (model file, speculative decoding badge), the Draft acceptance
+  tile and the GPU of the VRAM and Power tiles follow what the running server was started
+  with, not a later edit of its profile.
 
 ## 1.7.0 — 2026-12-20
 

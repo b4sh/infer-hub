@@ -909,6 +909,16 @@ test("fmtEnergy and energyLine: Wh, then kWh; nothing without energy", () => {
   assert.equal(L.energyLine(null), "")
 })
 
+test("runGpu: the run's device, as started (Stage 39.8); the profile's without a run", () => {
+  const gs = [{ index: 0, name: "A" }, { index: 1, name: "B" }]
+  const p = (device) => ({ options: { device } })
+  assert.equal(L.runGpu(gs, p(1), { options: { device: 0 } }).name, "A") // profile edited to 1 after the start
+  assert.equal(L.runGpu(gs, p(0), { options: { device: 1 } }).name, "B")
+  assert.equal(L.runGpu(gs, p(1), { options: {} }).name, "A") // started without device: 0
+  assert.equal(L.runGpu(gs, p(1), {}).name, "B") // a run without options: the profile's
+  assert.equal(L.runGpu(gs, p(1), undefined).name, "B")
+})
+
 test("runGpu: the profile's device, as gpu.Device in Go", () => {
   const gs = [{ index: 0, name: "A" }, { index: 1, name: "B", powerW: 20 }]
   const p = (device) => ({ options: device === undefined ? {} : { device } })

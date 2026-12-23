@@ -268,6 +268,47 @@ func TestMetricsVRAMDevice(t *testing.T) {
 	if d := e.app.runDevice(); d != 1 {
 		t.Fatalf("running device %d", d)
 	}
+	// Stage 39.8: an edit of the profile's device does not move the run's GPU
+	p.Options["device"] = json.Number("0")
+	if err := e.app.store.PutProfile(p); err != nil {
+		t.Fatal(err)
+	}
+	if d := e.app.runDevice(); d != 1 {
+		t.Fatalf("device after the profile edit %d, want the run's 1", d)
+	}
+	e.app.StopServer()
+	if d := e.app.runDevice(); d != 1 {
+		t.Fatalf("last run's device %d", d)
+	}
+}
+
+// Stage 39.8: with two GPUs the samples stay on the GPU the run started on when the profile's
+// device is edited, including an edit made before the poller reads the device.
+func TestMetricsVRAMRunGPU(t *testing.T) {
+	e := newEnv(t, true)
+	e.app.opt.GPUs = func(context.Context) ([]gpu.GPU, error) {
+		return []gpu.GPU{{Index: 0, TotalMiB: 8000, UsedMiB: 100}, {Index: 1, TotalMiB: 24000, UsedMiB: 200}}, nil
+	}
+	e.app.opt.VRAMInterval = 10 * time.Millisecond
+	p, _ := e.app.store.Profile("m-default")
+	p.Options["device"] = json.Number("1")
+	if err := e.app.store.PutProfile(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.app.StartServer("m-default"); err != nil {
+		t.Fatal(err)
+	}
+	p.Options["device"] = json.Number("0") // right after the start
+	if err := e.app.store.PutProfile(p); err != nil {
+		t.Fatal(err)
+	}
+	e.waitState(t, supervisor.Ready)
+	waitFor(t, "three VRAM samples", func() bool { return len(e.app.Metrics().VRAM) >= 3 })
+	for _, v := range e.app.Metrics().VRAM {
+		if v.TotalMiB != 24000 {
+			t.Fatalf("sample of GPU 0: %+v", v)
+		}
+	}
 	e.app.StopServer()
 }
 
