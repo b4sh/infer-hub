@@ -24,6 +24,11 @@ func TestParseKinds(t *testing.T) {
 			"cannot run C:/p.exe: No such file or directory"},
 		{"[server] error: no VRAM is left for the expert cache: it needs at least 5 slots", logparse.KindError,
 			"no VRAM is left for the expert cache: it needs at least 5 slots"},
+		{"[server] error: M did not load: --max-context 262144 needs 3813 MiB, 3501 MiB available; lower --max-context", logparse.KindOOM,
+			"M did not load: --max-context 262144 needs 3813 MiB, 3501 MiB available; lower --max-context"},
+		{"[server] error: M did not load: --max-context 1048576 needs 9787 MiB, 4063 MiB available; lower --max-context or use --kv int8", logparse.KindOOM,
+			"M did not load: --max-context 1048576 needs 9787 MiB, 4063 MiB available; lower --max-context or use --kv int8"},
+		{"[server] error: M did not load: the file is damaged", logparse.KindError, "M did not load: the file is damaged"},
 		{"[server] warning: the engine did not start (try 1 of 3), retrying in 15 s", logparse.KindMonitorWarn,
 			"the engine did not start (try 1 of 3), retrying in 15 s"},
 		{"12-05 20:54:20 basalt: warning: RAM low: 3061 MiB free < 3072 MiB guard", logparse.KindMonitorWarn,
@@ -77,5 +82,13 @@ func TestParseDone(t *testing.T) {
 	// a 0 % acceptance is kept
 	if r := Parse("[server] s1 done  pp=10/0c  tg=20 50.0t/s acc=0%  end=stop").Request; r.AcceptPct == nil || *r.AcceptPct != 0 || r.DecodeTokS != 50 {
 		t.Fatalf("%+v", r)
+	}
+}
+
+// Stage 41.2: the refusal carries the numbers of an OOM.
+func TestParseOOMNumbers(t *testing.T) {
+	e := Parse("[server] error: M did not load: --max-context 32768 needs 2274 MiB, 1682 MiB available; lower --max-context")
+	if e == nil || e.OOM == nil || *e.OOM.NeedMiB != 2274 || *e.OOM.FreeMiB != 1682 || *e.OOM.ShortMiB != 592 {
+		t.Fatalf("%+v", e)
 	}
 }

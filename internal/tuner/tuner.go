@@ -1,4 +1,4 @@
-// Package tuner is the parameter assistant: it finds the largest max-context that starts on this
+// Package tuner is the parameter assistant: it finds the largest context that fits on this
 // GPU by probe launches (binary search on a token grid), optionally measures decode speed at the
 // recommended context and turns the result into a profile.
 //
@@ -8,9 +8,13 @@ package tuner
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"io"
 	"math"
 	"net"
@@ -25,41 +29,16 @@ import (
 	"infer-hub/internal/engine"
 	"infer-hub/internal/gpu"
 	"infer-hub/internal/logparse"
-	"infer-hub/internal/memopts"
 	"infer-hub/internal/ports"
 	"infer-hub/internal/supervisor"
 )
 
-// Targets.
+// Targets (what they mean is the engine's, engine.TunePlan).
 const (
-	TargetKeep       = ""            // keep the profile's spec
-	TargetFast       = "fast"        // speculative decoding on (the profile's, or dspark)
-	TargetMaxContext = "max-context" // spec none
+	TargetKeep       = engine.TargetKeep
+	TargetFast       = engine.TargetFast
+	TargetMaxContext = engine.TargetMaxContext
 )
-
-// DefaultSpec is used by TargetFast when the profile has no speculative decoding (Qwen3.5-core
-// and Flash-Next models have no DSpark drafter and use MTP instead, see DefaultSpecFor).
-const DefaultSpec = "dspark"
-
-// DefaultMTPDraftTokens is ninfer's own draft count for MTP; --spec mtp needs --draft-tokens.
-const DefaultMTPDraftTokens = 3
-
-// DraftTokensFor is the draft count the tuner adds to spec mtp: 1 on Flash-Next (fastest in the
-// speed check, §8 Stage 20.5), else ninfer's own.
-func DraftTokensFor(model string) int {
-	if engine.ForModel(model).Family(model) == memopts.FamilyFlashNext {
-		return 1
-	}
-	return DefaultMTPDraftTokens
-}
-
-// DefaultSpecFor is the speculative decoding TargetFast picks for a model file.
-func DefaultSpecFor(model string) string {
-	if f := engine.ForModel(model).Family(model); f == memopts.FamilyQwen35Core || f == memopts.FamilyFlashNext {
-		return "mtp"
-	}
-	return DefaultSpec
-}
 
 // Defaults.
 const (
@@ -103,7 +82,7 @@ type Bench struct {
 type Options struct {
 	Target         string `json:"target"`         // TargetKeep / TargetFast / TargetMaxContext
 	Spec           string `json:"spec"`           // explicit spec value; wins over Target
-	MaxConcurrency int    `json:"maxConcurrency"` // > 0 sets max-concurrency
+	MaxConcurrency int    `json:"maxConcurrency"` // > 0 sets the parallel requests
 	Granularity    int    `json:"granularity"`    // multiple of 128
 	MinContext     int    `json:"minContext"`
 	MaxContext     int    `json:"maxContext"`  // cap; 0 = the model's training context
@@ -118,7 +97,9 @@ type Probe struct {
 	FreeMiB  *float64 `json:"freeMiB,omitempty"`
 	ShortMiB *int     `json:"shortMiB,omitempty"`
 	CtxTrain int      `json:"ctxTrain,omitempty"`
-	MS       int64    `json:"ms"`
+	// AtRequest: the server started, but its first prompt did not fit.
+	AtRequest bool  `json:"atRequest,omitempty"`
+	MS        int64 `json:"ms"`
 }
 
 // GPUInfo is the device the run used.
@@ -146,6 +127,7 @@ type Result struct {
 	MinContext         int          `json:"minContext"`
 	Cap                int          `json:"cap"`
 	CtxTrain           int          `json:"ctxTrain"`
+	Slots              int          `json:"slots,omitempty"` // > 1: the parallel requests share the context
 	MaxContext         int          `json:"maxContext"`
 	RecommendedContext int          `json:"recommendedContext"`
 	MarginSteps        int          `json:"marginSteps"`
@@ -156,6 +138,10 @@ type Result struct {
 	GPU                *GPUInfo     `json:"gpu,omitempty"`
 	StartedAt          time.Time    `json:"startedAt"`
 	FinishedAt         *time.Time   `json:"finishedAt,omitempty"`
+
+	// Save is what the saved profile changes in the base profile's options besides the context
+	// (engine.TunePlan.Save).
+	Save map[string]any `json:"-"`
 }
 
 func (r *Result) clone() *Result {
@@ -201,12 +187,16 @@ type Event struct {
 
 // Config is what a Tuner needs from the app.
 type Config struct {
+	// ServeExe is the exe of the profile's engine; Python and Prepare as in supervisor.Request
+	// (Prepare runs once, before the first probe).
 	ServeExe  string
+	Python    string
+	Prepare   func(ctx context.Context, log func(string)) (python string, err error)
 	ModelsDir string
 	// TempBase holds the per-run probe folders (tuner-<random>\); "" = DefaultTempBase().
 	// The run's folder is removed when Run returns.
 	TempBase  string
-	Env       []string      // ninfer-serve environment (nil = inherit)
+	Env       []string      // server environment (nil = inherit)
 	Timeout   time.Duration // per probe; 0 = supervisor.DefaultTimeout
 	Version   string
 	KillGrace time.Duration
@@ -220,7 +210,8 @@ type Tuner struct {
 	cfg  Config
 	opts Options
 	base config.Profile
-	opt  map[string]any // effective options of the probes
+	eng  engine.Engine
+	plan engine.TunePlan
 	res  *Result
 	port int
 	gran int
@@ -286,24 +277,6 @@ func (o Options) Normalize() (Options, error) {
 	return o, nil
 }
 
-// EffectiveSpec is the spec a run with o uses for a model file (resolved path) and options
-// ("" = none set).
-func (o Options) EffectiveSpec(model string, opts map[string]any) string {
-	cur, _ := opts["spec"].(string)
-	switch {
-	case o.Spec != "":
-		return o.Spec
-	case o.Target == TargetMaxContext:
-		return "none"
-	case o.Target == TargetFast && (cur == "" || cur == "none"):
-		return DefaultSpecFor(model)
-	}
-	return cur
-}
-
-// missingDrafterRE matches ninfer's "missing Use proposal/head@dspark/final_hidden".
-var missingDrafterRE = regexp.MustCompile(`missing \S* ?proposal/head@(\w+)/`)
-
 // Run tunes profile p. Cancel ctx to stop (error kind "cancelled"); the running probe is killed.
 // On failure the returned *Error carries the partial result.
 func Run(ctx context.Context, cfg Config, p config.Profile, opts Options) (*Result, error) {
@@ -311,24 +284,15 @@ func Run(ctx context.Context, cfg Config, p config.Profile, opts Options) (*Resu
 	if err != nil {
 		return nil, &Error{Kind: KindInvalid, Message: err.Error()}
 	}
-	t := &Tuner{cfg: cfg, opts: o, base: p, gran: o.Granularity}
-	t.opt = map[string]any{}
-	for k, v := range p.Options {
-		t.opt[k] = v
-	}
-	if s := o.EffectiveSpec(p.ModelPath(cfg.ModelsDir), p.Options); s != "" {
-		t.opt["spec"] = s
-	}
-	if t.opt["spec"] == "mtp" && t.opt["draft-tokens"] == nil {
-		t.opt["draft-tokens"] = DraftTokensFor(p.ModelPath(cfg.ModelsDir))
-	}
-	if o.MaxConcurrency > 0 {
-		t.opt["max-concurrency"] = o.MaxConcurrency
-	}
-	spec, _ := t.opt["spec"].(string)
-	t.res = &Result{BaseProfileID: p.ID, Spec: spec, MaxConcurrency: o.MaxConcurrency, Granularity: o.Granularity,
+	t := &Tuner{cfg: cfg, opts: o, base: p, gran: o.Granularity, eng: engine.ForProfile(&p)}
+	t.plan = t.eng.TunePlan(&p, cfg.ModelsDir, engine.TuneRequest{Target: o.Target, Spec: o.Spec, Parallel: o.MaxConcurrency})
+	t.plan.Slots = max(1, t.plan.Slots)
+	t.res = &Result{BaseProfileID: p.ID, Spec: t.plan.Spec, MaxConcurrency: o.MaxConcurrency, Granularity: o.Granularity,
 		MinContext: ceilTo(o.MinContext, o.Granularity), MarginSteps: *o.MarginSteps, Probes: []Probe{},
-		StartedAt: time.Now()}
+		CtxTrain: t.plan.CtxTrain, Save: t.plan.Save, StartedAt: time.Now()}
+	if t.plan.Slots > 1 {
+		t.res.Slots = t.plan.Slots
+	}
 	baseDir := cfg.TempBase
 	if baseDir == "" {
 		baseDir = DefaultTempBase()
@@ -389,7 +353,7 @@ func (t *Tuner) run(ctx context.Context) (*Result, error) {
 	g, minC := t.gran, t.res.MinContext
 
 	// 1. the minimum must fit; it also tells the model's training context
-	first, err := t.probe(ctx, minC, true)
+	first, err := t.probe(ctx, minC, t.res.CtxTrain == 0)
 	if err != nil {
 		return t.failErr(err)
 	}
@@ -398,12 +362,14 @@ func (t *Tuner) run(ctx context.Context) (*Result, error) {
 		if first.ShortMiB != nil {
 			msg += fmt.Sprintf(" (%d MiB short)", *first.ShortMiB)
 		}
-		return t.fail(KindDoesNotFit, msg+"; free VRAM, choose spec none, or a smaller kv-dtype / kv-headroom-mib (Memory / context)")
+		return t.fail(KindDoesNotFit, msg+"; "+t.plan.Hint)
 	}
-	t.res.CtxTrain = first.CtxTrain
+	if t.res.CtxTrain == 0 {
+		t.res.CtxTrain = first.CtxTrain
+	}
 	capRaw := t.opts.MaxContext
 	if capRaw == 0 {
-		capRaw = t.res.CtxTrain
+		capRaw = t.res.CtxTrain * t.plan.Slots
 	}
 	if capRaw == 0 {
 		capRaw = DefaultCap
@@ -481,7 +447,8 @@ func (t *Tuner) failErr(err error) (*Result, error) {
 	return t.fail(KindProbeFailed, err.Error())
 }
 
-func (t *Tuner) gpuInfo(ctx context.Context) *GPUInfo {
+// device is the GPU the probes use, as it is now; nil when unknown.
+func (t *Tuner) device(ctx context.Context) *gpu.GPU {
 	list := t.cfg.GPUs
 	if list == nil {
 		list = func(ctx context.Context) ([]gpu.GPU, error) { return gpu.List(ctx, "") }
@@ -490,8 +457,24 @@ func (t *Tuner) gpuInfo(ctx context.Context) *GPUInfo {
 	if err != nil {
 		return nil
 	}
-	if g := gpu.Find(gs, gpu.Device(t.opt)); g != nil {
+	return gpu.Find(gs, gpu.Device(t.plan.Probe))
+}
+
+func (t *Tuner) gpuInfo(ctx context.Context) *GPUInfo {
+	if g := t.device(ctx); g != nil {
 		return &GPUInfo{Index: g.Index, Name: g.Name, TotalMiB: g.TotalMiB, UsedBeforeMiB: g.UsedMiB}
+	}
+	return nil
+}
+
+// freeMiB is the free VRAM of the running server: from its log (ninfer), else as the GPU has it now.
+func (t *Tuner) freeMiB(ctx context.Context, sup *supervisor.Supervisor) *float64 {
+	if r := sup.Status().Run; r != nil && r.FreeMiB != nil {
+		return r.FreeMiB
+	}
+	if g := t.device(ctx); g != nil {
+		f := float64(g.FreeMiB)
+		return &f
 	}
 	return nil
 }
@@ -509,10 +492,10 @@ func spare() (int, error) {
 func (t *Tuner) variant(ctxTokens int) config.Profile {
 	p := t.base
 	p.Options = map[string]any{}
-	for k, v := range t.opt {
+	for k, v := range t.plan.Probe {
 		p.Options[k] = v
 	}
-	p.Options["max-context"] = ctxTokens
+	p.Options[t.eng.ContextKey()] = ctxTokens
 	p.ContextStepDown.Enabled = false
 	return p
 }
@@ -532,10 +515,19 @@ func (t *Tuner) newSupervisor(extra func(supervisor.Event)) *supervisor.Supervis
 
 // request is the probe's start; cancelling ctx kills the probe (also one not yet started).
 func (t *Tuner) request(ctx context.Context, ctxTokens int) supervisor.Request {
-	p := t.variant(ctxTokens)
-	return supervisor.Request{Ctx: ctx, Profile: p, ModelsDir: t.cfg.ModelsDir,
-		IniPath: filepath.Join(t.dir, fmt.Sprintf("tuner-%d%s", ctxTokens, engine.ForProfile(&p).LaunchExt())),
-		Port:    t.port, Timeout: t.cfg.Timeout, Version: t.cfg.Version}
+	req := supervisor.Request{Ctx: ctx, Profile: t.variant(ctxTokens), ModelsDir: t.cfg.ModelsDir,
+		IniPath: filepath.Join(t.dir, fmt.Sprintf("tuner-%d%s", ctxTokens, t.eng.LaunchExt())),
+		Port:    t.port, Timeout: t.cfg.Timeout, Version: t.cfg.Version, Python: t.cfg.Python}
+	if t.cfg.Prepare != nil {
+		req.Prepare = func(ctx context.Context, log func(string)) (string, error) {
+			py, err := t.cfg.Prepare(ctx, log)
+			if err == nil {
+				t.cfg.Python, t.cfg.Prepare = py, nil // Start returns only after this
+			}
+			return py, err
+		}
+	}
+	return req
 }
 
 func cancelled() error { return &Error{Kind: KindCancelled, Message: "tuning cancelled"} }
@@ -547,13 +539,32 @@ func (t *Tuner) probe(ctx context.Context, ctxTokens int, wantMeta bool) (Probe,
 	}
 	t.emit(Event{Type: EvProbeStart, Context: ctxTokens})
 	t0 := time.Now()
-	sup := t.newSupervisor(nil)
+	oom := make(chan struct{}, 1)
+	sup := t.newSupervisor(func(e supervisor.Event) {
+		if e.Type == supervisor.EvServer && e.Server != nil && e.Server.Kind == logparse.KindOOM {
+			select {
+			case oom <- struct{}{}:
+			default:
+			}
+		}
+	})
 	rec := Probe{Context: ctxTokens}
 	res, err := sup.Start(t.request(ctx, ctxTokens))
 	if err == nil {
 		rec.OK = true
-		if r := sup.Status().Run; r != nil {
-			rec.FreeMiB = r.FreeMiB
+		if t.plan.WarmUp {
+			fits, err := t.warmUp(ctx, res.URL, ctxTokens, oom)
+			if err != nil {
+				sup.Stop()
+				if ctx.Err() != nil {
+					return Probe{}, cancelled()
+				}
+				return Probe{}, &Error{Kind: KindProbeFailed, Message: fmt.Sprintf("the test prompt at %d tokens failed: %v", ctxTokens, err)}
+			}
+			rec.OK, rec.AtRequest = fits, !fits
+		}
+		if rec.OK {
+			rec.FreeMiB = t.freeMiB(ctx, sup)
 		}
 		if wantMeta {
 			rec.CtxTrain = ctxTrain(ctx, res.URL)
@@ -571,8 +582,10 @@ func (t *Tuner) probe(ctx context.Context, ctxTokens int, wantMeta bool) (Probe,
 				kind = se.Kind
 			}
 			msg := fmt.Sprintf("probe at %d tokens failed (%s): %v", ctxTokens, kind, err)
-			if m := missingDrafterRE.FindStringSubmatch(err.Error()); m != nil {
-				msg = fmt.Sprintf("the model has no %s drafter (spec %s); choose another spec in the profile or the max-context target. %s", m[1], m[1], msg)
+			if t.plan.Explain != nil {
+				if why := t.plan.Explain(err.Error()); why != "" {
+					msg = why + ". " + msg
+				}
 			}
 			return Probe{}, &Error{Kind: KindProbeFailed, Message: msg}
 		}
@@ -588,6 +601,83 @@ func (t *Tuner) probe(ctx context.Context, ctxTokens int, wantMeta bool) (Probe,
 	r := rec
 	t.emit(Event{Type: EvProbe, Probe: &r, Context: ctxTokens})
 	return rec, nil
+}
+
+const (
+	warmUpTokens = 3000 // more than llama-server's largest prompt batch (2048)
+	warmUpPixels = 1024 // side of the test image
+	warmUpWait   = 120 * time.Second
+	oomLineWait  = 2 * time.Second // the log line may come after the connection breaks
+)
+
+// noMemoryRE: llama-server's answers for buffers it could not get ("failed to allocate compute pp
+// buffers", §8 Stage 36).
+var noMemoryRE = regexp.MustCompile(`(?i)failed to allocate|out of memory`)
+
+// warmUp sends one prompt (and an image) to a started probe, for servers whose start does not
+// prove the fit. It reports whether the server answered; false = out of memory.
+func (t *Tuner) warmUp(ctx context.Context, url string, ctxTokens int, oom <-chan struct{}) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, warmUpWait)
+	defer cancel()
+	n := min(warmUpTokens, ctxTokens/t.plan.Slots/2)
+	contents := []any{strings.Repeat("This line is here to fill the prompt.\n", n/9) + "Say hello."} // ~9 tokens a line
+	if t.plan.WarmUpImage {
+		contents = append(contents, []any{map[string]any{"type": "image_url", "image_url": map[string]string{"url": testImage(warmUpPixels)}},
+			map[string]string{"type": "text", "text": "What is in the image?"}})
+	}
+	for _, c := range contents {
+		status, body, err := t.chat(ctx, url, c, 32)
+		if err == nil && status == http.StatusOK {
+			continue
+		}
+		if noMemoryRE.MatchString(body) {
+			return false, nil
+		}
+		select {
+		case <-oom:
+			return false, nil
+		case <-time.After(oomLineWait):
+		case <-ctx.Done():
+		}
+		if err != nil {
+			return false, err
+		}
+		return false, fmt.Errorf("HTTP %d %s", status, strings.TrimSpace(body))
+	}
+	return true, nil
+}
+
+// testImage is a two-colour PNG with sides of px, as a data URL.
+func testImage(px int) string {
+	img := image.NewPaletted(image.Rect(0, 0, px, px), color.Palette{color.RGBA{R: 200, A: 255}, color.RGBA{B: 200, A: 255}})
+	for i := range img.Pix {
+		img.Pix[i] = uint8((i%px/64 + i/px/64) % 2)
+	}
+	var b bytes.Buffer
+	png.Encode(&b, img)
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(b.Bytes())
+}
+
+// chat sends one user message and returns the status and the start of the answer.
+func (t *Tuner) chat(ctx context.Context, url string, content any, maxTokens int) (int, string, error) {
+	body := map[string]any{"max_tokens": maxTokens, "messages": []any{map[string]any{"role": "user", "content": content}}}
+	if model, _ := t.plan.Probe["model-id"].(string); model != "" {
+		body["model"] = model
+	}
+	b, _ := json.Marshal(body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url+"/v1/chat/completions", bytes.NewReader(b))
+	if err != nil {
+		return 0, "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0, "", err
+	}
+	defer resp.Body.Close()
+	head, _ := io.ReadAll(io.LimitReader(resp.Body, 2000))
+	_, err = io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode, string(head), err
 }
 
 // ctxTrain reads meta.n_ctx_train from /v1/models (0 when unknown).
@@ -644,33 +734,17 @@ func (t *Tuner) bench(ctx context.Context, ctxTokens int) (*BenchResult, error) 
 	if err != nil {
 		return failed(err)
 	}
-	if r := sup.Status().Run; r != nil {
-		out.FreeMiB = r.FreeMiB
-	}
-	model, _ := t.opt["model-id"].(string)
+	out.FreeMiB = t.freeMiB(ctx, sup)
 	for i := 1; i <= n; i++ {
 		if ctx.Err() != nil {
 			return nil, cancelled()
 		}
-		body := map[string]any{"max_tokens": t.opts.Bench.MaxTokens,
-			"messages": []any{map[string]string{"role": "user", "content": BenchPrompt}}}
-		if model != "" {
-			body["model"] = model
-		}
-		b, _ := json.Marshal(body)
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, res.URL+"/v1/chat/completions", bytes.NewReader(b))
-		if err != nil {
-			return failed(err)
-		}
-		req.Header.Set("Content-Type", "application/json")
-		resp, err := http.DefaultClient.Do(req)
+		status, _, err := t.chat(ctx, res.URL, BenchPrompt, t.opts.Bench.MaxTokens)
 		if err != nil {
 			return failed(fmt.Errorf("bench request: %w", err))
 		}
-		io.Copy(io.Discard, resp.Body)
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return failed(fmt.Errorf("bench request failed with HTTP %d", resp.StatusCode))
+		if status != http.StatusOK {
+			return failed(fmt.Errorf("bench request failed with HTTP %d", status))
 		}
 		select {
 		case r := <-done:
@@ -684,6 +758,7 @@ func (t *Tuner) bench(ctx context.Context, ctxTokens int) (*BenchResult, error) 
 			return nil, cancelled()
 		}
 	}
+	out.FreeMiB = t.freeMiB(ctx, sup) // after the first prompts, where the server's buffers have grown
 	return out, nil
 }
 
@@ -710,13 +785,14 @@ func ProfileFromResult(base config.Profile, r *Result, id, name string) config.P
 	for k, v := range base.Options {
 		p.Options[k] = v
 	}
-	p.Options["max-context"] = r.RecommendedContext
-	if r.Spec != "" {
-		p.Options["spec"] = r.Spec
+	for k, v := range r.Save {
+		if v == nil {
+			delete(p.Options, k)
+		} else {
+			p.Options[k] = v
+		}
 	}
-	if r.MaxConcurrency > 0 {
-		p.Options["max-concurrency"] = r.MaxConcurrency
-	}
+	p.Options[engine.ForProfile(&base).ContextKey()] = r.RecommendedContext
 	if base.StrictTools.Only != nil {
 		p.StrictTools.Only = append([]string{}, base.StrictTools.Only...)
 	}

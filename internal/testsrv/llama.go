@@ -26,6 +26,8 @@ import (
 //	FAKE_CTX_LINE_AFTER_MS  log n_ctx_slot this long after /health is ready (default before)
 //	FAKE_FIT_CONTEXT largest ctx-size that fits with --fit off; above it the cudaMalloc OOM lines,
 //	                 exit 1 (with fit on the fake starts: fit moves layers to RAM)
+//	FAKE_PROMPT_FIT_CONTEXT  above it the server starts, but the first chat request ends it with
+//	                 `CUDA error: out of memory` (41.1), exit 1
 //	FAKE_READY       both (default) | health (no log lines) | line (/health stays 503)
 //	FAKE_DELAY_MS    time from start to loaded (default 50)
 //	FAKE_REQUESTS    after ready, print this many requests' lines (with draft acceptance when
@@ -173,6 +175,10 @@ func mainLlama(argv []string, out io.Writer) int {
 		}
 		raw, _ := io.ReadAll(r.Body)
 		json.Unmarshal(raw, &body)
+		if n := envInt("FAKE_PROMPT_FIT_CONTEXT", 0); n > 0 && ctx > n {
+			lg.log("E", "CUDA error: out of memory")
+			os.Exit(1)
+		}
 		id := int(task.Add(1)) - 1
 		for _, l := range LlamaRequestLines(id, 52.45, drafted) {
 			lg.log("I", l)

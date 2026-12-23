@@ -588,6 +588,8 @@ func (s *Supervisor) startAttempts(req Request, quit <-chan struct{}) (*Result, 
 		if err.Kind == KindOOM {
 			if enginePicks {
 				err.Message = fmt.Sprintf("not enough GPU memory for the server's own context%s; set %s in the profile: %s", ctxText(ctxTokens), ctxKey, err.Message)
+			} else if !eng.StepDown(p.Options) {
+				err.Message = fmt.Sprintf("not enough GPU memory for %d tokens: %s", ctxTokens, err.Message)
 			} else if sd.Enabled {
 				err.Message = fmt.Sprintf("not enough GPU memory even at %d tokens (minimum %d): %s", ctxTokens, sd.Min, err.Message)
 			} else {

@@ -21,6 +21,8 @@ import (
 //	               (`basalt serve: error: cannot run`, exit 1, no ready line) | vram (expert cache
 //	               error, exit 1) | ram-retry (two start retries, then the resident-budget
 //	               error, exit 1) | crash-after-ready
+//	FAKE_FIT_CONTEXT largest max-context (times max-running with kv-pool full) that fits; above it
+//	               the refusal line of 41.1, exit 1
 //	FAKE_READY     both (default) | health (/health loaded, no weights line) | line (weights
 //	               line, /health stays 200 with "loaded": false)
 //	FAKE_DELAY_MS  time from `[server] ready` to the load (default 50)
@@ -40,6 +42,11 @@ func BasaltDoneLine(i int) string {
 
 // BasaltColdDoneLine is the done line of an uncached request (21.1 probe): it has a prefill rate.
 const BasaltColdDoneLine = "[server] s1 done  pp=2036/0c 0.8s 2615t/s  tg=64 213.9t/s acc=59% dl=2.1  ttft=0.4s  end=length  hit=98.3%  pcie=0.5%"
+
+// BasaltOOMLine is the line of a start whose context does not fit (41.1).
+func BasaltOOMLine(model string, ctx, need, free int) string {
+	return fmt.Sprintf("[server] error: %s did not load: --max-context %d needs %d MiB, %d MiB available; lower --max-context", model, ctx, need, free)
+}
 
 // BasaltRAMLine is the RAM guard line the fake prints after its requests (as seen by hand).
 const BasaltRAMLine = "12-05 20:54:20 basalt: warning: RAM low: 3061 MiB free < 3072 MiB guard"
@@ -202,6 +209,16 @@ func mainBasalt(argv []string, out io.Writer) int {
 		}
 		say("[server] error: --resident-budget-gib 40 too high: free RAM minus --ram-reserve-mib holds max 9.5")
 		return 1
+	}
+	if fit := envInt("FAKE_FIT_CONTEXT", 0); fit > 0 {
+		all := ctx
+		if n, ok := cfg.Models[0]["max-running"].(float64); ok && cfg.Models[0]["kv-pool"] == "full" {
+			all *= int(n)
+		}
+		if all > fit {
+			say(BasaltOOMLine(name, ctx, 1000+all/100, 1000+fit/100))
+			return 1
+		}
 	}
 	loaded.Store(true)
 	if ready != "health" {

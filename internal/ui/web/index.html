@@ -206,20 +206,14 @@
           <details id="tuner-card">
             <summary><svg class="i chev"><use href="#i-chev"/></svg>Parameter assistant <span class="sub" id="gpu-info"></span></summary>
             <div class="body">
-              <p class="hint hidden" id="tuner-basalt">The parameter assistant works with ninfer profiles only. Basalt allocates the KV cache
-                per request, so there is no largest context to search for: set Context directly; Server options hold Basalt's memory settings.</p>
-              <p class="hint hidden" id="tuner-llama">The parameter assistant works with ninfer profiles only. For llama.cpp, <code>fit on</code>
-                (the default) lets llama-server place the layers in the free GPU memory at each start; set Context directly.</p>
+              <p class="hint hidden" id="tuner-why"></p>
               <div id="tuner-body">
               <p class="hint">Starts the selected profile's model several times on a spare port to find the largest context
                 that fits in GPU memory (each try takes a few seconds), then measures decode speed. The server must be stopped.</p>
+              <p class="hint hidden" id="tuner-note"></p>
               <div class="form cols4">
                 <div class="field"><label for="t-target">Target</label>
-                  <select id="t-target">
-                    <option value="fast">fast (speculative decoding on)</option>
-                    <option value="max-context">max context (spec none)</option>
-                    <option value="">keep the profile's spec</option>
-                  </select></div>
+                  <select id="t-target"></select></div>
                 <div class="field"><label for="t-conc">Parallel requests</label><input id="t-conc" class="input mono" type="number" min="1" max="64" placeholder="profile's"></div>
                 <div class="field"><label for="t-gran">Step (tokens)</label><select id="t-gran"><option>4096</option><option selected>8192</option><option>16384</option></select></div>
                 <div class="field"><label for="t-margin">Safety margin</label><select id="t-margin"><option value="0">none</option><option value="1" selected>1 step</option><option value="2">2 steps</option></select></div>

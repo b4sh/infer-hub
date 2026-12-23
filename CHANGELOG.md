@@ -20,6 +20,10 @@
   `conversation-cache-disk-mib` for Basalt; `kv-headroom-mib`, `max-concurrency` and
   `embedding-residency` for ninfer; `ubatch-size`, `load-mode`, `kv-offload`, `cache-ram`, `n-cpu-moe`,
   `moe-cache-mib` and `n-cpu-ffn` for llama.cpp.
+- The parameter assistant works for dense models on Basalt and llama.cpp too, not only on ninfer.
+  Basalt is tried with the whole context allocated at start; llama.cpp with `fit off`, all layers
+  on the GPU and a test prompt per try (and an image with an `mmproj` on the GPU). Its saved
+  llama.cpp profiles keep `fit off`. MoE models on these engines are refused with the reason.
 
 ### Changed
 - Server options shows only options that change memory use and that the model can use (MoE or
@@ -37,6 +41,9 @@
 - Option names may be pasted as `--Name_Like_This`.
 
 ### Fixed
+- A Basalt start whose context does not fit is reported as out of GPU memory, with the MiB missing.
+- The assistant's saved ninfer profile keeps the `draft-tokens` it added to `spec` `mtp`; without
+  it the profile did not start.
 - The Monitor's Engine head (model file, speculative decoding badge), the Draft acceptance
   tile and the GPU of the VRAM and Power tiles follow what the running server was started
   with, not a later edit of its profile.

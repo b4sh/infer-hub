@@ -74,8 +74,8 @@ func TestLlamaUIAPI(t *testing.T) {
 		t.Fatal(string(r.body))
 	}
 	r = e.do(t, "POST", "/api/tuner/start", `{"profileId":"`+id+`"}`)
-	want(t, r, 400)
-	if !strings.Contains(string(r.body), "ninfer profiles only") || !strings.Contains(string(r.body), "fit") {
+	want(t, r, 409) // a dense model: only the exe is missing
+	if !strings.Contains(string(r.body), "set llama-server.exe in Settings") {
 		t.Fatal(string(r.body))
 	}
 
@@ -93,7 +93,7 @@ func TestLlamaUIPage(t *testing.T) {
 	page := string(e.do(t, "GET", "/", "").body)
 	for _, s := range []string{
 		`id="s-llama"`, `data-pick="llama"`, `id="s-llama-check"`, "llama-server.exe, for *.gguf models",
-		`id="tuner-llama"`, `id="preview-warnings"`, `id="preview-ini-label"`, `id="sd-hint"`,
+		`id="preview-warnings"`, `id="preview-ini-label"`, `id="sd-hint"`,
 		`<div class="field stepdown">`,
 	} {
 		if !strings.Contains(page, s) {
@@ -107,7 +107,6 @@ func TestLlamaUIPage(t *testing.T) {
 		"ChatLib.sidecarChoices(S.catalog.sidecars, e.key, cur)", "ChatLib.drafterSpecType(field.value, S.catalog.sidecars)",
 		"sidecars: c.sidecars || null", "ChatLib.contextKey(draftEngine())",
 		`(r.warnings || []).map((w) => el("li", { textContent: w }))`,
-		`$("tuner-llama").classList.toggle("hidden", eng !== "llamacpp")`,
 		"return !!p.options.mmproj", "choose an mmproj file in the profile's Server options",
 		`llamacpp: "Runs on llama.cpp (llama-server.exe)"`,
 	} {

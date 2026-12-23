@@ -754,6 +754,32 @@ const ChatLib = (() => {
     if (/\.gguf$/i.test(m)) return "llamacpp"
     return "ninfer"
   }
+  // tunerForm(profile) -> what the parameter assistant shows for a profile of /api/profiles (its
+  // `tune`, Stage 41): why ("" = the form, else the reason there is none), the targets and a note.
+  // Without a model file there is nothing to tell: the form, which cannot start.
+  function tunerForm(profile) {
+    const t = (profile && profile.tune) || { drafter: true }
+    if (t.why) return { why: `The parameter assistant does not work with this model: ${t.why}. Set Context directly.`, targets: [], note: "" }
+    const targets = [
+      { value: "max-context", label: "max context (speculative decoding off)" },
+      { value: "", label: "keep the profile's speculative decoding" },
+    ]
+    if (t.drafter) targets.unshift({ value: "fast", label: "fast (speculative decoding on)" })
+    return { why: "", targets, note: t.note || "" }
+  }
+
+  // The assistant's line of one try.
+  function tunerProbeText(p, fmt) {
+    const c = fmt(p.context).padStart(9)
+    const secs = `${(p.ms / 1000).toFixed(1)} s`
+    if (p.ok) return `${c} tokens  fits  (${p.freeMiB == null ? "?" : fmt(p.freeMiB)} MiB free, ${secs})`
+    const why = p.atRequest ? " (it starts, but the first prompt runs out of memory)" : p.shortMiB ? ` (${fmt(p.shortMiB)} MiB short)` : ""
+    return `${c} tokens  too big${why} (${secs})`
+  }
+
+  // Speculative decoding is off in a tuner result: ninfer and llama.cpp "none", Basalt "0" / "1".
+  const tunerSpecOff = (spec) => ["none", "0", "1"].includes(String(spec))
+
   // samplingChanged(text, model) -> does a sampling field holding text differ from the model's
   // value (undefined = the model has none)? Only such a field is stored; empty = the model's.
   function samplingChanged(text, model) {
@@ -1334,7 +1360,7 @@ const ChatLib = (() => {
     return `${(r.models || []).length} model file(s), nothing new.`
   }
 
-  return { MAX_TEXT_BYTES, contextKey, sidecarChoices, drafterSpecType, specLabel, engineOf, commonKeys, sectionEntries, fieldGroups, kindNote, samplingChanged, samplingSummary, rangeText, familyLabel, engineLabel, newProfileOptions, fieldKeys, defaultVisionResidency, visionResidencyFix, defaultSpec, defaultDraftTokens, splitOptions, typedOption, typedNumber, keepStored, mergeRows, fieldLocked, firstOf, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, fenceFor, langFor, attachText, formatText, imageType, checkImage, scaleSize, encodeType, buildContent, imageIds, visionResidency, visionMismatch, kib, parseMarkdown, parseInline, sortProfiles, fmtCount, compactTokens, fmtCost, approxCost, parsePrice, pricingFrom, usageCost, LIVE_STALE_MS, liveDecode, decodeTile, MEM_LOW_FRAC, memTile, runGpu, fmtEnergy, energyLine, powerTile, hostTiles, MIN_PREFILL_TOKENS, prefillStats, prefillTile, REQUEST_PARTS, timeLine, trendLine, rateLine, proxyOff, invalidSettings, startWithWindowsHint, startupField, engineVersion, moeLabel, monitorGroups, rescanMessage, pythonMethod, pythonRequirementsTitle }
+  return { MAX_TEXT_BYTES, contextKey, sidecarChoices, drafterSpecType, specLabel, engineOf, commonKeys, sectionEntries, fieldGroups, kindNote, samplingChanged, samplingSummary, rangeText, familyLabel, engineLabel, newProfileOptions, fieldKeys, defaultVisionResidency, visionResidencyFix, defaultSpec, defaultDraftTokens, tunerForm, tunerProbeText, tunerSpecOff, splitOptions, typedOption, typedNumber, keepStored, mergeRows, fieldLocked, firstOf, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, fenceFor, langFor, attachText, formatText, imageType, checkImage, scaleSize, encodeType, buildContent, imageIds, visionResidency, visionMismatch, kib, parseMarkdown, parseInline, sortProfiles, fmtCount, compactTokens, fmtCost, approxCost, parsePrice, pricingFrom, usageCost, LIVE_STALE_MS, liveDecode, decodeTile, MEM_LOW_FRAC, memTile, runGpu, fmtEnergy, energyLine, powerTile, hostTiles, MIN_PREFILL_TOKENS, prefillStats, prefillTile, REQUEST_PARTS, timeLine, trendLine, rateLine, proxyOff, invalidSettings, startWithWindowsHint, startupField, engineVersion, moeLabel, monitorGroups, rescanMessage, pythonMethod, pythonRequirementsTitle }
 })()
 
 if (typeof module !== "undefined") module.exports = ChatLib

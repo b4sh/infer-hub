@@ -196,6 +196,12 @@ func UnsetContext(opts map[string]any, modelPath string) int {
 	if !FitOff(opts) {
 		return 0
 	}
+	return CtxTrain(modelPath)
+}
+
+// CtxTrain is the model's trained context (`<arch>.context_length` in the GGUF header; 0 when it
+// has none).
+func CtxTrain(modelPath string) int {
 	h, err := CachedHeader(modelPath)
 	if err != nil || h.Arch == "" {
 		return 0

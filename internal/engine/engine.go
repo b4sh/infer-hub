@@ -73,8 +73,14 @@ type Engine interface {
 	// BareOptions is NormalizeOptions without Basalt's section prefixes: the names the engine
 	// reads.
 	BareOptions(opts map[string]any) map[string]any
+	// TuneInfo is whether the parameter assistant works with a profile, and what it offers;
+	// TunePlan is how it runs one (Stage 41). ExtendsContext: the options stretch the context past
+	// the training context, which is then no upper bound.
+	TuneInfo(p *config.Profile, modelsDir string) TuneInfo
+	TunePlan(p *config.Profile, modelsDir string, r TuneRequest) TunePlan
+	ExtendsContext(opts map[string]any) bool
 	// StepDown: the runner's context step-down may run for these options (llama.cpp: only with
-	// fit off, §3.8).
+	// fit off, §3.8; Basalt: never).
 	StepDown(opts map[string]any) bool
 	// LogsToolCalls: the "done" line counts tool calls (ninfer); otherwise the proxy counts
 	// them from the responses (Basalt logs `end=stop` for a tool-call answer, §3.4).

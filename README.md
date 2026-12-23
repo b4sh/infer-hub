@@ -135,8 +135,14 @@ model's folder; with both, the projector runs on the CPU so the drafter fits. Ke
 size set when a drafter is used: without one, fit gives all free GPU memory to the context and
 the drafter no longer fits. Sidecar files and
 split parts (`-00002-of-…`) are not listed as models. Any other `llama-server` option can be
-added as a custom option (`true` = `--name`, `false` = `--no-name`). The tuner is for ninfer
-profiles only.
+added as a custom option (`true` = `--name`, `false` = `--no-name`).
+
+**Parameter assistant (the tuner).** It works for every ninfer model and for dense models on Basalt
+and llama.cpp; with a mixture-of-experts model there the experts take the VRAM the context leaves,
+so there is no largest context to find. On llama.cpp each try also sends a prompt, because a start
+alone does not prove the fit, and the saved profile runs with `fit off` and all layers on the GPU.
+With several parallel requests llama.cpp splits the context among them; the result shows the
+context per request.
 
 **Engine options.** In a profile's Advanced view, Server options lists what changes the use of
 VRAM, RAM or SSD, limited to what the model can use: options for mixture-of-experts models are not

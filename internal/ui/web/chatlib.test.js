@@ -1484,3 +1484,25 @@ test("mergeRows: rows the options do not hold are given back", () => {
   assert.deepEqual(r.options, { kv: "int8", a: 1 })
   assert.deepEqual(r.left, [{ k: "kv", v: "fp8" }, { k: "", v: "x" }])
 })
+
+test("tunerForm: by engine, kind and drafter (Stage 41)", () => {
+  const values = (p) => L.tunerForm(p).targets.map((t) => t.value)
+  assert.deepEqual(values({ engine: "ninfer", tune: { drafter: true } }), ["fast", "max-context", ""])
+  assert.deepEqual(values({ engine: "basalt", moe: false, tune: { drafter: true } }), ["fast", "max-context", ""])
+  assert.deepEqual(values({ engine: "llamacpp", moe: false, tune: {} }), ["max-context", ""])
+  assert.deepEqual(values({ engine: "basalt" }), ["fast", "max-context", ""]) // no model file: the form, which cannot start
+  assert.deepEqual(values(undefined), ["fast", "max-context", ""])
+  const moe = L.tunerForm({ engine: "basalt", moe: true, tune: { why: "the experts take the VRAM" } })
+  assert.deepEqual(moe.targets, [])
+  assert.match(moe.why, /does not work with this model: the experts take the VRAM\. Set Context directly/)
+  assert.equal(L.tunerForm({ tune: { note: "n" } }).note, "n")
+})
+
+test("tunerProbeText and tunerSpecOff", () => {
+  const f = String
+  assert.equal(L.tunerProbeText({ context: 16384, ok: true, freeMiB: 900, ms: 6500 }, f), "    16384 tokens  fits  (900 MiB free, 6.5 s)")
+  assert.equal(L.tunerProbeText({ context: 16384, ok: true, ms: 100 }, f), "    16384 tokens  fits  (? MiB free, 0.1 s)")
+  assert.equal(L.tunerProbeText({ context: 131072, shortMiB: 592, ms: 5200 }, f), "   131072 tokens  too big (592 MiB short) (5.2 s)")
+  assert.match(L.tunerProbeText({ context: 1, atRequest: true, ms: 1 }, f), /first prompt runs out of memory/)
+  assert.deepEqual(["none", "0", 0, "1", "", "8", "dspark"].map(L.tunerSpecOff), [true, true, true, true, false, false, false])
+})

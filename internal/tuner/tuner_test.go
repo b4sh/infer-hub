@@ -250,36 +250,6 @@ func TestTargetGranularityConcurrency(t *testing.T) {
 	}
 }
 
-func TestEffectiveSpec(t *testing.T) {
-	const qwen = "swift-1.5-qwen3.8-27b-gsq-rco-iq3s.ninfer"
-	cases := []struct {
-		o     Options
-		cur   any
-		want  string
-		model string
-	}{
-		{Options{}, "dspark", "dspark", ""},
-		{Options{}, nil, "", ""},
-		{Options{Target: TargetFast}, nil, DefaultSpec, ""},
-		{Options{Target: TargetFast}, "none", DefaultSpec, ""},
-		{Options{Target: TargetFast}, "mtp", "mtp", ""},
-		{Options{Target: TargetFast}, nil, "mtp", qwen}, // Qwen3.5-core has no DSpark drafter
-		{Options{Target: TargetFast}, "none", "mtp", qwen},
-		{Options{Target: TargetFast}, nil, "dspark", "Inkling-2-Mini.ninfer"},
-		{Options{Target: TargetMaxContext}, "dspark", "none", ""},
-		{Options{Target: TargetMaxContext, Spec: "mtp"}, "dspark", "mtp", ""},
-	}
-	for _, c := range cases {
-		opts := map[string]any{}
-		if c.cur != nil {
-			opts["spec"] = c.cur
-		}
-		if got := c.o.EffectiveSpec(c.model, opts); got != c.want {
-			t.Errorf("%+v with %v: %q, want %q", c.o, c.cur, got, c.want)
-		}
-	}
-}
-
 func TestDoesNotFit(t *testing.T) {
 	e := setup(t, "FAKE_FIT_CONTEXT=1000")
 	_, err := Run(context.Background(), e.cfg, base(), Options{Bench: noBench()})
@@ -450,16 +420,16 @@ func TestInvalidOptions(t *testing.T) {
 func TestProfileFromResult(t *testing.T) {
 	fin := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
 	free, dec := 600.4, 157.3
-	r := &Result{Spec: "none", RecommendedContext: 139264, MaxContext: 147456, MarginSteps: 1, Granularity: 8192,
+	r := &Result{Spec: "none", Save: map[string]any{"spec": "none", "gone": nil}, RecommendedContext: 139264, MaxContext: 147456, MarginSteps: 1, Granularity: 8192,
 		FreeAfterStartMiB: &free, DecodeTokS: &dec, Probes: make([]Probe, 3), FinishedAt: &fin,
 		GPU: &GPUInfo{Name: "RTX", TotalMiB: 16303, UsedBeforeMiB: 700}}
 	b := base()
-	b.Notes = "n"
+	b.Notes, b.Options["gone"] = "n", 1
 	p := ProfileFromResult(b, r, "tuned", "Tuned")
 	if p.ID != "tuned" || p.Name != "Tuned" || p.Source != config.SourceTuner || p.Notes != "n" || p.Model != "x.ninfer" {
 		t.Fatalf("profile %+v", p)
 	}
-	if p.Options["max-context"] != 139264 || p.Options["spec"] != "none" || p.Options["model-id"] != "x" {
+	if p.Options["max-context"] != 139264 || p.Options["spec"] != "none" || p.Options["model-id"] != "x" || p.Options["gone"] != nil {
 		t.Fatalf("options %v", p.Options)
 	}
 	if b.Options["spec"] != "dspark" || b.Options["max-context"] != 8192 {
@@ -506,24 +476,6 @@ func TestKeepsVisionOptions(t *testing.T) {
 }
 
 // Tuner probes keep ngram-table, written as an absolute path (§3.3, Stage 20.3).
-// Stage 20.4: Flash-Next (Qwen4) has an MTP drafter, no DSpark one.
-func TestDefaultSpecForFlashNext(t *testing.T) {
-	dir := t.TempDir()
-	q := memtest.Write(t, dir, "Model-X.ninfer", memtest.Qwen4Model(248320, 3, 8, false))
-	if s := DefaultSpecFor(q); s != "mtp" {
-		t.Fatalf("%q", s)
-	}
-	if s := DefaultSpecFor(filepath.Join(dir, "Inkling-2-Mini.ninfer")); s != DefaultSpec {
-		t.Fatalf("%q", s)
-	}
-	if n := DraftTokensFor(q); n != 1 {
-		t.Fatalf("draft tokens %d", n)
-	}
-	if n := DraftTokensFor(filepath.Join(dir, "qwen3.8-27b.ninfer")); n != DefaultMTPDraftTokens {
-		t.Fatalf("draft tokens %d", n)
-	}
-}
-
 func TestKeepsNgramTable(t *testing.T) {
 	e := setup(t, "FAKE_FIT_CONTEXT=16384")
 	memtest.Write(t, e.cfg.ModelsDir, "Qwen4.ninfer", memtest.Qwen4Model(248320, 3, 8, false))

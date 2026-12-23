@@ -8,7 +8,6 @@ import (
 	"infer-hub/internal/config"
 	"infer-hub/internal/engine"
 	"infer-hub/internal/gpu"
-	"infer-hub/internal/memopts"
 	"infer-hub/internal/tuner"
 )
 
@@ -106,24 +105,25 @@ func (a *App) StartTuner(req TunerRequest) (*TunerState, *Error) {
 	if e != nil {
 		return nil, e
 	}
-	if eng := engine.ForProfile(&pv.Profile); eng != engine.Ninfer {
-		why := "basalt allocates KV per request, there is no context to search"
-		if eng == engine.Llama {
-			why = "llama.cpp's fit places the layers in the free GPU memory at each start"
-		}
-		return nil, errf(400, KindInvalid, "the parameter assistant works with ninfer profiles only (%s)", why)
-	}
-	pv.Options = engine.Ninfer.NormalizeOptions(pv.Options)
+	eng := engine.ForProfile(&pv.Profile)
+	pv.Options = eng.NormalizeOptions(pv.Options)
 	st := a.Settings()
 	if !pv.ModelExists {
 		return nil, errf(409, KindNoModel, "model file not found: %s", pv.ModelPath(st.ModelsDir))
+	}
+	if why := eng.TuneInfo(&pv.Profile, st.ModelsDir).Why; why != "" {
+		return nil, errf(400, KindInvalid, "the parameter assistant does not work with this model: %s", why)
 	}
 	opts, err := req.Options.Normalize()
 	if err != nil {
 		return nil, errf(400, KindInvalid, "%v", err)
 	}
-	if opts.MaxContext == 0 && memopts.ExtendsContext(pv.Options) {
-		return nil, errf(400, KindInvalid, "the profile scales RoPE (rope-yarn / rope-scaling-factor): set a maximum context cap, the training context is not an upper bound")
+	if opts.MaxContext == 0 && eng.ExtendsContext(pv.Options) {
+		return nil, errf(400, KindInvalid, "the profile scales RoPE (rope-* / yarn-* options): set a maximum context cap, the training context is not an upper bound")
+	}
+	cmd, prepare, e := a.engineCommand(eng, st)
+	if e != nil {
+		return nil, e
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	now := time.Now()
@@ -139,7 +139,7 @@ func (a *App) StartTuner(req TunerRequest) (*TunerState, *Error) {
 	a.tuner = run
 	a.mu.Unlock()
 
-	cfg := tuner.Config{ServeExe: st.NinferServe, ModelsDir: st.ModelsDir, TempBase: a.store.TunerTempBase(),
+	cfg := tuner.Config{ServeExe: cmd.Exe, Python: cmd.Python, Prepare: prepare, ModelsDir: st.ModelsDir, TempBase: a.store.TunerTempBase(),
 		Env: a.opt.ServeEnv, Timeout: time.Duration(st.StartupTimeoutSec) * time.Second, Version: a.opt.Version,
 		KillGrace: a.opt.KillGrace, GPUs: a.gpus, OnEvent: func(e tuner.Event) { a.onTunerEvent(run, e) }}
 	go func() {

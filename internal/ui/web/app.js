@@ -1415,8 +1415,7 @@ function newModelsBanner() {
   // from the profiles just loaded: S.status is refreshed less often and would lag a save or rescan
   const ids = S.profiles.filter((p) => p.new).map((p) => p.id)
   if (!ids.length) return clearBanner("new-models")
-  // the parameter assistant is for ninfer profiles only (Basalt: KV per request, §3.4; llama.cpp: fit, §3.8)
-  const tunable = ids.filter((id) => engineOfItem(S.profiles.find((p) => p.id === id)) === "ninfer")
+  const tunable = ids.filter((id) => !ChatLib.tunerForm(S.profiles.find((p) => p.id === id)).why)
   banner("info", `New model(s) found; default profiles created: ${ids.join(", ")}.${tunable.length ? " Their context is a safe default; the parameter assistant finds what fits." : ""}`, {
     key: "new-models",
     sticky: true,
@@ -1686,15 +1685,21 @@ let tunerWasRunning = false
 function renderTunerControls() {
   const running = tunerRunning()
   const selected = S.profiles.find((p) => p.id === S.selectedId)
-  // not for Basalt profiles (KV is allocated per request, no max context to find, §3.4) nor
-  // llama.cpp (fit places the layers itself, §3.8)
-  const eng = selected ? engineOfItem(selected) : "ninfer"
-  const basalt = eng !== "ninfer" // the assistant is for ninfer profiles only
-  $("tuner-basalt").classList.toggle("hidden", eng !== "basalt")
-  $("tuner-llama").classList.toggle("hidden", eng !== "llamacpp")
-  $("tuner-body").classList.toggle("hidden", basalt)
-  $("btn-open-tuner").classList.toggle("hidden", basalt)
-  $("btn-tune").disabled = $("btn-open-tuner").disabled = basalt || running || serverBusy() || !setupReady() || !selected || !selected.modelExists
+  const form = ChatLib.tunerForm(selected) // Basalt and llama.cpp: dense models only (Stage 41)
+  const no = !!form.why
+  $("tuner-why").textContent = form.why
+  $("tuner-why").classList.toggle("hidden", !no)
+  $("tuner-note").textContent = form.note
+  $("tuner-note").classList.toggle("hidden", !form.note)
+  $("tuner-body").classList.toggle("hidden", no)
+  $("btn-open-tuner").classList.toggle("hidden", no)
+  const target = $("t-target")
+  if (!no && [...target.options].map((o) => o.value).join() !== form.targets.map((t) => t.value).join()) {
+    const was = target.value
+    target.replaceChildren(...form.targets.map((t) => el("option", { value: t.value, textContent: t.label })))
+    if (form.targets.some((t) => t.value === was) && was) target.value = was
+  }
+  $("btn-tune").disabled = $("btn-open-tuner").disabled = no || running || serverBusy() || !setupReady() || !selected || !selected.modelExists
   $("btn-open-tuner").title = serverBusy() ? "Stop the server first" : ""
   $("btn-tune").title = serverBusy() ? "Stop the server first" : selected && !selected.modelExists ? "Model file not found" : ""
   $("btn-tune-cancel").classList.toggle("hidden", !running)
@@ -1711,13 +1716,7 @@ function openTuner(id) {
   $("tuner-card").scrollIntoView({ behavior: "smooth", block: "start" })
 }
 
-const secs = (ms) => `${(ms / 1000).toFixed(1)} s`
-function probeText(p) {
-  const c = fmt(p.context).padStart(9)
-  return p.ok
-    ? `${c} tokens  fits  (${p.freeMiB == null ? "?" : fmt(p.freeMiB)} MiB free, ${secs(p.ms)})`
-    : `${c} tokens  too big${p.shortMiB ? ` (${fmt(p.shortMiB)} MiB short)` : ""} (${secs(p.ms)})`
-}
+const probeText = (p) => ChatLib.tunerProbeText(p, fmt)
 
 function progressLine(text, cls) {
   const li = el("li", { class: cls || "", textContent: text })
@@ -1752,7 +1751,7 @@ function onTunerEvent(e) {
       return
     }
     case "tuner-found":
-      progressLine(`Largest context that starts: ${fmt(d.maxContext)}; recommended: ${fmt(d.context)}`)
+      progressLine(`Largest context that fits: ${fmt(d.maxContext)}; recommended: ${fmt(d.context)}`)
       return
     case "tuner-bench-start":
       progressLine(`Measuring speed at ${fmt(d.context)} tokens (${d.n} requests)…`, "run")
@@ -1791,6 +1790,7 @@ async function loadTuner() {
   const items = [
     ["Largest context", fmt(r.maxContext)],
     ["Recommended", fmt(r.recommendedContext)],
+    ...(r.slots > 1 ? [["Per request", fmt(Math.floor(r.recommendedContext / r.slots))]] : []),
     ["Free VRAM at recommended", r.freeAfterStartMiB == null ? "–" : `${fmt(Math.round(r.freeAfterStartMiB))} MiB`],
     ["Decode speed", r.decodeTokS == null ? "–" : `${r.decodeTokS} tok/s`],
     ["Speculative decoding", r.spec || "server default"],
@@ -1800,7 +1800,7 @@ async function loadTuner() {
   $("tuner-stats").replaceChildren(...items.map(([k, v]) => tile(k, v)))
   const base = S.profiles.find((p) => p.id === t.profileId)
   if (!$("t-save-name").value)
-    $("t-save-name").value = `${base ? base.name : t.profileId} ${r.spec === "none" ? "max context" : "fast"} ${Math.round(r.recommendedContext / 1024)}K`
+    $("t-save-name").value = `${base ? base.name : t.profileId} ${ChatLib.tunerSpecOff(r.spec) ? "max context" : "fast"} ${Math.round(r.recommendedContext / 1024)}K`
   $("btn-tune-save").disabled = !!t.saved
   $("btn-tune-save").textContent = t.saved ? `Saved as ${t.saved}` : "Save as profile"
   $("tuner-result").classList.remove("hidden")

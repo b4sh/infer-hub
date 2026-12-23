@@ -792,6 +792,8 @@ type ProfileView struct {
 	New         bool   `json:"new,omitempty"` // default profile created for a model found in this session
 	// MoE of the profile's current model file (Stage 39.6; absent = unknown or no file).
 	MoE *bool `json:"moe,omitempty"`
+	// Tune is what the parameter assistant offers for the profile (Stage 41; absent = no file).
+	Tune *engine.TuneInfo `json:"tune,omitempty"`
 	// Warnings are the option checks that did not stop a save (§3.6); only in its response.
 	Warnings []string `json:"warnings,omitempty"`
 }
@@ -802,6 +804,8 @@ func profileView(p config.Profile, dir string) ProfileView {
 	v := ProfileView{Profile: p, Engine: eng.Name(), ModelExists: dir != "" && p.ModelExists(dir)}
 	if v.ModelExists {
 		v.MoE = eng.MoE(p.ModelPath(dir))
+		t := eng.TuneInfo(&p, dir)
+		v.Tune = &t
 	}
 	return v
 }
@@ -1075,33 +1079,44 @@ func (a *App) prepareStart(id string) (*pendingStart, *Error) {
 	if err := eng.Validate(&p); err != nil {
 		return nil, validationError(err)
 	}
-	cmd := eng.Command(st)
-	if cmd.Exe == "" {
-		return nil, errf(409, KindSetup, "set %s in Settings", eng.ExeName())
+	cmd, prepare, e := a.engineCommand(eng, st)
+	if e != nil {
+		return nil, e
 	}
 	if !pv.ModelExists {
 		return nil, errf(409, KindNoModel, "model file not found: %s", p.ModelPath(st.ModelsDir))
 	}
 	req := supervisor.Request{Profile: p, ModelsDir: st.ModelsDir, IniPath: a.store.LaunchPathExt(id, eng.LaunchExt()),
 		Port: st.ServerPort, Timeout: time.Duration(st.StartupTimeoutSec) * time.Second, Version: a.opt.Version,
-		Exe: cmd.Exe, Python: cmd.Python, Engine: eng.Name(), MoE: eng.MoE(p.ModelPath(st.ModelsDir))}
-	if eng == engine.Basalt {
-		py, err := a.store.ResolveBasaltPython(st)
-		if err != nil {
-			return nil, errf(500, "", "Basalt's Python requirements: %v", err)
-		}
-		req.Python = py.Path
-		if py.Source == config.PySourceRunner && !py.Ready {
-			req.Prepare = func(ctx context.Context, log func(string)) (string, error) {
-				err := a.pyMaker.Make(ctx, pyenv.RequestFor(py), log)
-				if err == nil {
-					a.refreshBasaltPy()
-				}
-				return py.Path, err
+		Exe: cmd.Exe, Python: cmd.Python, Prepare: prepare, Engine: eng.Name(), MoE: eng.MoE(p.ModelPath(st.ModelsDir))}
+	return &pendingStart{req: req, eng: eng, st: st}, nil
+}
+
+// engineCommand is the engine's exe and Python from the settings, and for Basalt what makes the
+// runner's Python environment first (supervisor.Request.Prepare; nil = nothing to make).
+func (a *App) engineCommand(eng engine.Engine, st config.Settings) (cmd engine.Cmd, prepare func(context.Context, func(string)) (string, error), e *Error) {
+	cmd = eng.Command(st)
+	if cmd.Exe == "" {
+		return cmd, nil, errf(409, KindSetup, "set %s in Settings", eng.ExeName())
+	}
+	if eng != engine.Basalt {
+		return cmd, nil, nil
+	}
+	py, err := a.store.ResolveBasaltPython(st)
+	if err != nil {
+		return cmd, nil, errf(500, "", "Basalt's Python requirements: %v", err)
+	}
+	cmd.Python = py.Path
+	if py.Source == config.PySourceRunner && !py.Ready {
+		prepare = func(ctx context.Context, log func(string)) (string, error) {
+			err := a.pyMaker.Make(ctx, pyenv.RequestFor(py), log)
+			if err == nil {
+				a.refreshBasaltPy()
 			}
+			return py.Path, err
 		}
 	}
-	return &pendingStart{req: req, eng: eng, st: st}, nil
+	return cmd, prepare, nil
 }
 
 // launchLocked applies a checked start (proxy, last profile) and starts the supervisor; the

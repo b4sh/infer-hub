@@ -12,7 +12,7 @@ import (
 
 // Stage 21.9: the API fields the page needs for Basalt: engine (and family) on models,
 // profiles and the catalog; a .basalt profile without basaltExe cannot start; the parameter
-// assistant refuses Basalt profiles.
+// assistant needs basalt.exe too.
 func TestBasaltUIAPI(t *testing.T) {
 	e := newEnv(t, true)
 	models := e.app.Settings().ModelsDir
@@ -98,8 +98,8 @@ func TestBasaltUIAPI(t *testing.T) {
 		t.Fatal(string(r.body))
 	}
 	r = e.do(t, "POST", "/api/tuner/start", `{"profileId":"`+id+`"}`)
-	want(t, r, 400)
-	if !strings.Contains(string(r.body), "ninfer profiles only") {
+	want(t, r, 409) // a dense pack: only the exe is missing
+	if !strings.Contains(string(r.body), "set basalt.exe in Settings") {
 		t.Fatal(string(r.body))
 	}
 }
@@ -112,7 +112,7 @@ func TestBasaltUIPage(t *testing.T) {
 	for _, s := range []string{
 		`id="s-basalt"`, `id="s-basalt-python"`, `id="s-basalt-check"`, "basalt.exe, for *.basalt models",
 		`id="editor-engine"`, `id="ctx-hint"`, `id="mem-hint"`, `id="misc-title"`,
-		`id="tuner-basalt"`, `id="tuner-body"`, "works with ninfer profiles only",
+		`id="tuner-why"`, `id="tuner-note"`, `id="tuner-body"`,
 		`id="behavior-card"`, `id="behavior-options"`, "Model behavior", `<div class="field stepdown"><label for="f-sd-step">`,
 		"No *.ninfer, *.basalt or *.gguf files",
 	} {
@@ -131,7 +131,7 @@ func TestBasaltUIPage(t *testing.T) {
 		"engineBadge(eng)", "engineBadge(engineOfItem(m))", "ChatLib.familyLabel(",
 		`"Set basalt.exe in Settings"`, "!exeMissing(p)",
 		`"Expert cache hit"`, `"RAM warnings"`, "r.lastAcceptPct", "r.lastExpertHitPct", "r.lastWarning",
-		`ev.kind === "monitor-warn"`, `$("tuner-body").classList.toggle("hidden", basalt)`, `openTuner(tunable[0])`,
+		`ev.kind === "monitor-warn"`, `$("tuner-body").classList.toggle("hidden", no)`, `openTuner(tunable[0])`, "ChatLib.tunerForm(selected)", `["Per request"`,
 		"ChatLib.newProfileOptions(ChatLib.engineOf(m))",
 	} {
 		if !strings.Contains(js, s) {

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"infer-hub/internal/config"
+	"infer-hub/internal/engine"
 	"infer-hub/internal/failures"
 	"infer-hub/internal/gpu"
 	"infer-hub/internal/ports"
@@ -795,7 +796,7 @@ func TestTunerRunAndSave(t *testing.T) {
 
 	s := e.waitTuner(t)
 	if s.Phase != "done" || s.Error != nil || s.Result == nil || s.Result.MaxContext != 49152 ||
-		s.Result.RecommendedContext != 40960 || s.Result.Spec != tuner.DefaultSpec || len(s.Probes) != 6 || len(s.Bench) != 2 {
+		s.Result.RecommendedContext != 40960 || s.Result.Spec != engine.DefaultSpec || len(s.Probes) != 6 || len(s.Bench) != 2 {
 		t.Fatalf("%+v", s)
 	}
 	for _, typ := range []string{tuner.EvStarted, tuner.EvProbe, tuner.EvFound, tuner.EvBench, tuner.EvDone} {

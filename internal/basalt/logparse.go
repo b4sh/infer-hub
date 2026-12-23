@@ -16,6 +16,9 @@ var (
 	weightsRE = regexp.MustCompile(`^weights\s+loaded\b(?:.*?\bctx=(\d+))?`)
 	doneRE    = regexp.MustCompile(`^s(\d+|\?) done\s+(.*)$`)
 	errorRE   = regexp.MustCompile(`^error(?::\s*|\s+)(.*)$`)
+	// oomRE: a start whose KV does not fit; the text after "available" varies (`; lower
+	// --max-context`, `… or --max-running`, `… or use --kv int8`; §8 Stage 41.1).
+	oomRE     = regexp.MustCompile(`\bneeds (\d+) MiB, (\d+) MiB (?:available|free)\b`)
 	warningRE = regexp.MustCompile(`^warning(?::\s*|\s+)(.*)$`)
 	// Monitor warnings: the RAM guard and the engine start retry (§3.4). The guard comes as
 	// `12-05 20:54:20 basalt: warning: RAM low: 3061 MiB free < 3072 MiB guard` (the engine's
@@ -61,6 +64,13 @@ func Parse(line string) *logparse.Event {
 		return &logparse.Event{Kind: logparse.KindRequestDone, Message: msg, Request: parseDone(slot, m[2])}
 	}
 	if m := errorRE.FindStringSubmatch(msg); m != nil {
+		if x := oomRE.FindStringSubmatch(m[1]); x != nil {
+			need, _ := strconv.Atoi(x[1])
+			free, _ := strconv.Atoi(x[2])
+			short := max(0, need-free)
+			return &logparse.Event{Kind: logparse.KindOOM, Level: "ERROR", Message: strings.TrimSpace(m[1]),
+				OOM: &logparse.OOM{NeedMiB: &need, FreeMiB: &free, ShortMiB: &short}}
+		}
 		return &logparse.Event{Kind: logparse.KindError, Level: "ERROR", Message: strings.TrimSpace(m[1])}
 	}
 	if m := warningRE.FindStringSubmatch(msg); m != nil {

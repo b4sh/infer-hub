@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"sync"
 	"time"
@@ -46,6 +47,10 @@ type Header struct {
 	MoE *bool
 	// Sampling: the model's sampling values by option name (§3.7).
 	Sampling map[string]float64
+	// CtxTrain is the training context, gguf_kv["<arch>.context_length"] (0 = not told).
+	CtxTrain int
+	// Drafter: the pack holds a drafter (an MTP head or a DFlash / DSpark block; Stage 41).
+	Drafter bool
 }
 
 // ErrNotBasalt is returned for a file without the BASALTMF magic.
@@ -104,7 +109,46 @@ func ReadHeader(path string) (*Header, error) {
 	_ = json.Unmarshal(m.KV["general.architecture"], &h.Arch) // not a string = no architecture
 	h.MoE = MoEOf(h.Arch, m.KV)
 	h.Sampling = samplingOf(m.KV)
+	if n, ok := memopts.JSONNumber(m.KV[h.Arch+".context_length"]); ok && n > 0 && n <= math.MaxInt32 {
+		h.CtxTrain = int(n)
+	}
+	h.Drafter = drafterOf(h.Arch, m.KV, buf)
 	return h, nil
+}
+
+// drafterKeys: the meta objects convert.py writes for a drafter, by kind (seen in packs of
+// Qwen4, Muse Glimmer, Inkling 2 and Gemma 4).
+var drafterKeys = []string{"drafter", "mtp", "dflash2", "dspark", "assistant"}
+
+// drafterOf tells whether a pack holds a drafter: one of drafterKeys, or MTP layers in gguf_kv.
+func drafterOf(arch string, kv map[string]json.RawMessage, meta []byte) bool {
+	if n, ok := memopts.JSONNumber(kv[arch+".nextn_predict_layers"]); ok && n > 0 {
+		return true
+	}
+	var top map[string]json.RawMessage
+	if json.Unmarshal(meta, &top) != nil {
+		return false
+	}
+	for _, k := range drafterKeys {
+		if v, ok := top[k]; ok && string(v) != "null" && string(v) != "false" {
+			return true
+		}
+	}
+	return false
+}
+
+// CtxTrain is a .basalt model's training context (0 when unreadable or not told).
+func CtxTrain(path string) int {
+	if h, err := CachedHeader(path); err == nil {
+		return h.CtxTrain
+	}
+	return 0
+}
+
+// HasDrafter is whether a .basalt file holds a drafter (false when unreadable).
+func HasDrafter(path string) bool {
+	h, err := CachedHeader(path)
+	return err == nil && h.Drafter
 }
 
 // samplingKV: gguf_kv key -> option (GGUF_SAMPLING in Basalt's serve/engine/modelfile.py).

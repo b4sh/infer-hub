@@ -83,5 +83,8 @@ func (basaltEngine) NormalizeOptions(opts map[string]any) map[string]any {
 	return basalt.NormalizeKeys(opts)
 }
 func (basaltEngine) BareOptions(opts map[string]any) map[string]any { return basalt.BareNames(opts) }
-func (basaltEngine) StepDown(map[string]any) bool                   { return true }
-func (basaltEngine) LogsToolCalls() bool                            { return false }
+
+// StepDown: never. The KV grows with the conversation, so a smaller context is no remedy the
+// runner should pick by itself (§3.4); the error names the option to lower.
+func (basaltEngine) StepDown(map[string]any) bool { return false }
+func (basaltEngine) LogsToolCalls() bool          { return false }

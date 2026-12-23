@@ -239,6 +239,12 @@ var rules = launch.Rules{Key: key, Value: launch.CheckValue,
 // NormalizeKeys returns opts under the names the profile stores (§3.6).
 func NormalizeKeys(opts map[string]any) map[string]any { return rules.Normalize(opts) }
 
+// BareName is an option's name without its section prefix.
+func BareName(key string) string {
+	_, name := split(key)
+	return name
+}
+
 // BareNames is opts without section prefixes: what the engine gets, whatever the section.
 func BareNames(opts map[string]any) map[string]any {
 	out := make(map[string]any, len(opts))
