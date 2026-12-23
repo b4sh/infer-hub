@@ -198,8 +198,9 @@ func BareNames(opts map[string]any) map[string]any {
 }
 
 // Warnings are the option checks that do not stop a save or start (§3.6): an option outside the
-// catalog or of another family, a value outside the catalog's list or range. Options with
-// errors (Validate) are skipped.
+// catalog or of another family, a value outside the catalog's list or range, a catalog option
+// under "server", where Basalt refuses it. A catalog option moved between "engine" and the model
+// entry gets none: Basalt takes it from both (§3.4). Options with errors (Validate) are skipped.
 func Warnings(opts map[string]any, family string) []string {
 	opts, _ = rules.Check(opts)
 	keys := make([]string, 0, len(opts))
@@ -225,6 +226,9 @@ func Warnings(opts map[string]any, family string) []string {
 			}
 			out = append(out, fmt.Sprintf("unknown Basalt option %q: %s", name, where))
 			continue
+		}
+		if SectionOf(k) == ScopeServer {
+			out = append(out, fmt.Sprintf(`%s is not a server option: Basalt refuses it in "server"; use %s`, name, name))
 		}
 		if msg := memopts.CheckValue(&e, opts[k], family); msg != "" {
 			out = append(out, k+" "+msg)

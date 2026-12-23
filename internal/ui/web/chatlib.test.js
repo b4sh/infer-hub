@@ -1366,6 +1366,13 @@ test("pythonRequirementsTitle names the runner environment's file (Stage 37.6)",
 })
 
 // Stage 33.3: options come back as they were stored; an option set twice is an error.
+test("fieldLocked: an unmet requirement locks only an empty field the user is not in", () => {
+  assert.equal(L.fieldLocked(false, "", false), true)
+  assert.equal(L.fieldLocked(false, "", true), false) // cleared to type a new value
+  assert.equal(L.fieldLocked(false, "8", false), false) // a stored value stays editable
+  assert.equal(L.fieldLocked(true, "", false), false)
+})
+
 test("mergeRows and keepStored: stored values keep their type, a name set twice is an error", () => {
   const stored = { "ple-io": "direct", port_text: "8", vision: true, n: 5 }
   const rows = [{ k: "--ple-io", v: "direct" }, { k: "port_text", v: "8" }, { k: "n", v: "6" }, { k: " ", v: "x" }, { k: "engine.x", v: "true" }]

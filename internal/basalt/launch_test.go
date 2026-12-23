@@ -236,6 +236,17 @@ func TestSections(t *testing.T) {
 	if b := BareNames(map[string]any{"engine.spec": 0, "kv": "int8"}); !reflect.DeepEqual(b, map[string]any{"spec": 0, "kv": "int8"}) {
 		t.Fatal(b)
 	}
+	// a catalog option in "server" is refused by Basalt; "engine" and the entry both take it
+	for k, want := range map[string]string{
+		"server.max-running":    `max-running is not a server option: Basalt refuses it in "server"; use max-running`,
+		"server.max-context":    `max-context is not a server option: Basalt refuses it in "server"; use max-context`,
+		"engine.max-running":    "",
+		"entry.ram-reserve-mib": "",
+	} {
+		if w := strings.Join(Warnings(map[string]any{k: 2}, "qwen4exp"), "\n"); w != want {
+			t.Errorf("%s: warnings %q, want %q", k, w, want)
+		}
+	}
 	// a catalog option of another family still goes where the catalog says
 	p.Options = map[string]any{"drafter": "mtp"}
 	if w := Warnings(p.Options, "inkling2"); len(w) != 1 || w[0] != "drafter is only for qwen4exp models" || SectionOf("drafter") != ScopeEntry {

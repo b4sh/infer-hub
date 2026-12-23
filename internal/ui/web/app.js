@@ -1034,7 +1034,7 @@ function renderBasicControls() {
   }
   for (const e of serverEntries()) {
     const f = e.requires && $(`mem-${e.key}`)
-    if (f) f.disabled = !requirementMet(e) && f.value === "" // e.g. host experts only (§3.1); a stored value stays editable
+    if (f) f.disabled = ChatLib.fieldLocked(requirementMet(e), f.value, document.activeElement === f) // e.g. host experts only (§3.1)
   }
   $("free-count").textContent = S.free.length ? `${S.free.length} option${S.free.length > 1 ? "s" : ""}` : ""
 }
@@ -1112,6 +1112,7 @@ function renderMem(o) {
     const extra = (e.excludes && e.excludes.length ? ` (not with ${e.excludes.join(", ")})` : "") + (e.requires ? ` (only with ${e.requires.key} = ${e.requires.values.join(" or ")})` : "")
     const desc = el("span", { class: "desc", textContent: e.help + extra, title: e.help })
     field.classList.add("input")
+    if (e.requires) field.addEventListener("blur", renderBasicControls) // left empty: lock it now
     const rm = el("button", { class: "btn ghost icon", title: `Clear (use ${engName || "server"} default)`, onclick: () => { field.value = ""; changed() } }, icon("x"))
     return el("div", { class: "opt mem" + (cur == null ? " unset" : "") }, name, field, desc, rm)
   })
