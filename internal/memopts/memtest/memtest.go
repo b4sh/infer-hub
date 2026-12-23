@@ -47,3 +47,15 @@ func Write(t testing.TB, dir, name, manifest string) string {
 	}
 	return p
 }
+
+// WithGenerationConfig builds a .ninfer text model whose manifest lists cfg as its
+// generation_config.json, stored after another resource; shift moves the listed offset (a broken
+// file).
+func WithGenerationConfig(cfg string, shift int) []byte {
+	other := `{"tokenizer":"data"}` // what File puts at offset 0
+	man := fmt.Sprintf(`{"components":{"text":{"config":{"model_type":"qwen3_5_text","intermediate_size":8}}},"objects":[`+
+		`{"id":"weight/000000","offset":0,"shape":[1]},`+
+		`{"id":"resource/text/generation_config.json","encoding":"raw_bytes_v1","offset":%d,"bytes":%d,"kind":"resource"}]}`,
+		len(other)+shift, len(cfg))
+	return append(File(man, 64), cfg...)
+}

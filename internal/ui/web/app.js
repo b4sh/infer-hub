@@ -88,13 +88,14 @@ const S = {
   selectedId: null,
   draft: null, // profile being edited
   free: [], // [{k, v}] rows of non-common, non-catalog options
-  catalog: { model: null, engine: "ninfer", family: "", entries: [] }, // options of the draft's model and its engine (§3.4)
+  catalog: { model: null, engine: "ninfer", family: "", entries: [], sampling: {} }, // options of the draft's model and its engine (§3.4)
   dirty: false,
   logLines: [],
   metrics: { requests: [], vram: [], mem: [] }, // history of the current run (/api/metrics + SSE)
   usage: { profiles: {}, run: null }, // token counters (/api/usage + SSE "usage")
   stored: {}, // the draft's options as last rendered: unchanged fields keep these values
   optionError: "", // an option set twice in the editor
+  rowsLeft: [], // Custom options rows the draft's options do not hold (mergeRows)
   priceError: "", // invalid price field text in the editor
   settingsOpen: false,
   live: ChatLib.liveDecode(), // streamed requests for the Decode speed tile (SSE "decode-live")
@@ -836,6 +837,8 @@ function confirmDiscard() {
 function selectProfile(id, { force = false } = {}) {
   if (!force && id !== S.selectedId && !confirmDiscard()) return
   const p = S.profiles.find((x) => x.id === id)
+  if (id !== S.selectedId) $("sampling-card").open = false // collapsed when a profile opens (§5.1)
+  S.catalog.model = null // read it again: the model file may have been replaced
   S.selectedId = p ? p.id : null
   S.draft = p ? structuredClone(p) : null
   setDirty(false)
@@ -858,11 +861,60 @@ function renderModelSelect(current) {
   $("f-model").value = current || ""
 }
 
-// Fetches the memory / context catalog for a model file (cached for the last model).
-async function loadCatalog(model) {
-  if (S.catalog.model === model) return
+// The catalog and the model's sampling values for a model file.
+async function fetchCatalog(model) {
   const c = await api("GET", `/api/options/catalog?model=${encodeURIComponent(model || "")}`)
-  S.catalog = { model, engine: c.engine || ChatLib.engineOf(model), family: c.family, entries: c.entries || [], sidecars: c.sidecars || null }
+  return { model, engine: c.engine || ChatLib.engineOf(model), family: c.family, entries: c.entries || [], sidecars: c.sidecars || null, sampling: c.sampling || {} }
+}
+
+// Loads the catalog of a model file; the last one is kept until a profile opens or the models are
+// read again (refreshCatalog), as the file may be replaced under the same name.
+async function loadCatalog(model) {
+  if (S.catalog.model !== model) S.catalog = await fetchCatalog(model)
+}
+
+// Draws the form again from what is typed in it, for another model or a new catalog (next): what
+// the options cannot hold (a row set twice, an invalid price) is put back.
+async function redrawDraft(next = null) {
+  const d = S.draft
+  readForm() // against the catalog the fields were filled with
+  if (next) {
+    // a value the profile stores stays, though it was the old file's (readForm left it out)
+    for (const e of samplingEntries()) {
+      const f = $(`samp-${e.key}`)
+      const v = S.stored[e.key]
+      if (f && v != null && f.value.trim() === String(v)) d.options[e.key] = v
+    }
+    S.catalog = next
+  }
+  const left = S.rowsLeft
+  const prices = S.priceError ? priceFields() : null
+  await renderEditor()
+  if (S.draft !== d) return
+  if (left.length) {
+    S.free.push(...left)
+    renderFree()
+  }
+  if (prices) ["f-price-in", "f-price-cached", "f-price-out"].forEach((id, i) => { $(id).value = prices[i] })
+}
+
+// Reads the draft's catalog again after a model scan: the file may have been replaced under the same
+// name. When it changed, fields the user did not change get the new values; unsaved changes stay.
+async function refreshCatalog() {
+  const model = S.catalog.model
+  if (!S.draft || !model) return
+  let c
+  try {
+    c = await fetchCatalog(model)
+  } catch (e) {
+    return banner("error", `Options catalog: ${e.message}`, { key: "catalog" })
+  }
+  if (!S.draft || S.catalog.model !== model || JSON.stringify(c) === JSON.stringify(S.catalog)) return
+  if (S.dirty) return redrawDraft(c)
+  S.catalog = c
+  const p = S.profiles.find((x) => x.id === S.selectedId)
+  if (p) S.draft = structuredClone(p) // as stored: the preview's readForm drops values equal to the old file's
+  return renderEditor()
 }
 
 // Engine of the draft's model (from the catalog), and of a profile / model row (API field, or
@@ -940,6 +992,7 @@ async function renderEditor() {
   res.value = o["vision-residency"] ?? ""
   renderEngineFields()
   renderMem(o)
+  renderSampling(o)
   S.free = ChatLib.splitOptions(o, ChatLib.fieldKeys(S.catalog.entries.map((e) => e.key), draftEngine())).free
   // ninfer's image switch shows true / false only: another value is a row
   if (!isBasalt() && !isLlama() && o.vision != null && typeof o.vision !== "boolean") S.free.unshift({ k: "vision", v: String(o.vision) })
@@ -975,6 +1028,9 @@ async function renderEditor() {
 
 // Catalog entries shown in Server options, in SERVER_KEYS order (those the model's family has).
 const serverEntries = () => ChatLib.serverKeys(draftEngine()).map((k) => S.catalog.entries.find((e) => e.key === k)).filter(Boolean)
+
+// Catalog entries of the Sampling section (§3.7), in ChatLib's order.
+const samplingEntries = () => ChatLib.samplingKeys(draftEngine()).map((k) => S.catalog.entries.find((e) => e.key === k)).filter(Boolean)
 
 // The drafter "On" and the Image input switch pick per model family (ChatLib, SPEC §5.5, §3.1).
 const defaultSpec = () => ChatLib.defaultSpec(S.catalog.family)
@@ -1036,6 +1092,7 @@ function renderBasicControls() {
     const f = e.requires && $(`mem-${e.key}`)
     if (f) f.disabled = ChatLib.fieldLocked(requirementMet(e), f.value, document.activeElement === f) // e.g. host experts only (§3.1)
   }
+  renderSamplingState()
   $("free-count").textContent = S.free.length ? `${S.free.length} option${S.free.length > 1 ? "s" : ""}` : ""
 }
 
@@ -1100,8 +1157,7 @@ function renderMem(o) {
         changed()
       })
     } else {
-      const words = [...(e.words || []), ...(e.auto ? ["auto"] : [])]
-      const range = [e.min != null && e.max != null ? `${e.min}..${e.max}` : e.min != null ? `>= ${e.min}` : "", ...words].filter(Boolean).join(" or ")
+      const range = ChatLib.rangeText(e)
       field = el("input", { id, type: "text", spellcheck: false, inputMode: e.type === "int" ? "numeric" : "decimal", placeholder: range ? `${def}, ${range}` : def })
       field.addEventListener("input", changed)
     }
@@ -1117,6 +1173,48 @@ function renderMem(o) {
     return el("div", { class: "opt mem" + (cur == null ? " unset" : "") }, name, field, desc, rm)
   })
   $("mem-options").replaceChildren(...rows)
+}
+
+// Sampling defaults (§3.7): fields filled with the model's values; only a different value is stored
+// (readForm). Clearing a field or its button brings the model's value back.
+function renderSampling(o) {
+  const model = S.catalog.sampling
+  $("sampling-hint").textContent = "Defaults for requests that do not set them: a value sent by the client wins." +
+    (Object.keys(model).length ? " Filled with the model's own values." : " The model file has no values of its own.") +
+    (draftEngine() === "ninfer" ? " They apply with and without thinking." : "")
+  const rows = samplingEntries().map((e) => {
+    const m = model[e.key]
+    const reset = () => { field.value = m == null ? "" : String(m) }
+    const range = ChatLib.rangeText(e)
+    const field = el("input", { id: `samp-${e.key}`, class: "input", type: "text", spellcheck: false, inputMode: "decimal", "aria-label": e.key, placeholder: `default (${e.default})${range ? `, ${range}` : ""}` })
+    field.value = o[e.key] == null ? (m == null ? "" : String(m)) : String(o[e.key])
+    field.addEventListener("input", changed)
+    field.addEventListener("blur", () => {
+      if (field.value.trim() !== "") return
+      reset()
+      renderSamplingState()
+    })
+    const name = el("span", { class: "name", title: e.key }, e.key, " ", el("span", { class: "badge accent hidden", textContent: "changed" }))
+    const desc = el("span", { class: "desc", textContent: e.help, title: e.help })
+    const title = m == null ? "Clear (use the engine's default)" : `Back to the model's value (${m})`
+    const rm = el("button", { class: "btn ghost icon", title, "aria-label": title, onclick: () => { reset(); changed() } }, icon("x"))
+    return el("div", { class: "opt mem", "data-key": e.key }, name, field, desc, rm)
+  })
+  $("sampling-options").replaceChildren(...rows)
+  renderSamplingState()
+}
+
+// Marks the changed sampling fields and lists them in the section's header.
+function renderSamplingState() {
+  const fields = samplingEntries().map((e) => ({ key: e.key, text: ($(`samp-${e.key}`) || {}).value, model: S.catalog.sampling[e.key] }))
+  for (const f of fields) {
+    const row = $("sampling-options").querySelector(`[data-key="${f.key}"]`)
+    if (!row) continue
+    const on = ChatLib.samplingChanged(f.text, f.model)
+    row.querySelector(".badge").classList.toggle("hidden", !on)
+    row.querySelector("button").classList.toggle("invisible", !on)
+  }
+  $("sampling-sum").textContent = ChatLib.samplingSummary(fields)
 }
 
 function renderFree() {
@@ -1149,7 +1247,7 @@ function readForm() {
     const t = raw.trim()
     if (t !== "") o[k] = ChatLib.keepStored(S.stored[k], t, conv)
   }
-  set(ChatLib.contextKey(draftEngine()), $("f-max-context").value)
+  set(ChatLib.contextKey(draftEngine()), $("f-max-context").value, ChatLib.typedNumber)
   if (!isBasalt() && !isLlama()) {
     // ninfer's basic fields; Basalt's spec / vision are Server options fields (§3.4)
     set("model-id", $("f-model-id").value, (t) => t)
@@ -1160,10 +1258,15 @@ function readForm() {
   }
   for (const e of serverEntries()) {
     const f = $(`mem-${e.key}`)
-    if (f) set(e.key, f.value, e.type === "enum" || e.type === "path" ? (t) => t : typed)
+    if (f) set(e.key, f.value, e.type === "enum" || e.type === "path" ? (t) => t : e.type === "int" || e.type === "float" ? ChatLib.typedNumber : typed)
+  }
+  for (const e of samplingEntries()) {
+    const f = $(`samp-${e.key}`)
+    if (f && ChatLib.samplingChanged(f.value, S.catalog.sampling[e.key])) set(e.key, f.value, ChatLib.typedNumber)
   }
   const merged = ChatLib.mergeRows(o, S.free, S.stored)
   S.optionError = merged.error
+  S.rowsLeft = merged.left
   d.options = merged.options
   d.contextStepDown = { enabled: $("f-sd-enabled").checked, step: Number($("f-sd-step").value), min: Number($("f-sd-min").value) }
   d.strictTools = { enabled: $("f-strict").checked, only: $("f-strict-only").value.split(",").map((s) => s.trim()).filter(Boolean) }
@@ -1274,6 +1377,7 @@ async function loadModels() {
     if (setupReady()) banner("error", `Models: ${e.message}`)
   }
   renderModels()
+  await refreshCatalog()
   if (S.draft && !S.dirty) renderEditor() // model select and n-gram table select
 }
 
@@ -1304,6 +1408,7 @@ async function rescan() {
     S.models = r.models
     S.tables = r.tables || []
     renderModels()
+    await refreshCatalog()
     if (S.draft && !S.dirty) renderEditor() // model select and n-gram table select
     // new models: the new-models banner (redrawn from the profiles) says so; a second one would repeat it
     const msg = ChatLib.rescanMessage(r)
@@ -1512,7 +1617,7 @@ function connectEvents() {
         S.models = e.data.models
         S.tables = e.data.tables || []
         renderModels()
-        loadProfiles().then(newModelsBanner)
+        loadProfiles().then(newModelsBanner).then(refreshCatalog)
       } else if (e.type === "profiles") loadProfiles().then(newModelsBanner).then(loadUsage) // pricing changes the costs
       else if (e.type === "usage") return setUsage(e.data)
       else if (e.type === "usage-error") banner("error", e.data.message, { key: "usage" })
@@ -2529,8 +2634,7 @@ async function init() {
   // (with image input on, a switch to Inkling 2 or Flash-Next moves the vision tower to a
   // residency that family takes)
   $("f-model").addEventListener("change", async () => {
-    readForm()
-    await renderEditor()
+    await redrawDraft()
     const res = $("f-vision-residency")
     const fix = $("f-vision").checked && ChatLib.visionResidencyFix(S.catalog.family, res.value)
     if (fix) {

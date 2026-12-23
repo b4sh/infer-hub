@@ -44,6 +44,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 code, pre, .mono { font-family: var(--mono); font-size: 12.5px; }
 code { background: var(--surface-2); border: 1px solid var(--border); padding: 0 5px; border-radius: 5px; }
 .hidden { display: none !important; }
+.invisible { visibility: hidden; }
 .spacer { flex: 1; }
 .muted { color: var(--muted); }
 .faint { color: var(--faint); font-size: 12px; }

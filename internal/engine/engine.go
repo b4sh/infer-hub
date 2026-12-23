@@ -28,6 +28,8 @@ type Engine interface {
 	// MoE is whether a model file holds a mixture-of-experts model (Stage 39): true, false
 	// (dense), nil when the file does not tell or cannot be read.
 	MoE(modelPath string) *bool
+	// Sampling is the model file's own sampling values by option name (§3.7); nil when it has none.
+	Sampling(modelPath string) map[string]float64
 	// Catalog is the option catalog for a family (§3.1).
 	Catalog(family string) []memopts.Entry
 

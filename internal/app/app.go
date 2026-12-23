@@ -950,6 +950,8 @@ type OptionsCatalog struct {
 	Engine  string          `json:"engine"`
 	Family  string          `json:"family"`
 	Entries []memopts.Entry `json:"entries"`
+	// Sampling: the model file's own sampling values by option name (§3.7), for the editor.
+	Sampling map[string]float64 `json:"sampling,omitempty"`
 	// Sidecars: llama.cpp's vision projectors and drafters in the model's folder (§3.8), for the
 	// mmproj and model-draft pickers; nil for other engines.
 	Sidecars *llamacpp.SidecarSet `json:"sidecars,omitempty"`
@@ -968,6 +970,10 @@ func (a *App) Catalog(model string) OptionsCatalog {
 	if eng == engine.Llama && model != "" {
 		sc := llamacpp.Sidecars(a.Settings().ModelsDir, model)
 		c.Sidecars = &sc
+	}
+	if model != "" {
+		p := config.Profile{Model: model}
+		c.Sampling = eng.Sampling(p.ModelPath(a.Settings().ModelsDir))
 	}
 	return c
 }

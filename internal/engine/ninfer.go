@@ -26,6 +26,8 @@ func (ninfer) Warnings(p *config.Profile, modelsDir string) []string {
 	return launch.Warnings(p.Options, modelsDir, p.ModelPath(modelsDir))
 }
 
+func (ninfer) Sampling(modelPath string) map[string]float64 { return memopts.Sampling(modelPath) }
+
 func (ninfer) LaunchExt() string { return ".ini" }
 
 func (ninfer) Build(in launch.Input) (*launch.Launch, error) { return launch.Build(in) }

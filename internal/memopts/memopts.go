@@ -38,7 +38,9 @@ type Entry struct {
 	Values []string `json:"values,omitempty"` // enum values (for the requested family)
 	Min    *float64 `json:"min,omitempty"`
 	Max    *float64 `json:"max,omitempty"`
-	Family string   `json:"family"` // FamilyAll or one family
+	// ExclMin: Min itself is not allowed (Basalt's top-p, Stage 34).
+	ExclMin bool   `json:"exclMin,omitempty"`
+	Family  string `json:"family"` // FamilyAll or one family
 	// Families: more families the entry applies to besides Family (Stage 20).
 	Families []string `json:"families,omitempty"`
 	// Lossy: the output changes. LosslessValues are enum values that do not change it.
@@ -148,6 +150,21 @@ var catalog = []Entry{
 	{Key: "draft-tokens", Type: TypeInt, Min: f(1), Max: f(15), Family: FamilyAll,
 		Requires: &Requirement{Key: "spec", Values: []string{"mtp", "dflash", "dflash2", "dspark", "dspine"}},
 		Help:     "Drafted tokens verified per round"},
+	// Stage 34: sampling defaults (§3.7), a section of their own in the editor.
+	{Key: "temperature", Type: TypeFloat, Min: f(0), Family: FamilyAll, Default: "ninfer's",
+		Help: "Randomness; 0 = always the most likely token"},
+	{Key: "top-p", Type: TypeFloat, Min: f(0), Max: f(1), Family: FamilyAll, Default: "ninfer's",
+		Help: "Keep the most likely tokens up to this total probability; 1 = off"},
+	{Key: "top-k", Type: TypeInt, Min: f(0), Max: f(64), Family: FamilyAll, Default: "ninfer's",
+		Help: "Keep this many most likely tokens"},
+	{Key: "min-p", Type: TypeFloat, Min: f(0), Max: f(1), Family: FamilyAll, Default: "ninfer's",
+		Help: "Drop tokens below this share of the best token's probability; 0 = off"},
+	{Key: "presence-penalty", Type: TypeFloat, Family: FamilyAll, Default: "ninfer's",
+		Help: "Penalty for tokens already used; 0 = off"},
+	{Key: "frequency-penalty", Type: TypeFloat, Family: FamilyAll, Default: "ninfer's",
+		Help: "Penalty growing with each use of a token; 0 = off"},
+	{Key: "seed", Type: TypeInt, Family: FamilyAll, Default: "random",
+		Help: "Same seed and request = same reply"},
 }
 
 // VisionResidencies are the vision-residency values a family accepts (nil = not restricted
@@ -369,8 +386,12 @@ func checkValue(e *Entry, v any, family string) string {
 		if e.Type == TypeInt && n != math.Trunc(n) {
 			return "must be an integer"
 		}
-		if (e.Min != nil && n < *e.Min) || (e.Max != nil && n > *e.Max) {
+		if (e.Min != nil && (n < *e.Min || e.ExclMin && n == *e.Min)) || (e.Max != nil && n > *e.Max) {
 			switch {
+			case e.ExclMin && e.Max == nil:
+				return "must be > " + fmtNum(*e.Min)
+			case e.ExclMin:
+				return "must be > " + fmtNum(*e.Min) + " and <= " + fmtNum(*e.Max)
 			case e.Max == nil:
 				return "must be >= " + fmtNum(*e.Min)
 			case e.Min == nil:

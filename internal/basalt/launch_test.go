@@ -330,6 +330,9 @@ func TestCatalogFull(t *testing.T) {
 		"resident-budget-gib": ScopeEngine, "vram-reserve-mib": ScopeEngine,
 		"kv": ScopeEntry, "max-running": ScopeEntry, "spec": ScopeEntry, "drafter": ScopeEntry, "vision": ScopeEntry,
 		"reasoning-effort": ScopeEntry,
+		"temperature":      ScopeEntry, "top-p": ScopeEntry, "top-k": ScopeEntry, "min-p": ScopeEntry,
+		"presence-penalty": ScopeEntry, "frequency-penalty": ScopeEntry, "repetition-penalty": ScopeEntry,
+		"penalty-last-n": ScopeEntry, "seed": ScopeEntry,
 	}
 	if len(q) != len(wantScope) {
 		t.Fatalf("qwen4exp catalog has %d entries, want %d", len(q), len(wantScope))

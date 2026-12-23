@@ -744,7 +744,6 @@ const ChatLib = (() => {
   const LLAMA_KEYS = [
     "n-gpu-layers", "fit", "fit-target", "flash-attn", "cache-type-k", "cache-type-v", "parallel",
     "mmproj", "mmproj-offload", "model-draft", "spec-type", "n-gpu-layers-draft", "jinja", "reasoning-budget",
-    "temp", "top-p", "top-k", "min-p", "presence-penalty", "frequency-penalty", "repeat-penalty", "repeat-last-n", "seed",
   ]
 
   // Engine of a model file: the extension decides (§3.4, §3.8); anything else is ninfer.
@@ -755,6 +754,32 @@ const ChatLib = (() => {
     return "ninfer"
   }
   const commonKeys = (engine) => (engine === "basalt" ? BASALT_COMMON : engine === "llamacpp" ? LLAMA_COMMON : COMMON)
+  // Sampling defaults (§3.7), a section of their own, by each engine's option names.
+  const SAMPLING_KEYS = {
+    ninfer: ["temperature", "top-p", "top-k", "min-p", "presence-penalty", "frequency-penalty", "seed"],
+    basalt: ["temperature", "top-p", "top-k", "min-p", "presence-penalty", "frequency-penalty", "repetition-penalty", "penalty-last-n", "seed"],
+    llamacpp: ["temp", "top-p", "top-k", "min-p", "presence-penalty", "frequency-penalty", "repeat-penalty", "repeat-last-n", "seed"],
+  }
+  const samplingKeys = (engine) => SAMPLING_KEYS[engine] || SAMPLING_KEYS.ninfer
+
+  // samplingChanged(text, model) -> does a sampling field holding text differ from the model's
+  // value (undefined = the model has none)? Only such a field is stored; empty = the model's.
+  function samplingChanged(text, model) {
+    const t = String(text ?? "").trim()
+    return t !== "" && (model == null || typedNumber(t) !== model)
+  }
+
+  // samplingSummary([{ key, text, model }]) -> the changed values for the section's header.
+  const samplingSummary = (fields) => fields.filter((f) => samplingChanged(f.text, f.model)).map((f) => `${f.key} ${String(f.text).trim()}`).join(", ")
+
+  // rangeText(entry) -> the values a catalog number takes, for a placeholder: "0..1", "> 0".
+  function rangeText(e) {
+    const words = [...(e.words || []), ...(e.auto ? ["auto"] : [])]
+    const min = e.min == null ? "" : `${e.exclMin ? ">" : ">="} ${e.min}`
+    const num = e.min != null && e.max != null ? (e.exclMin ? `${min}, <= ${e.max}` : `${e.min}..${e.max}`) : min
+    return [num, ...words].filter(Boolean).join(" or ")
+  }
+
   const serverKeys = (engine) => (engine === "basalt" ? BASALT_KEYS : engine === "llamacpp" ? LLAMA_KEYS : SERVER_KEYS)
   // The option holding the context size.
   const contextKey = (engine) => (engine === "llamacpp" ? "ctx-size" : "max-context")
@@ -781,11 +806,11 @@ const ChatLib = (() => {
   }
 
   // fieldKeys(catalogKeys, engine) -> the options the editor shows as fields for a model whose
-  // catalog has catalogKeys: the engine's common keys plus its server keys the catalog has (in
-  // that order).
+  // catalog has catalogKeys: the engine's common keys plus its server and sampling keys the
+  // catalog has (in that order).
   function fieldKeys(catalogKeys, engine = "ninfer") {
     const have = new Set(catalogKeys || [])
-    return [...commonKeys(engine), ...serverKeys(engine).filter((k) => have.has(k))]
+    return [...commonKeys(engine), ...[...serverKeys(engine), ...samplingKeys(engine)].filter((k) => have.has(k))]
   }
 
   // Family labels: ninfer's families (§3.1); Basalt's family is the pack's architecture id,
@@ -835,6 +860,14 @@ const ChatLib = (() => {
     return t
   }
 
+  // typedNumber(raw) -> typedOption for a number field: also takes .5, 5. and 1e-3 (a Custom
+  // options row keeps those as text: its type is not known).
+  function typedNumber(raw) {
+    const t = String(raw).trim()
+    if (/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(t) && Number.isFinite(Number(t))) return Number(t)
+    return typedOption(t)
+  }
+
   // keepStored(stored, raw, conv) -> the value of a field or row holding the text raw: the stored
   // value while the text still shows it (a string "8" stays a string, true stays a boolean in a
   // list field), else conv(text) (SPEC §3.6: an option comes back unchanged).
@@ -843,20 +876,27 @@ const ChatLib = (() => {
     return stored != null && String(stored).trim() === t ? stored : conv(t)
   }
 
-  // mergeRows(options, rows, stored) -> { options, error }: the Custom options rows on top of the
+  // mergeRows(options, rows, stored) -> { options, error, left }: the Custom options rows on top of the
   // fields' options. A row without a name is skipped; a name that a field or another row already
   // has is an error (one of the two would be lost). Other spellings of one name (`KV_DTYPE`) are
-  // found by the server.
+  // found by the server. left: the rows with content that are not in options, to show again when the
+  // form is redrawn from the options.
   function mergeRows(options, rows, stored) {
     const out = { ...options }
+    const left = []
     let error = ""
     for (const { k, v } of rows) {
       const name = k.trim().replace(/^--/, "")
-      if (!name) continue
-      if (Object.hasOwn(out, name)) error = error || `option "${name}" is set twice`
-      else out[name] = keepStored((stored || {})[name], v)
+      if (!name) {
+        if (v.trim()) left.push({ k, v })
+        continue
+      }
+      if (Object.hasOwn(out, name)) {
+        error = error || `option "${name}" is set twice`
+        left.push({ k, v })
+      } else out[name] = keepStored((stored || {})[name], v)
     }
-    return { options: out, error }
+    return { options: out, error, left }
   }
 
   // fieldLocked(met, value, focused) -> is a field whose catalog requirement is not met disabled?
@@ -1307,7 +1347,7 @@ const ChatLib = (() => {
     return `${(r.models || []).length} model file(s), nothing new.`
   }
 
-  return { MAX_TEXT_BYTES, COMMON, SERVER_KEYS, BASALT_COMMON, BASALT_KEYS, LLAMA_COMMON, LLAMA_KEYS, contextKey, sidecarChoices, drafterSpecType, specLabel, engineOf, commonKeys, serverKeys, familyLabel, engineLabel, newProfileOptions, fieldKeys, defaultVisionResidency, visionResidencyFix, defaultSpec, defaultDraftTokens, splitOptions, typedOption, keepStored, mergeRows, fieldLocked, firstOf, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, fenceFor, langFor, attachText, formatText, imageType, checkImage, scaleSize, encodeType, buildContent, imageIds, visionResidency, visionMismatch, kib, parseMarkdown, parseInline, sortProfiles, fmtCount, compactTokens, fmtCost, approxCost, parsePrice, pricingFrom, usageCost, LIVE_STALE_MS, liveDecode, decodeTile, MEM_LOW_FRAC, memTile, runGpu, fmtEnergy, energyLine, powerTile, hostTiles, MIN_PREFILL_TOKENS, prefillStats, prefillTile, REQUEST_PARTS, timeLine, trendLine, rateLine, proxyOff, invalidSettings, startWithWindowsHint, startupField, engineVersion, moeLabel, monitorGroups, rescanMessage, pythonMethod, pythonRequirementsTitle }
+  return { MAX_TEXT_BYTES, COMMON, SERVER_KEYS, BASALT_COMMON, BASALT_KEYS, LLAMA_COMMON, LLAMA_KEYS, contextKey, sidecarChoices, drafterSpecType, specLabel, engineOf, commonKeys, serverKeys, samplingKeys, samplingChanged, samplingSummary, rangeText, familyLabel, engineLabel, newProfileOptions, fieldKeys, defaultVisionResidency, visionResidencyFix, defaultSpec, defaultDraftTokens, splitOptions, typedOption, typedNumber, keepStored, mergeRows, fieldLocked, firstOf, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, fenceFor, langFor, attachText, formatText, imageType, checkImage, scaleSize, encodeType, buildContent, imageIds, visionResidency, visionMismatch, kib, parseMarkdown, parseInline, sortProfiles, fmtCount, compactTokens, fmtCost, approxCost, parsePrice, pricingFrom, usageCost, LIVE_STALE_MS, liveDecode, decodeTile, MEM_LOW_FRAC, memTile, runGpu, fmtEnergy, energyLine, powerTile, hostTiles, MIN_PREFILL_TOKENS, prefillStats, prefillTile, REQUEST_PARTS, timeLine, trendLine, rateLine, proxyOff, invalidSettings, startWithWindowsHint, startupField, engineVersion, moeLabel, monitorGroups, rescanMessage, pythonMethod, pythonRequirementsTitle }
 })()
 
 if (typeof module !== "undefined") module.exports = ChatLib

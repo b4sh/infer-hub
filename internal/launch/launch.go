@@ -62,7 +62,7 @@ type Input struct {
 type Launch struct {
 	Ini       string
 	ModelPath string
-	Options   map[string]any // effective options after overrides (without model and the structured-output default)
+	Options   map[string]any // effective options after overrides (without model, the model's sampling values and the structured-output default)
 	Args      []string       // the argv after the exe, for engines that take options there (llama.cpp)
 }
 
@@ -294,6 +294,18 @@ func Build(in Input) (*Launch, error) {
 			s = TablePath(in.ModelsDir, s) // absolute, like model (§3.3)
 		}
 		fmt.Fprintf(&b, "%s = %s\n", k, s)
+	}
+	// ninfer does not read the model's sampling values (§3.7, §8 Stage 34.1): write those the
+	// profile does not change, so it runs with what the editor shows.
+	model := memopts.Sampling(modelPath)
+	for _, k := range memopts.SamplingKeys {
+		if _, set := opts[k]; set {
+			continue
+		}
+		if v, ok := model[k]; ok {
+			s, _ := formatValue(v)
+			fmt.Fprintf(&b, "%s = %s\n", k, s)
+		}
 	}
 	if _, set := opts["structured-output"]; !set {
 		b.WriteString("structured-output = true\n") // the runner's default (§3.6)

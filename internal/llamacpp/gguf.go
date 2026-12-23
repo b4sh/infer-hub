@@ -12,6 +12,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"infer-hub/internal/memopts"
 )
 
 // GGUF metadata value types (ggml/include/gguf.h).
@@ -355,6 +357,40 @@ func MoE(path string) *bool {
 		return h.MoE()
 	}
 	return nil
+}
+
+// samplingKV: general.sampling.* key -> option. llama-server applies them itself (§3.7).
+var samplingKV = map[string]string{"temp": "temp", "top_p": "top-p", "top_k": "top-k", "min_p": "min-p",
+	"penalty_repeat": "repeat-penalty", "penalty_last_n": "repeat-last-n"}
+
+// Sampling is the model's sampling values of a GGUF file (nil when it has none or cannot be read).
+func Sampling(path string) map[string]float64 {
+	h, err := CachedHeader(path)
+	if err != nil {
+		return nil
+	}
+	var out map[string]float64
+	for from, key := range samplingKV {
+		var v float64
+		switch x := h.KV["general.sampling."+from].(type) {
+		case float64:
+			if math.IsNaN(x) || math.IsInf(x, 0) {
+				continue
+			}
+			v = memopts.Float32Value(x)
+		case int64:
+			v = float64(x)
+		case uint64:
+			v = float64(x)
+		default:
+			continue
+		}
+		if out == nil {
+			out = map[string]float64{}
+		}
+		out[key] = v
+	}
+	return out
 }
 
 // Family is the architecture of a GGUF file ("" when unreadable).

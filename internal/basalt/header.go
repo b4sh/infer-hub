@@ -12,6 +12,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"infer-hub/internal/memopts"
 )
 
 // Header layout (Basalt tools/model_file.py): 64 KiB, little endian.
@@ -42,6 +44,8 @@ type Header struct {
 	// MoE: true for a mixture-of-experts model, false for a dense one, nil when the meta does
 	// not tell (§3.4, Stage 39).
 	MoE *bool
+	// Sampling: the model's sampling values by option name (§3.7).
+	Sampling map[string]float64
 }
 
 // ErrNotBasalt is returned for a file without the BASALTMF magic.
@@ -99,7 +103,37 @@ func ReadHeader(path string) (*Header, error) {
 	h.Name = m.Name
 	_ = json.Unmarshal(m.KV["general.architecture"], &h.Arch) // not a string = no architecture
 	h.MoE = MoEOf(h.Arch, m.KV)
+	h.Sampling = samplingOf(m.KV)
 	return h, nil
+}
+
+// samplingKV: gguf_kv key -> option (GGUF_SAMPLING in Basalt's serve/engine/modelfile.py).
+var samplingKV = map[string]string{"temp": "temperature", "top_p": "top-p", "top_k": "top-k", "min_p": "min-p",
+	"penalty_repeat": "repetition-penalty", "penalty_last_n": "penalty-last-n"}
+
+// samplingOf is the model's sampling values as Basalt takes them: a top_k of 0 is no value (§3.7).
+func samplingOf(kv map[string]json.RawMessage) map[string]float64 {
+	var out map[string]float64
+	for from, key := range samplingKV {
+		v, ok := memopts.JSONNumber(kv["general.sampling."+from])
+		if !ok || (key == "top-k" && v == 0) {
+			continue
+		}
+		if out == nil {
+			out = map[string]float64{}
+		}
+		out[key] = memopts.Float32Value(v)
+	}
+	return out
+}
+
+// Sampling is the model's sampling values of a .basalt file (nil when it has none or cannot be
+// read).
+func Sampling(path string) map[string]float64 {
+	if h, err := CachedHeader(path); err == nil {
+		return h.Sampling
+	}
+	return nil
 }
 
 // MoEOf tells from a pack's gguf_kv whether the model is MoE (Stage 39): `<arch>.expert_count`

@@ -30,6 +30,8 @@ type Manifest struct {
 	// TableBound: the file binds its n-gram table (`bindings` has `ngram/table`), i.e. a table
 	// file, or a model published with its table (Stage 20, §3.3).
 	TableBound bool
+	// Sampling: the values of the model's generation_config.json by option name (§3.7).
+	Sampling map[string]float64
 }
 
 // ManifestComponent is one component (text, vision, dspark, ngram, ...) of a model file.
@@ -157,6 +159,7 @@ func ReadManifest(path string) (*Manifest, error) {
 			Config json.RawMessage `json:"config"`
 		} `json:"components"`
 		Bindings map[string]json.RawMessage `json:"bindings"`
+		Objects  json.RawMessage            `json:"objects"`
 	}
 	if err := json.NewDecoder(bytes.NewReader(buf)).Decode(&raw); err != nil { // ignores the padding
 		return nil, fmt.Errorf("%s: manifest: %w", path, err)
@@ -175,6 +178,9 @@ func ReadManifest(path string) (*Manifest, error) {
 			}
 		}
 		m.Components[k] = mc
+	}
+	if st, err := f.Stat(); err == nil {
+		m.Sampling = readSampling(f, raw.Objects, headerSize+int64(n), st.Size())
 	}
 	return m, nil
 }

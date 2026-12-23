@@ -13,12 +13,18 @@
 - Profiles take any option of their engine. Basalt options the runner does not know (such as
   `ple-io`) are passed on; the prefixes `engine.`, `server.` and `entry.` pick the section of
   Basalt's launch file. ninfer's `structured-output` can be turned off.
+- Sampling section in the profile editor (all engines): default temperature, top-p, top-k, min-p,
+  penalties and seed for requests that do not set them. The fields show the values from the model
+  file; the profile stores only what you change.
 
 ### Changed
 - A value or option the runner does not expect no longer stops a save or a start of a Basalt or
   ninfer profile: the editor shows a warning, and when the engine refuses it, the start failure
   shows the engine's text. Only options the runner sets itself (`model`, `host`, `port`, …) and
   what cannot be written to the launch file are refused.
+- ninfer profiles now start with the sampling values from the model file. ninfer itself ignores
+  them and uses its own; the difference shows mostly in replies without thinking (Ternary Bonsai 2.5: temperature
+  1 and top-p 0.95 instead of 0.7 and 0.8).
 - Option names may be pasted as `--Name_Like_This`.
 
 ### Fixed

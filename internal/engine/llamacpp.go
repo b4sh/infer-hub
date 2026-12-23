@@ -31,6 +31,8 @@ func (llamaEngine) Warnings(p *config.Profile, modelsDir string) []string {
 	return llamacpp.Warnings(p.Options, modelsDir, p.ModelPath(modelsDir))
 }
 
+func (llamaEngine) Sampling(modelPath string) map[string]float64 { return llamacpp.Sampling(modelPath) }
+
 func (llamaEngine) LaunchExt() string { return ".args" }
 
 func (llamaEngine) Build(in launch.Input) (*launch.Launch, error) { return llamacpp.Build(in) }

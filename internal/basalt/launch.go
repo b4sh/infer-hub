@@ -73,6 +73,25 @@ var catalog = []memopts.Entry{
 		Default: "off", Help: "image input; dynamic loads the vision tower when an image comes"},
 	{Key: "reasoning-effort", Type: memopts.TypeEnum, Lossy: true, Scope: ScopeEntry, Family: memopts.FamilyAll,
 		Default: "the model's", Help: "default reasoning effort; a request's own value wins, none = no thinking"},
+	// Stage 34: sampling defaults (§3.7); the ranges are Basalt's SAMPLING_KEYS (serve/config.py).
+	{Key: "temperature", Type: memopts.TypeFloat, Min: fl(0), Scope: ScopeEntry, Family: memopts.FamilyAll,
+		Default: "0", Help: "randomness; 0 = always the most likely token"},
+	{Key: "top-p", Type: memopts.TypeFloat, Min: fl(0), ExclMin: true, Max: fl(1), Scope: ScopeEntry, Family: memopts.FamilyAll,
+		Default: "off", Help: "keep the most likely tokens up to this total probability; 1 = off"},
+	{Key: "top-k", Type: memopts.TypeInt, Min: fl(-1), Scope: ScopeEntry, Family: memopts.FamilyAll,
+		Default: "off", Help: "keep this many most likely tokens; 0 or -1 = off"},
+	{Key: "min-p", Type: memopts.TypeFloat, Min: fl(0), Max: fl(1), Scope: ScopeEntry, Family: memopts.FamilyAll,
+		Default: "off", Help: "drop tokens below this share of the best token's probability; 0 = off"},
+	{Key: "presence-penalty", Type: memopts.TypeFloat, Scope: ScopeEntry, Family: memopts.FamilyAll,
+		Default: "off", Help: "penalty for tokens already used; 0 = off"},
+	{Key: "frequency-penalty", Type: memopts.TypeFloat, Scope: ScopeEntry, Family: memopts.FamilyAll,
+		Default: "off", Help: "penalty growing with each use of a token; 0 = off"},
+	{Key: "repetition-penalty", Type: memopts.TypeFloat, Min: fl(0), ExclMin: true, Scope: ScopeEntry, Family: memopts.FamilyAll,
+		Default: "off", Help: "makes tokens of the last penalty-last-n less likely; 1 = off"},
+	{Key: "penalty-last-n", Type: memopts.TypeInt, Min: fl(0), Max: fl(4096), Scope: ScopeEntry, Family: memopts.FamilyAll,
+		Default: "64", Help: "tokens repetition-penalty looks back on"},
+	{Key: "seed", Type: memopts.TypeInt, Scope: ScopeEntry, Family: memopts.FamilyAll,
+		Default: "random", Help: "same seed and request = same reply"},
 }
 
 func applies(e *memopts.Entry, family string) bool {

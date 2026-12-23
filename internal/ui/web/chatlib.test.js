@@ -1376,12 +1376,12 @@ test("fieldLocked: an unmet requirement locks only an empty field the user is no
 test("mergeRows and keepStored: stored values keep their type, a name set twice is an error", () => {
   const stored = { "ple-io": "direct", port_text: "8", vision: true, n: 5 }
   const rows = [{ k: "--ple-io", v: "direct" }, { k: "port_text", v: "8" }, { k: "n", v: "6" }, { k: " ", v: "x" }, { k: "engine.x", v: "true" }]
-  assert.deepEqual(L.mergeRows({ kv: "int8" }, rows, stored), { options: { kv: "int8", "ple-io": "direct", port_text: "8", n: 6, "engine.x": true }, error: "" })
+  assert.deepEqual(L.mergeRows({ kv: "int8" }, rows, stored), { options: { kv: "int8", "ple-io": "direct", port_text: "8", n: 6, "engine.x": true }, error: "", left: [{ k: " ", v: "x" }] })
   assert.equal(L.keepStored(true, "true", (t) => t), true) // a list field: true stored for an enum
   assert.equal(L.keepStored(true, "off", (t) => t), "off")
   assert.equal(L.keepStored(undefined, " 7 "), 7)
   const twice = L.mergeRows({ kv: "int8" }, [{ k: "kv", v: "fp8" }, { k: "a", v: "1" }, { k: "a", v: "2" }], {})
-  assert.deepEqual(twice, { options: { kv: "int8", a: 1 }, error: 'option "kv" is set twice' })
+  assert.deepEqual(twice, { options: { kv: "int8", a: 1 }, error: 'option "kv" is set twice', left: [{ k: "kv", v: "fp8" }, { k: "a", v: "2" }] })
 })
 
 test("firstOf: the first message and the count of the others", () => {
@@ -1389,4 +1389,51 @@ test("firstOf: the first message and the count of the others", () => {
   assert.equal(L.firstOf(undefined), "")
   assert.equal(L.firstOf(["a"]), "a")
   assert.equal(L.firstOf(["a", "b", "c"]), "a (+2 more)")
+})
+
+// Stage 34: the Sampling section (SPEC §3.7, §5.1).
+test("sampling keys: fields of their own per engine, not Server options", () => {
+  const engines = { ninfer: "temperature", basalt: "temperature", llamacpp: "temp" }
+  for (const [eng, temp] of Object.entries(engines)) {
+    const keys = L.samplingKeys(eng)
+    assert.equal(keys[0], temp)
+    assert.deepEqual(keys.filter((k) => L.serverKeys(eng).includes(k)), [], eng)
+    // options a profile already has (Custom options before) become fields
+    const { fields, free } = L.splitOptions({ [temp]: 0.6, "top-k": 5, foo: 1 }, L.fieldKeys(keys, eng))
+    assert.deepEqual(fields, { [temp]: 0.6, "top-k": 5 })
+    assert.deepEqual(free, [{ k: "foo", v: "1" }])
+  }
+  assert.ok(L.samplingKeys("basalt").includes("repetition-penalty") && !L.samplingKeys("ninfer").includes("repetition-penalty"))
+})
+
+test("samplingChanged: only a value other than the model's counts; empty = the model's", () => {
+  for (const [text, model, want] of [
+    ["0.95", 0.95, false], ["0.950", 0.95, false], [" 20 ", 20, false], ["", 20, false], ["  ", undefined, false], [undefined, 1, false],
+    ["0.9", 0.95, true], ["0", 1, true], ["0", undefined, true], ["0", 0, false], ["hot", 1, true],
+  ]) assert.equal(L.samplingChanged(text, model), want, `${text} / ${model}`)
+})
+
+test("samplingSummary and rangeText", () => {
+  assert.equal(L.samplingSummary([{ key: "temperature", text: "0.6", model: 1 }, { key: "top-p", text: "0.95", model: 0.95 }, { key: "seed", text: " 7", model: undefined }]), "temperature 0.6, seed 7")
+  assert.equal(L.samplingSummary([{ key: "top-k", text: "20", model: 20 }]), "")
+  assert.equal(L.rangeText({ min: 0, max: 1 }), "0..1")
+  assert.equal(L.rangeText({ min: 0, max: 1, exclMin: true }), "> 0, <= 1")
+  assert.equal(L.rangeText({ min: 0, exclMin: true }), "> 0")
+  assert.equal(L.rangeText({ min: 0, auto: true, words: ["all"] }), ">= 0 or all or auto")
+  assert.equal(L.rangeText({}), "")
+})
+
+test("typedNumber: number fields take .5 and 1e-3; words and other text stay", () => {
+  for (const [raw, want] of [[".5", 0.5], [" -.5 ", -0.5], ["5.", 5], ["1e-3", 0.001], ["1E3", 1000], ["+2", 2], ["0.95", 0.95], ["7", 7],
+    ["auto", "auto"], ["all", "all"], ["true", true], ["1e999", "1e999"], [".", "."], ["0x10", "0x10"], ["1,5", "1,5"], ["e3", "e3"]])
+    assert.equal(L.typedNumber(raw), want, raw)
+  assert.equal(L.typedOption(".5"), ".5") // a Custom options row keeps text as it is
+  assert.equal(L.samplingChanged(".95", 0.95), false)
+  assert.equal(L.samplingChanged("0x14", 20), true)
+})
+
+test("mergeRows: rows the options do not hold are given back", () => {
+  const r = L.mergeRows({ kv: "int8" }, [{ k: "kv", v: "fp8" }, { k: "", v: "x" }, { k: "", v: "" }, { k: "a", v: "1" }], {})
+  assert.deepEqual(r.options, { kv: "int8", a: 1 })
+  assert.deepEqual(r.left, [{ k: "kv", v: "fp8" }, { k: "", v: "x" }])
 })
