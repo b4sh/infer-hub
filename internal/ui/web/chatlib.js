@@ -1195,6 +1195,12 @@ const ChatLib = (() => {
     return v ? `ninfer-serve ${v}` : "ninfer-serve"
   }
 
+  // moeLabel(moe) -> the MoE / dense badge text (Stage 39): "MoE" for true, "dense" for false,
+  // "" when unknown (absent).
+  function moeLabel(moe) {
+    return moe === true ? "MoE" : moe === false ? "dense" : ""
+  }
+
   function monitorGroups(status, { profiles = [], gpus = [], now = Date.now(), power = false } = {}) {
     const st = status || {}
     const s = st.server || {}
@@ -1212,7 +1218,7 @@ const ChatLib = (() => {
       const up = since ? upTime(now - Date.parse(since)) : ""
       const label = s.state.charAt(0).toUpperCase() + s.state.slice(1)
       const parts = s.state === "ready" ? [label, up && `up ${up}`] : s.state === "starting" ? [label, r.step, up] : [label]
-      Object.assign(head, { engine, profile: name, model: r.model || prof.model || "", moe: r.moe === true ? "MoE" : r.moe === false ? "dense" : "", spec: specLabel(engine, options), status: parts.filter(Boolean).join(" · ") })
+      Object.assign(head, { engine, profile: name, model: r.model || prof.model || "", moe: moeLabel(r.moe), spec: specLabel(engine, options), status: parts.filter(Boolean).join(" · ") })
     } else if (s.state === "failed") {
       const e = s.lastError
       Object.assign(head, { status: "Failed", details: e ? [e.kind, e.message].filter(Boolean).join(": ") : "" })
@@ -1266,7 +1272,7 @@ const ChatLib = (() => {
     return `${(r.models || []).length} model file(s), nothing new.`
   }
 
-  return { MAX_TEXT_BYTES, COMMON, SERVER_KEYS, BASALT_COMMON, BASALT_KEYS, LLAMA_COMMON, LLAMA_KEYS, contextKey, sidecarChoices, drafterSpecType, specLabel, engineOf, commonKeys, serverKeys, familyLabel, engineLabel, newProfileOptions, fieldKeys, defaultVisionResidency, visionResidencyFix, defaultSpec, defaultDraftTokens, splitOptions, typedOption, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, fenceFor, langFor, attachText, formatText, imageType, checkImage, scaleSize, encodeType, buildContent, imageIds, visionResidency, visionMismatch, kib, parseMarkdown, parseInline, sortProfiles, fmtCount, compactTokens, fmtCost, approxCost, parsePrice, pricingFrom, usageCost, LIVE_STALE_MS, liveDecode, decodeTile, MEM_LOW_FRAC, memTile, runGpu, fmtEnergy, energyLine, powerTile, hostTiles, MIN_PREFILL_TOKENS, prefillStats, prefillTile, REQUEST_PARTS, timeLine, trendLine, rateLine, proxyOff, invalidSettings, startWithWindowsHint, startupField, engineVersion, monitorGroups, rescanMessage, pythonMethod, pythonRequirementsTitle }
+  return { MAX_TEXT_BYTES, COMMON, SERVER_KEYS, BASALT_COMMON, BASALT_KEYS, LLAMA_COMMON, LLAMA_KEYS, contextKey, sidecarChoices, drafterSpecType, specLabel, engineOf, commonKeys, serverKeys, familyLabel, engineLabel, newProfileOptions, fieldKeys, defaultVisionResidency, visionResidencyFix, defaultSpec, defaultDraftTokens, splitOptions, typedOption, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, fenceFor, langFor, attachText, formatText, imageType, checkImage, scaleSize, encodeType, buildContent, imageIds, visionResidency, visionMismatch, kib, parseMarkdown, parseInline, sortProfiles, fmtCount, compactTokens, fmtCost, approxCost, parsePrice, pricingFrom, usageCost, LIVE_STALE_MS, liveDecode, decodeTile, MEM_LOW_FRAC, memTile, runGpu, fmtEnergy, energyLine, powerTile, hostTiles, MIN_PREFILL_TOKENS, prefillStats, prefillTile, REQUEST_PARTS, timeLine, trendLine, rateLine, proxyOff, invalidSettings, startWithWindowsHint, startupField, engineVersion, moeLabel, monitorGroups, rescanMessage, pythonMethod, pythonRequirementsTitle }
 })()
 
 if (typeof module !== "undefined") module.exports = ChatLib

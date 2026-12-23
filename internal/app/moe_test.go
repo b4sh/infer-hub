@@ -141,3 +141,76 @@ func engineKindFor(file string) config.ModelKind {
 	}
 	return config.NinferModels{}
 }
+
+// Stage 39.6: moe on the profile views (list and one profile) from the profile's current model
+// file, for every engine; follows a saved model change; absent for a missing file.
+func TestMoEProfileViews(t *testing.T) {
+	e := newEnv(t, true)
+	m := e.models
+	write := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(basalt.WriteTestPackKV(filepath.Join(m, "bm.basalt"), "BM", map[string]any{"general.architecture": "qwen4exp", "qwen4exp.expert_count": 256}))
+	write(basalt.WriteTestPackKV(filepath.Join(m, "bd.basalt"), "BD", map[string]any{"general.architecture": "muse"}))
+	os.WriteFile(filepath.Join(m, "bu.basalt"), []byte("junk"), 0o644)
+	write(llamacpp.NewGGUF().Str("general.architecture", "qwen3moe").U32("qwen3moe.expert_count", 128).Write(filepath.Join(m, "lm.gguf")))
+	write(llamacpp.WriteTestGGUF(filepath.Join(m, "ld.gguf"), "llama", "LD"))
+	write(llamacpp.WriteTestGGUF(filepath.Join(m, "lu.gguf"), "", "LU"))
+	memtest.Write(t, m, "nm.ninfer", `{"components":{"text":{"config":{"model_type":"qwen3_5_moe_text","num_experts":256}}}}`)
+	memtest.Write(t, m, "nd.ninfer", `{"components":{"text":{"config":{"model_type":"qwen3_5_text","intermediate_size":17408}}}}`)
+	os.WriteFile(filepath.Join(m, "nu.ninfer"), []byte("junk"), 0o644)
+	want := map[string]string{"bm.basalt": "true", "bd.basalt": "false", "bu.basalt": "",
+		"lm.gguf": "true", "ld.gguf": "false", "lu.gguf": "",
+		"nm.ninfer": "true", "nd.ninfer": "false", "nu.ninfer": ""}
+	id := func(file string) string { return "p-" + strings.ReplaceAll(file, ".", "-") }
+	for file := range want {
+		p := config.DefaultProfile(id(file), file)
+		engineKindFor(file).ApplyDefaults(&p, m, nil)
+		if _, err := e.app.CreateProfile(p); err != nil {
+			t.Fatalf("%s: %v", file, err)
+		}
+	}
+	list, err := e.app.Profiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, v := range list {
+		if w, ok := want[v.Model]; ok {
+			seen++
+			if got := moeJSON(t, v); got != w {
+				t.Errorf("list %s: moe %q, want %q", v.Model, got, w)
+			}
+		}
+	}
+	if seen != len(want) {
+		t.Fatalf("list %+v", list)
+	}
+	for file, w := range want {
+		v, err := e.app.Profile(id(file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := moeJSON(t, v); got != w {
+			t.Errorf("profile %s: moe %q, want %q", file, got, w)
+		}
+	}
+	// a saved model change: dense -> MoE
+	v, _ := e.app.Profile(id("nd.ninfer"))
+	v.Profile.Model = "nm.ninfer"
+	saved, perr := e.app.PutProfile(v.ID, v.Profile)
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	if got := moeJSON(t, saved); got != "true" {
+		t.Errorf("after the model change: moe %q", got)
+	}
+	// a missing file: no moe
+	os.Remove(filepath.Join(m, "bd.basalt"))
+	if v, _ := e.app.Profile(id("bd.basalt")); v.ModelExists || moeJSON(t, v) != "" {
+		t.Errorf("missing file: %+v moe %q", v.ModelExists, moeJSON(t, v))
+	}
+}

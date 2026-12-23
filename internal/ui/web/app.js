@@ -249,6 +249,12 @@ function tile(k, v, unit, sub, { bad = false, chart = null, id, title } = {}) {
 // Engine of the run (Run.engine, else the run's profile).
 const runEngine = (r) => r.engine || engineOfItem(r.profileId && S.profiles.find((x) => x.id === r.profileId))
 
+// MoE / dense badge (Stage 39) for a ChatLib.moeLabel text; null for "" (unknown).
+function moeBadge(label) {
+  if (!label) return null
+  return el("span", { class: "badge", textContent: label, title: label === "MoE" ? "Mixture-of-experts model (from the model file)" : "Dense model (from the model file)" })
+}
+
 // Head of a Monitor tile group from ChatLib.monitorGroups: name, then the group's details.
 function groupHead({ id, title, head: h }) {
   const meta = (...parts) => {
@@ -260,7 +266,7 @@ function groupHead({ id, title, head: h }) {
   if (id === "engine") {
     if (h.engine) out.push(engineBadge(h.engine))
     if (h.profile) out.push(meta(el("b", { textContent: h.profile }), h.model ? " · " : null, h.model ? el("span", { class: "mono", textContent: h.model }) : null))
-    if (h.moe) out.push(el("span", { class: "badge", textContent: h.moe, title: h.moe === "MoE" ? "Mixture-of-experts model (from the model file)" : "Dense model (from the model file)" }))
+    if (h.moe) out.push(moeBadge(h.moe))
     if (h.spec) out.push(el("span", { class: "badge accent", textContent: h.spec, title: "Speculative decoding" }))
     if (h.details) out.push(meta(h.details, h.lastRun ? " · last run " : null, h.lastRun ? el("b", { textContent: h.lastRun }) : null))
     if (h.status) {
@@ -764,6 +770,7 @@ function profileCard(p, running) {
     : o.spec && o.spec !== "none" ? `spec ${o.spec}` : o.spec === "none" ? "spec off" : "spec default"
   const facts = [
     engineBadge(eng),
+    moeBadge(ChatLib.moeLabel(p.moe)),
     ctx ? el("span", { class: "badge", textContent: `${kTokens(Number(ctx))} ctx` }) : null,
     el("span", { class: "badge", textContent: specText }),
     p.measured && p.measured.decodeTokS ? el("span", { class: "badge ok", textContent: `${p.measured.decodeTokS} tok/s` }) : null,

@@ -5,13 +5,15 @@ import (
 	"testing"
 )
 
-// Stage 39.3: the page shows the Engine head's MoE / dense badge and picks the Expert cache hit
-// tile by the run's moe (chatlib.js; the logic is tested in chatlib.test.js).
+// Stage 39.3, 39.6: the page shows the MoE / dense badge in the Engine head and on the profile
+// cards, and picks the Expert cache hit tile by the run's moe (chatlib.js; the logic is tested
+// in chatlib.test.js).
 func TestMoEPageStrings(t *testing.T) {
 	e := newEnv(t, true)
 	js := string(e.do(t, "GET", "/app.js", "").body)
 	for _, s := range []string{
-		`if (h.moe) out.push(el("span", { class: "badge", textContent: h.moe`,
+		`if (h.moe) out.push(moeBadge(h.moe))`, "    moeBadge(ChatLib.moeLabel(p.moe)),",
+		`el("span", { class: "badge", textContent: label`,
 		"Mixture-of-experts model (from the model file)", "Dense model (from the model file)",
 	} {
 		if !strings.Contains(js, s) {
@@ -20,7 +22,7 @@ func TestMoEPageStrings(t *testing.T) {
 	}
 	lib := string(e.do(t, "GET", "/chatlib.js", "").body)
 	for _, s := range []string{
-		`r.moe === true ? "MoE" : r.moe === false ? "dense" : ""`,
+		`return moe === true ? "MoE" : moe === false ? "dense" : ""`, "moe: moeLabel(r.moe),",
 		`const hit = basalt && (r.moe === true || (r.moe == null && r.lastExpertHitPct != null))`,
 		`hit && "t-hit"`,
 	} {

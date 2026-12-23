@@ -790,6 +790,18 @@ type ProfileView struct {
 	Engine      string `json:"engine"` // from the model's extension (§3.4)
 	ModelExists bool   `json:"modelExists"`
 	New         bool   `json:"new,omitempty"` // default profile created for a model found in this session
+	// MoE of the profile's current model file (Stage 39.6; absent = unknown or no file).
+	MoE *bool `json:"moe,omitempty"`
+}
+
+// profileView is the view of p for the models dir dir.
+func profileView(p config.Profile, dir string) ProfileView {
+	eng := engine.ForProfile(&p)
+	v := ProfileView{Profile: p, Engine: eng.Name(), ModelExists: dir != "" && p.ModelExists(dir)}
+	if v.ModelExists {
+		v.MoE = eng.MoE(p.ModelPath(dir))
+	}
+	return v
 }
 
 // Profiles lists all profiles.
@@ -804,7 +816,9 @@ func (a *App) Profiles() ([]ProfileView, *Error) {
 	a.mu.Unlock()
 	out := make([]ProfileView, 0, len(ps))
 	for _, p := range ps {
-		out = append(out, ProfileView{Profile: p, Engine: engine.ForProfile(&p).Name(), ModelExists: dir != "" && p.ModelExists(dir), New: contains(news, p.ID)})
+		v := profileView(p, dir)
+		v.New = contains(news, p.ID)
+		out = append(out, v)
 	}
 	return out, nil
 }
@@ -818,7 +832,8 @@ func (a *App) Profile(id string) (*ProfileView, *Error) {
 		return nil, errf(500, "", "%v", err)
 	}
 	dir := a.Settings().ModelsDir
-	return &ProfileView{Profile: p, Engine: engine.ForProfile(&p).Name(), ModelExists: dir != "" && p.ModelExists(dir)}, nil
+	v := profileView(p, dir)
+	return &v, nil
 }
 
 func validationError(err error) *Error {
