@@ -68,6 +68,7 @@ func TestFieldsPerKind(t *testing.T) {
 		{"basalt gemma4 MoE", Basalt, "gemma4", kind(true), "Weights: resident-budget-gib | KV cache: kv max-running | Drafter: spec | " + basaltRest, "reasoning-effort"},
 		{"basalt museglimmer dense", Basalt, "museglimmer", kind(false), "KV cache: kv max-running | Drafter: spec | " + basaltRest, "reasoning-effort"},
 		{"basalt qwen35 dense", Basalt, "qwen35", kind(false), "KV cache: kv kv-resident max-running | Drafter: spec | " + basaltRest, "reasoning-effort"},
+		{"basalt qwen35moe", Basalt, "qwen35moe", kind(true), "Weights: resident-budget-gib | KV cache: kv kv-resident max-running | Drafter: spec | " + basaltRest, "reasoning-effort"},
 		{"basalt unknown", Basalt, "", nil, "Weights: resident-budget-gib | KV cache: kv max-running | Drafter: spec | " + basaltRest, "reasoning-effort"},
 		{"llama.cpp MoE", Llama, "qwen3moe", kind(true), "Weights: n-gpu-layers fit fit-target n-cpu-moe moe-cache-mib load-mode | " + llamaRest, "jinja reasoning-budget"},
 		{"llama.cpp dense", Llama, "muse-glimmer", kind(false), "Weights: n-gpu-layers fit fit-target n-cpu-ffn load-mode | " + llamaRest, "jinja reasoning-budget"},
@@ -159,6 +160,12 @@ func TestKindWarnings(t *testing.T) {
 			[]string{`"resident-budget-gib": 4`}},
 		{"bm.basalt", map[string]any{"resident-budget-gib": 4, "ple-io": "ram"}, nil, []string{`"ple-io": "ram"`}},
 		{"bu.basalt", map[string]any{"resident-budget-gib": 4}, nil, []string{`"resident-budget-gib": 4`}},
+		// an unreadable file: no family warnings either, values are still checked
+		{"bu.basalt", map[string]any{"ple-io": "ram", "kv-resident": 20480, "drafter": "dflash2"}, nil, []string{`"ple-io": "ram"`, `"kv-resident": 20480`}},
+		{"bu.basalt", map[string]any{"ple-io": "mem", "drafter": "x"}, []string{"drafter must be one of dflash2, mtp", "ple-io must be one of direct, ram"}, nil},
+		{"bu.basalt", map[string]any{"server.kv-resident": 1}, []string{`kv-resident is not a server option: Basalt refuses it in "server"; use kv-resident`}, nil},
+		{"bd.basalt", map[string]any{"kv-resident": 20480}, []string{"kv-resident is only for qwen4exp or qwen35 or qwen35moe models"}, []string{`"kv-resident": 20480`}},
+		{"nu.ninfer", map[string]any{"kv-resident": "all"}, nil, []string{"kv-resident = all"}},
 		{"ld.gguf", map[string]any{"n-cpu-moe": 4, "moe-cache-mib": 512, "n-cpu-ffn": 4}, []string{
 			"moe-cache-mib is only for MoE models; this model is dense", "n-cpu-moe is only for MoE models; this model is dense"},
 			[]string{"--n-cpu-moe\n4\n", "--moe-cache-mib\n512\n"}},

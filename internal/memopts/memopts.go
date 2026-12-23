@@ -6,8 +6,10 @@ package memopts
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -248,6 +250,24 @@ func applies(e *Entry, family string) bool {
 	return e.Family == FamilyAll || e.Family == family || (family != FamilyNone && contains(e.Families, family))
 }
 
+// wrongFamily: the entry is for other families than the model's. Not known (FamilyNone) is not wrong.
+func wrongFamily(e *Entry, family string) bool { return family != FamilyNone && !applies(e, family) }
+
+// accepted are the enum values a check takes: the family's, or every family's when it is not known.
+func (e *Entry) accepted(family string) []string {
+	out := e.values(family)
+	if family == FamilyNone {
+		for _, fam := range slices.Sorted(maps.Keys(e.familyValues)) {
+			for _, v := range e.familyValues[fam] {
+				if !contains(out, v) {
+					out = append(out, v)
+				}
+			}
+		}
+	}
+	return out
+}
+
 func (e *Entry) values(family string) []string {
 	if v, ok := e.familyValues[family]; ok {
 		return append([]string{}, v...)
@@ -334,7 +354,8 @@ func familyNames(e *Entry) string {
 	return strings.Join(names, " or ")
 }
 
-// Validate checks the catalog options in opts for a model family; other keys are ignored.
+// Validate checks the catalog options in opts for a model family; other keys are ignored. With an
+// unknown family (FamilyNone) no option is reported as another family's.
 func Validate(opts map[string]any, family string) []string {
 	var probs []string
 	keys := make([]string, 0, len(opts))
@@ -347,7 +368,7 @@ func Validate(opts map[string]any, family string) []string {
 		if !ok {
 			continue
 		}
-		if !applies(e, family) {
+		if wrongFamily(e, family) {
 			probs = append(probs, fmt.Sprintf("%s is only for %s models", k, familyNames(e)))
 			continue
 		}
@@ -360,7 +381,7 @@ func Validate(opts map[string]any, family string) []string {
 	}
 	for _, k := range keys {
 		e, ok := byKey[k]
-		if !ok || e.Requires == nil || !applies(e, family) {
+		if !ok || e.Requires == nil || wrongFamily(e, family) {
 			continue
 		}
 		v, isSet := opts[e.Requires.Key]
@@ -405,7 +426,7 @@ func checkValue(e *Entry, v any, family string) string {
 		}
 	case TypeEnum:
 		s, _ := v.(string)
-		vals := e.values(family)
+		vals := e.accepted(family)
 		if !contains(vals, s) {
 			return "must be one of " + strings.Join(vals, ", ")
 		}

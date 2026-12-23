@@ -1161,7 +1161,7 @@ function renderFields(o) {
     field.classList.add("input")
     field.setAttribute("aria-label", e.key)
     if (e.requires) field.addEventListener("blur", renderBasicControls) // left empty: lock it now
-    const rm = el("button", { class: "btn ghost icon", title: `Clear (use ${engName || "server"} default)`, onclick: () => { field.value = ""; changed() } }, icon("x"))
+    const rm = el("button", { class: "btn ghost icon", title: `Clear (use ${engName || "server"} default)`, onclick: () => { field.value = ""; clearUnmet(e.key); changed() } }, icon("x"))
     return el("div", { class: "opt mem" + (cur == null ? " unset" : "") }, name, field, desc, rm)
   }
   const groups = (entries) => ChatLib.fieldGroups(entries).flatMap((g) => [g.group ? el("div", { class: "subhead", textContent: g.group }) : null, ...g.entries.map(row)]).filter(Boolean)

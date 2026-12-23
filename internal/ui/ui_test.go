@@ -572,7 +572,7 @@ func TestPageHasMemorySection(t *testing.T) {
 		}
 	}
 	js := string(e.do(t, "GET", "/app.js", "").body)
-	for _, s := range []string{"/api/options/catalog", "function renderFields"} {
+	for _, s := range []string{"/api/options/catalog", "function renderFields", `field.value = ""; clearUnmet(e.key); changed()`} {
 		if !strings.Contains(js, s) {
 			t.Fatalf("app.js has no %q", s)
 		}

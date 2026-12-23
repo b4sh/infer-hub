@@ -895,10 +895,10 @@ func TestMemoryOptionsCatalogAndValidation(t *testing.T) {
 
 	// a save takes values outside the catalog with warnings (§3.6); free keys are not checked
 	p := config.NewProfile("mem", "m.ninfer")
-	p.Options["loop-kv"] = "last-full" // m.ninfer has no family
+	p.Options["loop-kv"] = "last-full" // the family of m.ninfer is not known: no warning
 	p.Options["kv-headroom-mib"] = json.Number("-1")
 	saved, err := e.app.CreateProfile(p)
-	if err != nil || len(saved.Warnings) != 2 {
+	if err != nil || len(saved.Warnings) != 1 {
 		t.Fatalf("%+v %v", saved, err)
 	}
 	if got, err := e.app.Profile("mem"); err != nil || len(got.Warnings) != 0 || got.Options["loop-kv"] != "last-full" {

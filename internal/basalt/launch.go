@@ -75,8 +75,9 @@ var catalog = []memopts.Entry{
 		Default: "off", Help: "image input; dynamic loads the vision tower when an image comes"},
 	{Key: "reasoning-effort", Type: memopts.TypeEnum, Lossy: true, Scope: ScopeEntry, Family: memopts.FamilyAll,
 		Default: "the model's", Help: "default reasoning effort; a request's own value wins, none = no thinking"},
-	// Stage 40: measured in 40.1 (§8). The families are those Basalt's docs name.
-	{Key: "kv-resident", Type: memopts.TypeInt, Min: fl(0), Scope: ScopeEntry, Family: "qwen4exp", Families: []string{"qwen35"},
+	// Stage 40: measured in 40.1 (§8). The families are those of Basalt's
+	// data/flags.toml (0.10.0).
+	{Key: "kv-resident", Type: memopts.TypeInt, Min: fl(0), Scope: ScopeEntry, Family: "qwen4exp", Families: []string{"qwen35", "qwen35moe"},
 		Default: "0 (off)", Help: "tokens of the KV cache kept in VRAM, the rest in pinned RAM (Qwen4: at least 20480); 0 = all in VRAM"},
 	{Key: "ple-io", Needs: memopts.NeedsMoE, Type: memopts.TypeEnum, Values: []string{"direct", "ram"}, Scope: ScopeEntry,
 		Family: "qwen4exp", Families: []string{"deepseek41", "hy4flash"},
@@ -173,6 +174,13 @@ func entry(key, family string) (memopts.Entry, bool) {
 func anyEntry(key string) (memopts.Entry, bool) {
 	for _, e := range catalog {
 		if e.Key == key {
+			if key == "drafter" {
+				for _, l := range Drafters {
+					e.Values = append(e.Values, l...)
+				}
+				slices.Sort(e.Values)
+				e.Values = slices.Compact(e.Values)
+			}
 			return e, true
 		}
 	}
@@ -256,6 +264,9 @@ func Warnings(opts map[string]any, family string) []string {
 	for _, k := range keys {
 		_, name := split(k)
 		e, ok := entry(name, family)
+		if !ok && family == "" {
+			e, ok = anyEntry(name) // the model file could not be read: no guess about its family
+		}
 		if !ok {
 			if other, known := anyEntry(name); known {
 				out = append(out, fmt.Sprintf("%s is only for %s models", k, strings.Join(append([]string{other.Family}, other.Families...), " or ")))
