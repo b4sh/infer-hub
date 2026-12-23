@@ -1169,9 +1169,12 @@ const ChatLib = (() => {
   // Power tile (Stage 38.5). status is /api/status;
   // profiles (/api/profiles) give the run's name, model and spec, gpus (/api/gpu) the GPU name.
   // Text fields without data are "". Heads:
-  //   engine:  { state, bad, engine, profile, model, spec, status, details, lastRun }; engine ..
-  //            spec only while a server runs, details = "not running" or the failure text,
+  //   engine:  { state, bad, engine, profile, model, moe, spec, status, details, lastRun }; engine
+  //            .. spec only while a server runs, moe = "MoE" / "dense" from the run's model file
+  //            ("" when unknown, Stage 39), details = "not running" or the failure text,
   //            lastRun = profile name when stopped
+  // Expert cache hit (Stage 39.3): only on an engine that reports it (Basalt): a MoE model always,
+  // a dense one never, an unknown one from the run's first value on.
   //   host:    { details }
   //   clients: { url, listening, off, run }
   // Header text: the engine and its version, only while a server runs (starting, ready, stopping).
@@ -1202,13 +1205,13 @@ const ChatLib = (() => {
     const name = prof.name || r.profileId || ""
     const busy = ["starting", "ready", "stopping"].includes(s.state)
 
-    const head = { state: s.state || "", bad: s.state === "failed", engine: "", profile: "", model: "", spec: "", status: "", details: "", lastRun: "" }
+    const head = { state: s.state || "", bad: s.state === "failed", engine: "", profile: "", model: "", moe: "", spec: "", status: "", details: "", lastRun: "" }
     if (busy) {
       const since = r.readyAt || r.startedAt
       const up = since ? upTime(now - Date.parse(since)) : ""
       const label = s.state.charAt(0).toUpperCase() + s.state.slice(1)
       const parts = s.state === "ready" ? [label, up && `up ${up}`] : s.state === "starting" ? [label, r.step, up] : [label]
-      Object.assign(head, { engine, profile: name, model: prof.model || "", spec: specLabel(engine, options), status: parts.filter(Boolean).join(" · ") })
+      Object.assign(head, { engine, profile: name, model: prof.model || "", moe: r.moe === true ? "MoE" : r.moe === false ? "dense" : "", spec: specLabel(engine, options), status: parts.filter(Boolean).join(" · ") })
     } else if (s.state === "failed") {
       const e = s.lastError
       Object.assign(head, { status: "Failed", details: e ? [e.kind, e.message].filter(Boolean).join(": ") : "" })
@@ -1217,6 +1220,7 @@ const ChatLib = (() => {
     }
 
     const basalt = engine === "basalt"
+    const hit = basalt && (r.moe === true || (r.moe == null && r.lastExpertHitPct != null))
     const gpu = gpus && gpus[0] ? String(gpus[0].name || "").replace(/^NVIDIA (GeForce )?/i, "") : ""
     const ram = st.host && st.host.totalMiB > 0 ? `${(st.host.totalMiB / 1024).toFixed(1)} GiB RAM` : ""
     return [
@@ -1224,7 +1228,7 @@ const ChatLib = (() => {
         id: "engine",
         title: "Engine",
         head,
-        tiles: ["t-tok", "t-prefill", !specOff(engine, options) && "t-acc", basalt && "t-hit", "t-ctx", basalt && "t-warn"].filter(Boolean),
+        tiles: ["t-tok", "t-prefill", !specOff(engine, options) && "t-acc", hit && "t-hit", "t-ctx", basalt && "t-warn"].filter(Boolean),
       },
       { id: "host", title: "Host", head: { details: [gpu, ram].filter(Boolean).join(" · ") }, tiles: ["t-vram", "t-mem", power && "t-power"].filter(Boolean) },
       {

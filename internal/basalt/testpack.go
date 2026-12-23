@@ -11,8 +11,12 @@ import (
 // the meta section (name, architecture id) at the end, 4 KiB aligned (real packs align to 2 MiB;
 // the reader does not care).
 func WriteTestPack(path, name, arch string) error {
-	meta, _ := json.Marshal(map[string]any{"format": "basalt", "version": 2, "name": name,
-		"gguf_kv": map[string]any{"general.architecture": arch, "general.type": "model"}})
+	return WriteTestPackKV(path, name, map[string]any{"general.architecture": arch, "general.type": "model"})
+}
+
+// WriteTestPackKV is WriteTestPack with the meta's gguf_kv given whole.
+func WriteTestPackKV(path, name string, kv map[string]any) error {
+	meta, _ := json.Marshal(map[string]any{"format": "basalt", "version": 2, "name": name, "gguf_kv": kv})
 	secs := []struct {
 		name string
 		data []byte

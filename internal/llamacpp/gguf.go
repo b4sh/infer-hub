@@ -316,6 +316,38 @@ func CachedHeader(path string) (*Header, error) {
 	return h, err
 }
 
+// MoE tells from the header whether the model is MoE (Stage 39): `<arch>.expert_count` > 0 =
+// MoE; 0 or no key with an architecture = dense; no architecture, or a count that is not a
+// whole number >= 0 = unknown (nil).
+func (h *Header) MoE() *bool {
+	if h.Arch == "" {
+		return nil
+	}
+	v, ok := h.KV[h.Arch+".expert_count"]
+	if !ok {
+		return boolPtr(false)
+	}
+	switch n := v.(type) {
+	case uint64:
+		return boolPtr(n > 0)
+	case int64:
+		if n >= 0 {
+			return boolPtr(n > 0)
+		}
+	}
+	return nil
+}
+
+func boolPtr(b bool) *bool { return &b }
+
+// MoE is whether a GGUF file holds a MoE model (nil when unreadable or unknown).
+func MoE(path string) *bool {
+	if h, err := CachedHeader(path); err == nil {
+		return h.MoE()
+	}
+	return nil
+}
+
 // Family is the architecture of a GGUF file ("" when unreadable).
 func Family(path string) string {
 	if h, err := CachedHeader(path); err == nil {

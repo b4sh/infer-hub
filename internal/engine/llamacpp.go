@@ -19,6 +19,8 @@ func (llamaEngine) ExeName() string { return config.LlamaServerExeName }
 
 func (llamaEngine) Family(modelPath string) string { return llamacpp.Family(modelPath) }
 
+func (llamaEngine) MoE(modelPath string) *bool { return llamacpp.MoE(modelPath) }
+
 func (llamaEngine) Catalog(family string) []memopts.Entry { return llamacpp.Catalog(family) }
 
 func (llamaEngine) Validate(p *config.Profile, modelsDir string) error {

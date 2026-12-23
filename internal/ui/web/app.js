@@ -260,6 +260,7 @@ function groupHead({ id, title, head: h }) {
   if (id === "engine") {
     if (h.engine) out.push(engineBadge(h.engine))
     if (h.profile) out.push(meta(el("b", { textContent: h.profile }), h.model ? " · " : null, h.model ? el("span", { class: "mono", textContent: h.model }) : null))
+    if (h.moe) out.push(el("span", { class: "badge", textContent: h.moe, title: h.moe === "MoE" ? "Mixture-of-experts model (from the model file)" : "Dense model (from the model file)" }))
     if (h.spec) out.push(el("span", { class: "badge accent", textContent: h.spec, title: "Speculative decoding" }))
     if (h.details) out.push(meta(h.details, h.lastRun ? " · last run " : null, h.lastRun ? el("b", { textContent: h.lastRun }) : null))
     if (h.status) {

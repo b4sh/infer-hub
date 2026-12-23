@@ -7,6 +7,9 @@
   GPU (with its limit and the run's mean), and the Tokens tile the profile's total energy. The profile's usage box shows its total energy. Counted per profile in
   `usage.json` (schema 2; an older Infer Hub leaves the file as it is). GPUs that report no power
   to `nvidia-smi` show neither.
+- The Monitor's Engine head shows whether the running model is `MoE` or `dense`, read from the
+  model file (all engines). The Expert cache hit tile (Basalt) is shown only for MoE models, or
+  once the engine reports a value when the file does not tell.
 
 ## 1.7.0 — 2026-12-20
 

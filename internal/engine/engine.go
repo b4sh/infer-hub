@@ -25,6 +25,9 @@ type Engine interface {
 
 	// Family is the model family of a model file (resolved path); "" when unknown.
 	Family(modelPath string) string
+	// MoE is whether a model file holds a mixture-of-experts model (Stage 39): true, false
+	// (dense), nil when the file does not tell or cannot be read.
+	MoE(modelPath string) *bool
 	// Catalog is the option catalog for a family (§3.1).
 	Catalog(family string) []memopts.Entry
 

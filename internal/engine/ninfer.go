@@ -17,6 +17,7 @@ func (ninfer) Name() string    { return "ninfer" }
 func (ninfer) ExeName() string { return "ninfer-serve.exe" }
 
 func (ninfer) Family(modelPath string) string        { return memopts.Family(modelPath) }
+func (ninfer) MoE(modelPath string) *bool            { return memopts.MoE(modelPath) }
 func (ninfer) Catalog(family string) []memopts.Entry { return memopts.For(family) }
 
 func (ninfer) Validate(p *config.Profile, modelsDir string) error {

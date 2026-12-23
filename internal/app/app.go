@@ -667,6 +667,7 @@ type ModelView struct {
 	config.Model
 	Engine   string   `json:"engine"`
 	Family   string   `json:"family"`
+	MoE      *bool    `json:"moe,omitempty"` // Stage 39: absent = unknown
 	Profiles []string `json:"profiles"`
 }
 
@@ -764,7 +765,8 @@ func (a *App) models(dir string) (*ModelsResult, error) {
 	out := &ModelsResult{Models: make([]ModelView, 0, len(ms)), Tables: make([]TableView, 0, len(ts))}
 	for _, m := range ms {
 		eng := engine.ForModel(m.File)
-		out.Models = append(out.Models, ModelView{Model: m, Engine: eng.Name(), Family: eng.Family(filepath.Join(dir, m.File)),
+		path := filepath.Join(dir, m.File)
+		out.Models = append(out.Models, ModelView{Model: m, Engine: eng.Name(), Family: eng.Family(path), MoE: eng.MoE(path),
 			Profiles: config.ProfilesForModel(ps, dir, m.File)})
 	}
 	for _, t := range ts {
@@ -1055,7 +1057,7 @@ func (a *App) prepareStart(id string) (*pendingStart, *Error) {
 	}
 	req := supervisor.Request{Profile: p, ModelsDir: st.ModelsDir, IniPath: a.store.LaunchPathExt(id, eng.LaunchExt()),
 		Port: st.ServerPort, Timeout: time.Duration(st.StartupTimeoutSec) * time.Second, Version: a.opt.Version,
-		Exe: cmd.Exe, Python: cmd.Python, Engine: eng.Name()}
+		Exe: cmd.Exe, Python: cmd.Python, Engine: eng.Name(), MoE: eng.MoE(p.ModelPath(st.ModelsDir))}
 	if eng == engine.Basalt {
 		py, err := a.store.ResolveBasaltPython(st)
 		if err != nil {

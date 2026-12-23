@@ -20,6 +20,8 @@ func (basaltEngine) ExeName() string { return config.BasaltExeName }
 
 func (basaltEngine) Family(modelPath string) string { return basalt.Family(modelPath) }
 
+func (basaltEngine) MoE(modelPath string) *bool { return basalt.MoE(modelPath) }
+
 func (basaltEngine) Catalog(family string) []memopts.Entry { return basalt.Catalog(family) }
 
 func (basaltEngine) Validate(p *config.Profile, modelsDir string) error {

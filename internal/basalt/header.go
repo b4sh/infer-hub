@@ -39,6 +39,9 @@ type Header struct {
 	Sections []Section
 	Name     string // meta "name": the model name the API reports
 	Arch     string // meta gguf_kv["general.architecture"]: the Basalt family
+	// MoE: true for a mixture-of-experts model, false for a dense one, nil when the meta does
+	// not tell (§3.4, Stage 39).
+	MoE *bool
 }
 
 // ErrNotBasalt is returned for a file without the BASALTMF magic.
@@ -87,16 +90,44 @@ func ReadHeader(path string) (*Header, error) {
 		return nil, fmt.Errorf("%s: meta: %w", path, err)
 	}
 	var m struct {
-		Name string `json:"name"`
-		KV   struct {
-			Arch string `json:"general.architecture"`
-		} `json:"gguf_kv"`
+		Name string                     `json:"name"`
+		KV   map[string]json.RawMessage `json:"gguf_kv"`
 	}
 	if err := json.Unmarshal(buf, &m); err != nil {
 		return nil, fmt.Errorf("%s: meta: %w", path, err)
 	}
-	h.Name, h.Arch = m.Name, m.KV.Arch
+	h.Name = m.Name
+	_ = json.Unmarshal(m.KV["general.architecture"], &h.Arch) // not a string = no architecture
+	h.MoE = MoEOf(h.Arch, m.KV)
 	return h, nil
+}
+
+// MoEOf tells from a pack's gguf_kv whether the model is MoE (Stage 39): `<arch>.expert_count`
+// > 0 = MoE; 0 or no key with an architecture = dense; no architecture, or a count that is not
+// a whole number >= 0 = unknown (nil).
+func MoEOf(arch string, kv map[string]json.RawMessage) *bool {
+	if arch == "" {
+		return nil
+	}
+	raw, ok := kv[arch+".expert_count"]
+	if !ok {
+		return boolPtr(false)
+	}
+	var n float64
+	if err := json.Unmarshal(raw, &n); err != nil || n < 0 || n != float64(int64(n)) {
+		return nil
+	}
+	return boolPtr(n > 0)
+}
+
+func boolPtr(b bool) *bool { return &b }
+
+// MoE is whether a .basalt file holds a MoE model (nil when unreadable or unknown).
+func MoE(path string) *bool {
+	if h, err := CachedHeader(path); err == nil {
+		return h.MoE
+	}
+	return nil
 }
 
 type cacheKey struct {

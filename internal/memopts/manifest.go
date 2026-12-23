@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"sync"
 	"time"
 )
@@ -39,7 +40,56 @@ type ManifestComponent struct {
 	VocabSize     int `json:"vocab_size"`
 	NgramSize     int `json:"ngram_size"`
 	HeadsPerNgram int `json:"heads_per_ngram"`
+	// MoE of the text component (Stage 39, rule at MoEOfConfig); nil = unknown.
+	MoE *bool `json:"-"`
 }
+
+// MoE is whether the model is MoE, from its text component (nil = unknown or no text).
+func (m *Manifest) MoE() *bool { return m.Components["text"].MoE }
+
+// expertCountKeys are the config keys that hold the number of routed experts (Hugging Face
+// names: Qwen num_experts, Mixtral num_local_experts, DeepSeek n_routed_experts).
+var expertCountKeys = []string{"num_experts", "num_local_experts", "n_routed_experts"}
+
+// MoEOfConfig tells from a text component's config whether the model is MoE (Stage 39; the
+// local qwen3_5_text files are dense: no expert key, intermediate_size set):
+//   - an expert count key > 0 = MoE, 0 = dense; not a whole number >= 0 = unknown;
+//   - else model_type or an architecture containing "moe" = MoE;
+//   - else any other key naming experts ("expert" in it) = unknown;
+//   - else intermediate_size > 0 (a dense feed-forward width) = dense;
+//   - else unknown (nil).
+func MoEOfConfig(cfg map[string]json.RawMessage) *bool {
+	for _, k := range expertCountKeys {
+		if raw, ok := cfg[k]; ok {
+			var n float64
+			if err := json.Unmarshal(raw, &n); err != nil || n < 0 || n != float64(int64(n)) {
+				return nil
+			}
+			return boolPtr(n > 0)
+		}
+	}
+	var typ string
+	var archs []string
+	_ = json.Unmarshal(cfg["model_type"], &typ)
+	_ = json.Unmarshal(cfg["architectures"], &archs)
+	for _, s := range append(archs, typ) {
+		if strings.Contains(strings.ToLower(s), "moe") {
+			return boolPtr(true)
+		}
+	}
+	for k := range cfg {
+		if strings.Contains(strings.ToLower(k), "expert") {
+			return nil
+		}
+	}
+	var ffn float64
+	if json.Unmarshal(cfg["intermediate_size"], &ffn) == nil && ffn > 0 {
+		return boolPtr(false)
+	}
+	return nil
+}
+
+func boolPtr(b bool) *bool { return &b }
 
 // TextModelType is the model_type of the text component ("" when there is none).
 func (m *Manifest) TextModelType() string { return m.Components["text"].ModelType }
@@ -89,7 +139,7 @@ func ReadManifest(path string) (*Manifest, error) {
 	}
 	var raw struct {
 		Components map[string]struct {
-			Config ManifestComponent `json:"config"`
+			Config json.RawMessage `json:"config"`
 		} `json:"components"`
 		Bindings map[string]json.RawMessage `json:"bindings"`
 	}
@@ -99,7 +149,17 @@ func ReadManifest(path string) (*Manifest, error) {
 	_, bound := raw.Bindings["ngram/table"]
 	m := &Manifest{Version: int(h[7]), Components: map[string]ManifestComponent{}, TableBound: bound}
 	for k, c := range raw.Components {
-		m.Components[k] = c.Config
+		var mc ManifestComponent
+		var cfg map[string]json.RawMessage
+		if len(c.Config) > 0 {
+			if err := json.Unmarshal(c.Config, &mc); err != nil {
+				return nil, fmt.Errorf("%s: manifest: %s config: %w", path, k, err)
+			}
+			if json.Unmarshal(c.Config, &cfg) == nil && k == "text" {
+				mc.MoE = MoEOfConfig(cfg)
+			}
+		}
+		m.Components[k] = mc
 	}
 	return m, nil
 }
@@ -165,6 +225,14 @@ func CachedManifest(path string) (*Manifest, error) {
 	m, err := ReadManifest(path)
 	manCache.Store(k, cacheVal{m, err})
 	return m, err
+}
+
+// MoE is whether a .ninfer file holds a MoE model (nil when unreadable or unknown).
+func MoE(path string) *bool {
+	if m, err := CachedManifest(path); err == nil {
+		return m.MoE()
+	}
+	return nil
 }
 
 // manifestFamily is the manifest's family, cached; ok = false when the file is missing,

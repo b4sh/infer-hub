@@ -131,6 +131,8 @@ type Request struct {
 	Python string
 	// Engine names the engine ("ninfer", "basalt") for Run.Engine (the UI's Monitor).
 	Engine string
+	// MoE is the started model file's MoE / dense (Stage 39; nil = unknown) for Run.MoE.
+	MoE *bool
 	// Prepare, when set, runs before the first attempt (state starting, Run.Step = PrepareStep)
 	// and returns the Python to use instead of Python. Its lines go to the log like server
 	// output; Stop cancels its context. Its time does not count against Timeout.
@@ -155,6 +157,7 @@ type Result struct {
 type Run struct {
 	ProfileID      string     `json:"profileId"`
 	Engine         string     `json:"engine,omitempty"`
+	MoE            *bool      `json:"moe,omitempty"` // Stage 39: of the file started; absent = unknown
 	Port           int        `json:"port"`
 	IniPath        string     `json:"iniPath"`
 	Argv           []string   `json:"argv,omitempty"`
@@ -182,6 +185,14 @@ type Run struct {
 	LastWarning      string   `json:"lastWarning,omitempty"`
 	decodeSum        float64
 	decodeN          int
+}
+
+func copyBool(b *bool) *bool {
+	if b == nil {
+		return nil
+	}
+	v := *b
+	return &v
 }
 
 type Status struct {
@@ -305,7 +316,7 @@ func (s *Supervisor) Start(req Request) (*Result, error) {
 	quit, done := make(chan struct{}), make(chan struct{})
 	s.quit, s.quitOnce, s.runDone = quit, &sync.Once{}, done
 	s.lastErr = nil
-	s.run = &Run{ProfileID: req.Profile.ID, Engine: req.Engine, Port: req.Port, IniPath: req.IniPath, StartedAt: time.Now(), StepDowns: []StepDown{}}
+	s.run = &Run{ProfileID: req.Profile.ID, Engine: req.Engine, MoE: copyBool(req.MoE), Port: req.Port, IniPath: req.IniPath, StartedAt: time.Now(), StepDowns: []StepDown{}}
 	s.mu.Unlock()
 	s.setState(Starting)
 

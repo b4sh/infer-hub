@@ -1094,7 +1094,7 @@ const groupStatus = (state, run, lastError) => ({
   host: { totalMiB: 65331, availMiB: 40000 },
 })
 const readyRun = (profileId, engine) => groupStatus("ready", { profileId, engine, readyAt: "2026-12-06T12:00:00Z" })
-const noHead = { state: "", bad: false, engine: "", profile: "", model: "", spec: "", status: "", details: "", lastRun: "" }
+const noHead = { state: "", bad: false, engine: "", profile: "", model: "", moe: "", spec: "", status: "", details: "", lastRun: "" }
 
 test("monitorGroups: ninfer with spec, all three groups", () => {
   assert.deepEqual(L.monitorGroups(readyRun("q", "ninfer"), groupCtx), [
@@ -1128,16 +1128,53 @@ test("monitorGroups: ninfer with spec off drops Draft acceptance, engine default
   assert.deepEqual(dflt.tiles, ["t-tok", "t-prefill", "t-acc", "t-ctx"])
 })
 
-test("monitorGroups: Basalt adds Expert cache hit and RAM warnings", () => {
-  const g = L.monitorGroups(readyRun("b", "basalt"), groupCtx)[0]
+// a ready run with more run fields (moe, lastExpertHitPct)
+const readyRunWith = (profileId, engine, more) => groupStatus("ready", { profileId, engine, readyAt: "2026-12-06T12:00:00Z", ...more })
+
+test("monitorGroups: Basalt adds Expert cache hit (MoE) and RAM warnings", () => {
+  const g = L.monitorGroups(readyRunWith("b", "basalt", { moe: true }), groupCtx)[0]
   assert.equal(g.head.engine, "basalt")
   assert.equal(g.head.spec, "DFlash 2")
   assert.deepEqual(g.tiles, ["t-tok", "t-prefill", "t-acc", "t-hit", "t-ctx", "t-warn"])
-  const off = L.monitorGroups(readyRun("b0"), groupCtx)[0] // engine from the model file
+  const off = L.monitorGroups(readyRunWith("b0", undefined, { moe: true }), groupCtx)[0] // engine from the model file
   assert.equal(off.head.engine, "basalt")
   assert.equal(off.head.spec, "")
   assert.deepEqual(off.tiles, ["t-tok", "t-prefill", "t-hit", "t-ctx", "t-warn"])
   assert.equal(L.monitorGroups(readyRun("b4", "basalt"), groupCtx)[0].head.spec, "spec 4")
+})
+
+// Stage 39.3: Expert cache hit by engine × MoE / dense / unknown; the badge only while a server runs.
+test("monitorGroups: Expert cache hit by engine and MoE / dense / unknown", () => {
+  const tiles = (id, engine, more) => L.monitorGroups(readyRunWith(id, engine, more), groupCtx)[0].tiles
+  const has = (id, engine, more) => tiles(id, engine, more).includes("t-hit")
+  for (const [id, engine] of [["b", "basalt"], ["q", "ninfer"], ["q", "llamacpp"]]) {
+    const basalt = engine === "basalt"
+    assert.equal(has(id, engine, { moe: true }), basalt, `${engine} MoE`)
+    assert.equal(has(id, engine, { moe: false }), false, `${engine} dense`)
+    assert.equal(has(id, engine, { moe: false, lastExpertHitPct: 90 }), false, `${engine} dense with a value`)
+    assert.equal(has(id, engine, {}), false, `${engine} unknown without a value`)
+    assert.equal(has(id, engine, { lastExpertHitPct: 0 }), basalt, `${engine} unknown with a value`)
+  }
+  // dense Basalt: RAM warnings and Draft acceptance stay
+  assert.deepEqual(tiles("b", "basalt", { moe: false }), ["t-tok", "t-prefill", "t-acc", "t-ctx", "t-warn"])
+  assert.deepEqual(tiles("b0", "basalt", { moe: false }), ["t-tok", "t-prefill", "t-ctx", "t-warn"])
+  // stopped: the last run's model decides, tiles dimmed by the page
+  const stopped = (moe) => L.monitorGroups(groupStatus("stopped", { profileId: "b", engine: "basalt", moe }), groupCtx)[0]
+  assert.ok(stopped(true).tiles.includes("t-hit"))
+  assert.ok(!stopped(false).tiles.includes("t-hit"))
+})
+
+test("monitorGroups: MoE / dense badge in the Engine head, all engines, only while a server runs", () => {
+  const moe = (state, engine, m) => L.monitorGroups(groupStatus(state, { profileId: "q", engine, moe: m }), groupCtx)[0].head.moe
+  for (const engine of ["ninfer", "basalt", "llamacpp"]) {
+    for (const state of ["starting", "ready", "stopping"]) {
+      assert.equal(moe(state, engine, true), "MoE")
+      assert.equal(moe(state, engine, false), "dense")
+      assert.equal(moe(state, engine, undefined), "")
+    }
+    assert.equal(moe("stopped", engine, true), "")
+    assert.equal(moe("failed", engine, false), "")
+  }
 })
 
 test("monitorGroups: starting and stopping", () => {

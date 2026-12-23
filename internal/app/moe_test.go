@@ -1,0 +1,139 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"infer-hub/internal/basalt"
+	"infer-hub/internal/config"
+	"infer-hub/internal/llamacpp"
+	"infer-hub/internal/memopts/memtest"
+	"infer-hub/internal/supervisor"
+)
+
+func moeStr(b *bool) string {
+	if b == nil {
+		return "unknown"
+	}
+	if *b {
+		return "moe"
+	}
+	return "dense"
+}
+
+// moeJSON is the "moe" field of v as JSON: "true", "false" or "" when absent.
+func moeJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]json.RawMessage
+	json.Unmarshal(b, &m)
+	return string(m["moe"])
+}
+
+// Stage 39.2: moe (true / false / absent) on the models of GET /api/models and on the run in
+// /api/status, for every engine, from the file that is started; a later edit of the profile's
+// model does not change the run's value, and an unreadable header does not block a start.
+func TestMoEModelsAndRun(t *testing.T) {
+	e := basaltEnv(t)
+	ctx := context.Background()
+	patch, _ := json.Marshal(map[string]any{"llamaServerExe": copyAs(t, "llama-server.exe")})
+	if _, err := e.app.UpdateSettings(ctx, patch); err != nil {
+		t.Fatal(err)
+	}
+	m := e.models
+	write := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	// basalt
+	write(basalt.WriteTestPackKV(filepath.Join(m, "bm.basalt"), "BM", map[string]any{"general.architecture": "qwen4exp", "qwen4exp.expert_count": 256}))
+	write(basalt.WriteTestPackKV(filepath.Join(m, "bd.basalt"), "BD", map[string]any{"general.architecture": "muse"}))
+	os.WriteFile(filepath.Join(m, "bu.basalt"), []byte("junk"), 0o644)
+	// llama.cpp
+	write(llamacpp.NewGGUF().Str("general.architecture", "qwen3moe").U32("qwen3moe.expert_count", 128).Write(filepath.Join(m, "lm.gguf")))
+	write(llamacpp.WriteTestGGUF(filepath.Join(m, "ld.gguf"), "llama", "LD"))
+	write(llamacpp.WriteTestGGUF(filepath.Join(m, "lu.gguf"), "", "LU"))
+	// ninfer
+	memtest.Write(t, m, "nm.ninfer", `{"components":{"text":{"config":{"model_type":"qwen3_5_moe_text","num_experts":256}}}}`)
+	memtest.Write(t, m, "nd.ninfer", `{"components":{"text":{"config":{"model_type":"qwen3_5_text","intermediate_size":17408}}}}`)
+	os.WriteFile(filepath.Join(m, "nu.ninfer"), []byte("junk"), 0o644)
+
+	want := map[string]string{"bm.basalt": "true", "bd.basalt": "false", "bu.basalt": "",
+		"lm.gguf": "true", "ld.gguf": "false", "lu.gguf": "",
+		"nm.ninfer": "true", "nd.ninfer": "false", "nu.ninfer": ""}
+	ms, err := e.app.Models()
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, mv := range ms.Models {
+		w, ok := want[mv.File]
+		if !ok {
+			continue
+		}
+		seen++
+		if got := moeJSON(t, mv); got != w {
+			t.Errorf("models %s: moe %q, want %q", mv.File, got, w)
+		}
+	}
+	if seen != len(want) {
+		t.Fatalf("models %+v", ms.Models)
+	}
+
+	for file, w := range want {
+		id := "p-" + strings.ReplaceAll(file, ".", "-")
+		p := config.DefaultProfile(id, file)
+		engineKindFor(file).ApplyDefaults(&p, m, nil)
+		if _, err := e.app.CreateProfile(p); err != nil {
+			t.Fatalf("%s: %v", file, err)
+		}
+		if err := e.app.StartServer(id); err != nil {
+			t.Fatalf("%s: %v", file, err)
+		}
+		if st := waitStart(t, e); st != supervisor.Ready {
+			t.Fatalf("%s: %s %+v", file, st, lastError(e))
+		}
+		run := e.app.Status(ctx, false).Server.Run
+		if got := moeJSON(t, run); got != w {
+			t.Errorf("run %s: moe %q, want %q", file, got, w)
+		}
+		// the run keeps the started file's value when the profile now names another model
+		other := map[bool]string{true: "bd.basalt", false: "bm.basalt"}[w == "true"]
+		if strings.HasSuffix(file, ".gguf") {
+			other = map[bool]string{true: "ld.gguf", false: "lm.gguf"}[w == "true"]
+		} else if strings.HasSuffix(file, ".ninfer") {
+			other = map[bool]string{true: "nd.ninfer", false: "nm.ninfer"}[w == "true"]
+		}
+		pv, perr := e.app.Profile(id)
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		pv.Profile.Model = other
+		if _, err := e.app.PutProfile(id, pv.Profile); err != nil {
+			t.Fatalf("%s: edit: %v", file, err)
+		}
+		if got := moeJSON(t, e.app.Status(ctx, false).Server.Run); got != w {
+			t.Errorf("run %s after edit: moe %q, want %q", file, got, w)
+		}
+		e.app.StopServer()
+	}
+}
+
+func engineKindFor(file string) config.ModelKind {
+	switch filepath.Ext(file) {
+	case ".basalt":
+		return basalt.Models{}
+	case ".gguf":
+		return llamacpp.Models{}
+	}
+	return config.NinferModels{}
+}
