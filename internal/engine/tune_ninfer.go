@@ -50,6 +50,7 @@ func (ninfer) TunePlan(p *config.Profile, modelsDir string, r TuneRequest) TuneP
 			}
 			return ""
 		}}
+	t.APIKey = text(t.Probe, "api-key")
 	set := func(k string, v any) { t.Probe[k], t.Save[k] = v, v }
 	cur, _ := p.Options["spec"].(string)
 	switch {

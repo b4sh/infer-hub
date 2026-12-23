@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 
@@ -15,8 +16,15 @@ func (llamaEngine) TuneInfo(p *config.Profile, modelsDir string) TuneInfo {
 		return TuneInfo{Why: why}
 	}
 	opts := llamacpp.NormalizeKeys(p.Options)
-	i := TuneInfo{Drafter: drafts(opts) || text(opts, "model-draft") != "" ||
-		len(llamacpp.Sidecars(modelsDir, p.Model).Drafters) > 0}
+	var notes []string
+	i := TuneInfo{Drafter: drafts(opts) || text(opts, "model-draft") != ""}
+	if !i.Drafter {
+		n := len(llamacpp.Sidecars(modelsDir, p.Model).Drafters)
+		i.Drafter = n == 1
+		if n > 1 {
+			notes = append(notes, "The model's folder has several drafters: to try it with speculative decoding, pick one as model-draft in the profile first.")
+		}
+	}
 	var has []string
 	for _, k := range []string{"fit", "n-gpu-layers", "gpu-layers", "n-gpu-layers-draft", "gpu-layers-draft"} {
 		if v := text(opts, k); v != "" && v != "all" && !(k == "fit" && v == "off") {
@@ -24,9 +32,10 @@ func (llamaEngine) TuneInfo(p *config.Profile, modelsDir string) TuneInfo {
 		}
 	}
 	if len(has) > 0 {
-		i.Note = fmt.Sprintf("The tries and the saved profile use fit = off with all layers on the GPU instead of the profile's %s: with fit on, llama-server moves layers to RAM instead of refusing.",
-			strings.Join(has, ", "))
+		notes = append(notes, fmt.Sprintf("The tries and the saved profile use fit = off with all layers on the GPU instead of the profile's %s: with fit on, llama-server moves layers to RAM instead of refusing.",
+			strings.Join(has, ", ")))
 	}
+	i.Note = strings.Join(notes, " ")
 	return i
 }
 
@@ -65,7 +74,7 @@ func (llamaEngine) TunePlan(p *config.Profile, modelsDir string, r TuneRequest) 
 	case r.Target == TargetFast && !drafts(t.Probe):
 		d := text(t.Probe, "model-draft")
 		if d == "" {
-			if l := llamacpp.Sidecars(modelsDir, p.Model).Drafters; len(l) > 0 {
+			if l := llamacpp.Sidecars(modelsDir, p.Model).Drafters; len(l) == 1 { // as in the default profile
 				d = l[0]
 				set("model-draft", d)
 			}
@@ -91,6 +100,27 @@ func (llamaEngine) TunePlan(p *config.Profile, modelsDir string, r TuneRequest) 
 	if n, err := strconv.Atoi(text(t.Probe, "parallel")); err == nil && n > 1 && text(t.Probe, "kv-unified") != "true" {
 		t.Slots = n
 	}
+	t.APIKey = firstKey(text(t.Probe, "api-key"), text(t.Probe, "api-key-file"))
 	t.WarmUpImage = text(t.Probe, "mmproj") != "" && text(t.Probe, "mmproj-offload") != "false" && text(t.Probe, "no-mmproj-offload") != "true"
 	return t
+}
+
+// firstKey is a key llama-server takes: the first of its comma-separated list, else of its key file
+// (one per line, # = comment); "" = none.
+func firstKey(list, file string) string {
+	for _, k := range strings.Split(list, ",") {
+		if k = strings.TrimSpace(k); k != "" {
+			return k
+		}
+	}
+	if file == "" {
+		return ""
+	}
+	b, _ := os.ReadFile(file)
+	for _, l := range strings.Split(string(b), "\n") {
+		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
+			return l
+		}
+	}
+	return ""
 }

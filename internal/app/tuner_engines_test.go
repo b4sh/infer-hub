@@ -71,6 +71,11 @@ func TestTunerLlamaAPI(t *testing.T) {
 	if err != nil || pv.Options["fit"] != "off" || pv.Options["n-gpu-layers"] != "all" {
 		t.Fatalf("%+v %v", pv, err)
 	}
+	_, err = e.app.StartTuner(TunerRequest{ProfileID: "l-default", Options: tuner.Options{Target: tuner.TargetFast}})
+	kindOf(t, err, 400, KindInvalid) // no drafter
+	if !strings.Contains(err.Message, "no drafter") {
+		t.Fatal(err.Message)
+	}
 	llamacpp.NewGGUF().Str("general.architecture", "llama").U32("llama.expert_count", 8).Write(filepath.Join(e.models, `M\m.gguf`))
 	_, err = e.app.StartTuner(TunerRequest{ProfileID: "l-default"})
 	kindOf(t, err, 400, KindInvalid)

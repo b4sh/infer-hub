@@ -153,6 +153,36 @@ func TestTunePlanLlama(t *testing.T) {
 			t.Errorf("%s: %+v", c.what, got)
 		}
 	}
+	gguf(`C\c.gguf`, "llama")
+	gguf(`C\dflash-a.gguf`, "dflash")
+	gguf(`C\dflash-c.gguf`, "dflash")
+	// several drafters: none is guessed, the profile picks (Stage 41.7)
+	if got := Llama.TunePlan(prof(`C\c.gguf`, opts{}), dir, TuneRequest{Target: TargetFast}); got.Probe["model-draft"] != nil || got.Spec != "none" {
+		t.Errorf("guessed a drafter: %v", got.Probe)
+	}
+	if i := Llama.TuneInfo(prof(`C\c.gguf`, opts{}), dir); i.Drafter || !strings.Contains(i.Note, "several drafters") {
+		t.Errorf("several drafters: %+v", i)
+	}
+	picked := opts{"model-draft": `C\dflash-c.gguf`}
+	if i := Llama.TuneInfo(prof(`C\c.gguf`, picked), dir); !i.Drafter || i.Note != "" {
+		t.Errorf("picked drafter: %+v", i)
+	}
+	if got := Llama.TunePlan(prof(`C\c.gguf`, picked), dir, TuneRequest{Target: TargetFast}); got.Probe["model-draft"] != `C\dflash-c.gguf` || got.Spec != "draft-dflash" {
+		t.Errorf("picked drafter: %v", got.Probe)
+	}
+	keys := filepath.Join(dir, "keys.txt")
+	os.WriteFile(keys, []byte("# mine\r\n\r\nk3\r\nk4\r\n"), 0o644)
+	for _, c := range []struct {
+		o    opts
+		want string
+	}{{opts{}, ""}, {opts{"api-key": "k1,k2"}, "k1"}, {opts{"api-key-file": keys}, "k3"}, {opts{"api-key-file": keys + "x"}, ""}} {
+		if got := Llama.TunePlan(prof(`B\b.gguf`, c.o), dir, TuneRequest{}); got.APIKey != c.want {
+			t.Errorf("%v: key %q, want %q", c.o, got.APIKey, c.want)
+		}
+	}
+	if got := Ninfer.TunePlan(prof("x.ninfer", opts{"api-key": "k"}), dir, TuneRequest{}); got.APIKey != "k" {
+		t.Errorf("ninfer key %q", got.APIKey)
+	}
 	if !Llama.TuneInfo(prof(`A\a.gguf`, opts{}), dir).Drafter || Llama.TuneInfo(prof(`B\b.gguf`, opts{}), dir).Drafter {
 		t.Error("drafter")
 	}

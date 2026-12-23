@@ -17,9 +17,9 @@ const (
 type TuneInfo struct {
 	// Why is the reason the assistant does not work with this model; "" = it does.
 	Why string `json:"why,omitempty"`
-	// Drafter: the model has one, so TargetFast is offered.
+	// Drafter: the model has one and it is clear which, so TargetFast is offered.
 	Drafter bool `json:"drafter,omitempty"`
-	// Note names the profile's options the tries replace; "" = none.
+	// Note tells what the tries replace in the profile, or why there is no TargetFast; "" = nothing.
 	Note string `json:"note,omitempty"`
 }
 
@@ -46,6 +46,8 @@ type TunePlan struct {
 	// WarmUp: a start does not prove the fit, the first prompt allocates more; WarmUpImage: an
 	// image does too.
 	WarmUp, WarmUpImage bool
+	// APIKey is the key the server asks for (its api-key option); "" = none.
+	APIKey string
 	// Hint ends the message for a model that does not fit at the smallest context.
 	Hint string
 	// Explain adds to a probe's error text ("" = nothing to add); nil = never.

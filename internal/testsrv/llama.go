@@ -28,6 +28,8 @@ import (
 //	                 exit 1 (with fit on the fake starts: fit moves layers to RAM)
 //	FAKE_PROMPT_FIT_CONTEXT  above it the server starts, but the first chat request ends it with
 //	                 `CUDA error: out of memory` (41.1), exit 1
+//	FAKE_SLOT_MIN    a chat request gets 400 when ctx-size / parallel is below it
+//	(with --api-key a chat request without the key gets 401)
 //	FAKE_READY       both (default) | health (no log lines) | line (/health stays 503)
 //	FAKE_DELAY_MS    time from start to loaded (default 50)
 //	FAKE_REQUESTS    after ready, print this many requests' lines (with draft acceptance when
@@ -178,6 +180,14 @@ func mainLlama(argv []string, out io.Writer) int {
 		if n := envInt("FAKE_PROMPT_FIT_CONTEXT", 0); n > 0 && ctx > n {
 			lg.log("E", "CUDA error: out of memory")
 			os.Exit(1)
+		}
+		if k := opts["api-key"]; k != "" && r.Header.Get("Authorization") != "Bearer "+k {
+			http.Error(w, `{"error":{"message":"Invalid API Key","type":"authentication_error","code":401}}`, http.StatusUnauthorized)
+			return
+		}
+		if slots, _ := strconv.Atoi(opts["parallel"]); ctx/max(1, slots) < envInt("FAKE_SLOT_MIN", 0) {
+			http.Error(w, `{"error":{"message":"request exceeds the available context size","code":400}}`, http.StatusBadRequest)
+			return
 		}
 		id := int(task.Add(1)) - 1
 		for _, l := range LlamaRequestLines(id, 52.45, drafted) {

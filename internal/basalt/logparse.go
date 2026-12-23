@@ -18,7 +18,13 @@ var (
 	errorRE   = regexp.MustCompile(`^error(?::\s*|\s+)(.*)$`)
 	// oomRE: a start whose KV does not fit; the text after "available" varies (`; lower
 	// --max-context`, `… or --max-running`, `… or use --kv int8`; §8 Stage 41.1).
-	oomRE     = regexp.MustCompile(`\bneeds (\d+) MiB, (\d+) MiB (?:available|free)\b`)
+	oomRE = regexp.MustCompile(`\bneeds (\d+) MiB, (\d+) MiB (?:available|free)\b`)
+	// noRoomRE: other texts of a load that ran out of VRAM, without numbers (from basalt.exe:
+	// "mtp: the draft head does not fit", "out of memory for the drafter's scratch"). Only in a
+	// "did not load" line: running, Basalt prints similar notes and goes on. notVRAMRE: host RAM,
+	// and sizes in the file that do not match ("the drafter's shapes do not fit its section").
+	noRoomRE  = regexp.MustCompile(`\bdid not load: .*(?:\bout of memory\b|\bdo(?:es)? not fit(?:$|[;.,)]| on the device\b| in VRAM\b| in the free device memory\b| even without a KV floor\b)|\bno room for\b)`)
+	notVRAMRE = regexp.MustCompile(`\bthe host refused\b|\bRAM\b|\bgeometry\b|\bshapes?\b`)
 	warningRE = regexp.MustCompile(`^warning(?::\s*|\s+)(.*)$`)
 	// Monitor warnings: the RAM guard and the engine start retry (§3.4). The guard comes as
 	// `12-05 20:54:20 basalt: warning: RAM low: 3061 MiB free < 3072 MiB guard` (the engine's
@@ -70,6 +76,9 @@ func Parse(line string) *logparse.Event {
 			short := max(0, need-free)
 			return &logparse.Event{Kind: logparse.KindOOM, Level: "ERROR", Message: strings.TrimSpace(m[1]),
 				OOM: &logparse.OOM{NeedMiB: &need, FreeMiB: &free, ShortMiB: &short}}
+		}
+		if noRoomRE.MatchString(m[1]) && !notVRAMRE.MatchString(m[1]) {
+			return &logparse.Event{Kind: logparse.KindOOM, Level: "ERROR", Message: strings.TrimSpace(m[1]), OOM: &logparse.OOM{}}
 		}
 		return &logparse.Event{Kind: logparse.KindError, Level: "ERROR", Message: strings.TrimSpace(m[1])}
 	}

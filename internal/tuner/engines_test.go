@@ -184,6 +184,23 @@ func TestLlamaFirstPromptOOM(t *testing.T) {
 	}
 }
 
+// Stage 41.7: with many parallel requests the smallest try still holds the test prompt per request,
+// and the server's api-key is sent.
+func TestLlamaManySlotsAndKey(t *testing.T) {
+	e, p := llamaSetup(t, "FAKE_FIT_CONTEXT=200000", "FAKE_SLOT_MIN=4096")
+	p.Options["api-key"] = "secret"
+	r, err := Run(context.Background(), e.cfg, p, Options{MaxConcurrency: 16, Bench: &Bench{Enabled: true, Requests: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.MinContext != 65536 || r.Probes[0].Context != 65536 || r.MaxContext != 196608 || r.DecodeTokS == nil {
+		t.Fatalf("%+v", r)
+	}
+	if _, err := Run(context.Background(), e.cfg, p, Options{MaxConcurrency: 16, MaxContext: 32768}); kindOf(err) != KindInvalid || !strings.Contains(err.Error(), "65536") {
+		t.Fatalf("err %v", err)
+	}
+}
+
 func TestLlamaOtherFailure(t *testing.T) {
 	e, p := llamaSetup(t, "FAKE_MODE=arg-error")
 	if _, err := Run(context.Background(), e.cfg, p, Options{}); kindOf(err) != KindProbeFailed || !strings.Contains(err.Error(), "--bogus-opt") {

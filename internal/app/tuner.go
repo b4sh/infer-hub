@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"infer-hub/internal/config"
@@ -111,12 +112,16 @@ func (a *App) StartTuner(req TunerRequest) (*TunerState, *Error) {
 	if !pv.ModelExists {
 		return nil, errf(409, KindNoModel, "model file not found: %s", pv.ModelPath(st.ModelsDir))
 	}
-	if why := eng.TuneInfo(&pv.Profile, st.ModelsDir).Why; why != "" {
-		return nil, errf(400, KindInvalid, "the parameter assistant does not work with this model: %s", why)
+	info := eng.TuneInfo(&pv.Profile, st.ModelsDir)
+	if info.Why != "" {
+		return nil, errf(400, KindInvalid, "the parameter assistant does not work with this model: %s", info.Why)
 	}
 	opts, err := req.Options.Normalize()
 	if err != nil {
 		return nil, errf(400, KindInvalid, "%v", err)
+	}
+	if opts.Target == tuner.TargetFast && opts.Spec == "" && !info.Drafter {
+		return nil, errf(400, KindInvalid, "%s", strings.TrimSpace("target fast: no drafter to use for this model. "+info.Note))
 	}
 	if opts.MaxContext == 0 && eng.ExtendsContext(pv.Options) {
 		return nil, errf(400, KindInvalid, "the profile scales RoPE (rope-* / yarn-* options): set a maximum context cap, the training context is not an upper bound")

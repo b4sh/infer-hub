@@ -41,6 +41,7 @@
 - Option names may be pasted as `--Name_Like_This`.
 
 ### Fixed
+- The parameter assistant works with ninfer profiles that set `api-key`: its requests send the key.
 - A Basalt start whose context does not fit is reported as out of GPU memory, with the MiB missing.
 - The assistant's saved ninfer profile keeps the `draft-tokens` it added to `spec` `mtp`; without
   it the profile did not start.

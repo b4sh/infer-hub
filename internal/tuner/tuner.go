@@ -287,6 +287,14 @@ func Run(ctx context.Context, cfg Config, p config.Profile, opts Options) (*Resu
 	t := &Tuner{cfg: cfg, opts: o, base: p, gran: o.Granularity, eng: engine.ForProfile(&p)}
 	t.plan = t.eng.TunePlan(&p, cfg.ModelsDir, engine.TuneRequest{Target: o.Target, Spec: o.Spec, Parallel: o.MaxConcurrency})
 	t.plan.Slots = max(1, t.plan.Slots)
+	if t.plan.WarmUp && t.plan.Slots > 1 { // the warm-up prompt and image must fit one slot
+		least := ceilTo(t.plan.Slots*warmUpSlot, o.Granularity)
+		if o.MaxContext > 0 && o.MaxContext < least {
+			return nil, &Error{Kind: KindInvalid, Message: fmt.Sprintf("maxContext must be at least %d: %d parallel requests share it, %d tokens each", least, t.plan.Slots, warmUpSlot)}
+		}
+		o.MinContext = max(o.MinContext, least)
+		t.opts = o
+	}
 	t.res = &Result{BaseProfileID: p.ID, Spec: t.plan.Spec, MaxConcurrency: o.MaxConcurrency, Granularity: o.Granularity,
 		MinContext: ceilTo(o.MinContext, o.Granularity), MarginSteps: *o.MarginSteps, Probes: []Probe{},
 		CtxTrain: t.plan.CtxTrain, Save: t.plan.Save, StartedAt: time.Now()}
@@ -567,7 +575,7 @@ func (t *Tuner) probe(ctx context.Context, ctxTokens int, wantMeta bool) (Probe,
 			rec.FreeMiB = t.freeMiB(ctx, sup)
 		}
 		if wantMeta {
-			rec.CtxTrain = ctxTrain(ctx, res.URL)
+			rec.CtxTrain = t.ctxTrain(ctx, res.URL)
 		}
 		sup.Stop()
 	} else {
@@ -605,6 +613,7 @@ func (t *Tuner) probe(ctx context.Context, ctxTokens int, wantMeta bool) (Probe,
 
 const (
 	warmUpTokens = 3000 // more than llama-server's largest prompt batch (2048)
+	warmUpSlot   = 4096 // smallest context per request that holds the prompt or the image
 	warmUpPixels = 1024 // side of the test image
 	warmUpWait   = 120 * time.Second
 	oomLineWait  = 2 * time.Second // the log line may come after the connection breaks
@@ -658,6 +667,12 @@ func testImage(px int) string {
 	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(b.Bytes())
 }
 
+func (t *Tuner) authorize(req *http.Request) {
+	if t.plan.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+t.plan.APIKey)
+	}
+}
+
 // chat sends one user message and returns the status and the start of the answer.
 func (t *Tuner) chat(ctx context.Context, url string, content any, maxTokens int) (int, string, error) {
 	body := map[string]any{"max_tokens": maxTokens, "messages": []any{map[string]any{"role": "user", "content": content}}}
@@ -670,6 +685,7 @@ func (t *Tuner) chat(ctx context.Context, url string, content any, maxTokens int
 		return 0, "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	t.authorize(req)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return 0, "", err
@@ -681,13 +697,14 @@ func (t *Tuner) chat(ctx context.Context, url string, content any, maxTokens int
 }
 
 // ctxTrain reads meta.n_ctx_train from /v1/models (0 when unknown).
-func ctxTrain(ctx context.Context, base string) int {
+func (t *Tuner) ctxTrain(ctx context.Context, base string) int {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/models", nil)
 	if err != nil {
 		return 0
 	}
+	t.authorize(req)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return 0
