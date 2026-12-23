@@ -599,7 +599,7 @@ func TestNewModelsReportedOnce(t *testing.T) {
 func TestEditorVRAMSavingFields(t *testing.T) {
 	e := newEnv(t, false)
 	page := string(e.do(t, "GET", "/", "").body)
-	for _, s := range []string{`id="f-model"`, `id="f-max-context"`, `id="spec-seg"`,
+	for _, s := range []string{`id="f-model"`, `id="f-max-context"`, `data-ctx="262144"`, `id="spec-seg"`,
 		`id="f-vision"`, `id="mem-options"`, `id="behavior-options"`, `id="free-options"`, "Server options"} {
 		if !strings.Contains(page, s) {
 			t.Fatalf("index.html has no %q", s)
@@ -693,7 +693,7 @@ func TestPageLayout(t *testing.T) {
 	for _, s := range []string{
 		`id="tab-btn-profiles"`, `id="tab-btn-monitor"`, `id="tab-profiles"`, `id="tab-monitor"`, // tabs
 		`<dialog id="setup-card">`, `id="btn-theme"`, // settings dialog, theme toggle
-		`id="profile-list"`, `id="f-max-context"`, `id="spec-seg"`, `id="f-sd-enabled"`, // basic view
+		`id="profile-list"`, `id="f-max-context"`, `data-ctx="262144"`, `id="spec-seg"`, `id="f-sd-enabled"`, // basic view
 		`id="adv-toggle"`, `id="adv"`, `id="mem-options"`, `id="free-options"`, `id="preview-ini"`, `id="preview-cmd"`, // Advanced
 		`id="tuner-card"`, `id="models-card"`,
 		`id="stats"`, `id="failures-card"`, `id="failures"`, // Monitor: tiles, failed tool calls

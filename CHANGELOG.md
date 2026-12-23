@@ -13,6 +13,7 @@
 - Profiles take any option of their engine. Basalt options the runner does not know (such as
   `ple-inflight`) are passed on; the prefixes `engine.`, `server.` and `entry.` pick the section of
   Basalt's launch file. ninfer's `structured-output` can be turned off.
+- A 256k button next to Context in the profile editor.
 - Sampling section in the profile editor (all engines): default temperature, top-p, top-k, min-p,
   penalties and seed for requests that do not set them. The fields show the values from the model
   file; the profile stores only what you change.
