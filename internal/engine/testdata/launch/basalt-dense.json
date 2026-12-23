@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "models": [
+    {
+      "drafter": "dflash2",
+      "model": "C:\\nowhere\\models\\Muse-Glimmer.basalt",
+      "ple-io": "direct",
+      "spec": 0
+    }
+  ],
+  "engine": {
+    "max-context": 65536,
+    "resident-budget-gib": 4
+  },
+  "server": {
+    "port": 8081
+  }
+}

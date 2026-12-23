@@ -698,14 +698,31 @@ const ChatLib = (() => {
     return ((prompt - cached) * (p.inPerMTok || 0) + cached * cachedPrice + (c.outputTokens || 0) * (p.outPerMTok || 0)) / 1e6
   }
 
-  // Editor fields (option names without --), SPEC §5.1: COMMON are the basic fields, SERVER_KEYS
-  // the typed Server options fields from the §3.1 catalog, in this order (Stage 18, Stage 20).
-  const COMMON = ["model-id", "max-context", "spec", "vision", "vision-residency"]
-  const SERVER_KEYS = [
-    "ngram-table", "ngram-residency", "ngram-ram-mib", "kv-resident",
-    "kv-dtype", "expert-residency", "expert-host-mib", "expert-route-bias", "expert-cache-mib", "host-cache-mib",
-    "draft-tokens", "cuda-graph", "default-reasoning-effort", "reasoning-loop",
-  ]
+  // Options with a fixed place among the basic fields of the editor (names without --, SPEC §5.1).
+  // Every other field comes from the model's catalog: an entry's section and group say where it is
+  // shown, its place in the list the order (Stage 40).
+  const commonKeys = (engine) => (engine === "basalt" ? ["max-context"] : engine === "llamacpp" ? ["ctx-size"] : ["max-context", "vision"])
+
+  // sectionEntries(entries, section) -> the catalog entries of an editor section: "server" (Server
+  // options), "behavior" (Model behavior), "sampling".
+  const sectionEntries = (entries, section) => (entries || []).filter((e) => e.section === section)
+
+  // fieldGroups(entries) -> [{ group, entries }]: a section's entries by group, both in the
+  // catalog's order; a group without entries is not there.
+  function fieldGroups(entries) {
+    const out = []
+    for (const e of entries || []) {
+      const group = e.group || ""
+      let g = out.find((x) => x.group === group)
+      if (!g) out.push((g = { group, entries: [] }))
+      g.entries.push(e)
+    }
+    return out
+  }
+
+  // kindNote(entry, moe) -> the note on a field that only one kind of model can use, for a model
+  // whose kind is not known (moe null); a known model's catalog has only what it can use.
+  const kindNote = (e, moe) => (moe != null || !e.needs ? "" : e.needs === "moe" ? "MoE only" : "dense only")
 
   // Vision residencies a model family accepts when it does not take all of them (ninfer rejects
   // the others, §3.1): the first is what the Image input switch picks.
@@ -730,22 +747,6 @@ const ChatLib = (() => {
   // SPEC §8 Stage 20.5), else ninfer's own 3.
   const defaultDraftTokens = (family) => (family === "flashnext" ? 1 : 3)
 
-  // Basalt (SPEC §3.4, Stage 21.9): max-context is the one basic field; every other catalog
-  // option is a typed Server options field, in this order.
-  const BASALT_COMMON = ["max-context"]
-  const BASALT_KEYS = [
-    "kv", "max-running", "spec", "drafter", "vision", "reasoning-effort",
-    "ram-reserve-mib", "checkpoint-pool-mib", "resident-budget-gib", "vram-reserve-mib",
-  ]
-
-  // llama.cpp (SPEC §3.8, Stage 36.7): ctx-size is the one basic field; the rest of its catalog
-  // are typed Server options fields, in this order; mmproj and model-draft pick a sidecar file.
-  const LLAMA_COMMON = ["ctx-size"]
-  const LLAMA_KEYS = [
-    "n-gpu-layers", "fit", "fit-target", "flash-attn", "cache-type-k", "cache-type-v", "parallel",
-    "mmproj", "mmproj-offload", "model-draft", "spec-type", "n-gpu-layers-draft", "jinja", "reasoning-budget",
-  ]
-
   // Engine of a model file: the extension decides (§3.4, §3.8); anything else is ninfer.
   function engineOf(model) {
     const m = String(model || "")
@@ -753,15 +754,6 @@ const ChatLib = (() => {
     if (/\.gguf$/i.test(m)) return "llamacpp"
     return "ninfer"
   }
-  const commonKeys = (engine) => (engine === "basalt" ? BASALT_COMMON : engine === "llamacpp" ? LLAMA_COMMON : COMMON)
-  // Sampling defaults (§3.7), a section of their own, by each engine's option names.
-  const SAMPLING_KEYS = {
-    ninfer: ["temperature", "top-p", "top-k", "min-p", "presence-penalty", "frequency-penalty", "seed"],
-    basalt: ["temperature", "top-p", "top-k", "min-p", "presence-penalty", "frequency-penalty", "repetition-penalty", "penalty-last-n", "seed"],
-    llamacpp: ["temp", "top-p", "top-k", "min-p", "presence-penalty", "frequency-penalty", "repeat-penalty", "repeat-last-n", "seed"],
-  }
-  const samplingKeys = (engine) => SAMPLING_KEYS[engine] || SAMPLING_KEYS.ninfer
-
   // samplingChanged(text, model) -> does a sampling field holding text differ from the model's
   // value (undefined = the model has none)? Only such a field is stored; empty = the model's.
   function samplingChanged(text, model) {
@@ -780,7 +772,6 @@ const ChatLib = (() => {
     return [num, ...words].filter(Boolean).join(" or ")
   }
 
-  const serverKeys = (engine) => (engine === "basalt" ? BASALT_KEYS : engine === "llamacpp" ? LLAMA_KEYS : SERVER_KEYS)
   // The option holding the context size.
   const contextKey = (engine) => (engine === "llamacpp" ? "ctx-size" : "max-context")
 
@@ -805,13 +796,9 @@ const ChatLib = (() => {
     return ""
   }
 
-  // fieldKeys(catalogKeys, engine) -> the options the editor shows as fields for a model whose
-  // catalog has catalogKeys: the engine's common keys plus its server and sampling keys the
-  // catalog has (in that order).
-  function fieldKeys(catalogKeys, engine = "ninfer") {
-    const have = new Set(catalogKeys || [])
-    return [...commonKeys(engine), ...[...serverKeys(engine), ...samplingKeys(engine)].filter((k) => have.has(k))]
-  }
+  // fieldKeys(entries, engine) -> the options the editor shows as fields for a model with these
+  // catalog entries: the engine's basic ones and every entry with a section.
+  const fieldKeys = (entries, engine = "ninfer") => [...commonKeys(engine), ...(entries || []).filter((e) => e.section).map((e) => e.key)]
 
   // Family labels: ninfer's families (§3.1); Basalt's family is the pack's architecture id,
   // shown with a name where the runner knows it (§3.4).
@@ -1347,7 +1334,7 @@ const ChatLib = (() => {
     return `${(r.models || []).length} model file(s), nothing new.`
   }
 
-  return { MAX_TEXT_BYTES, COMMON, SERVER_KEYS, BASALT_COMMON, BASALT_KEYS, LLAMA_COMMON, LLAMA_KEYS, contextKey, sidecarChoices, drafterSpecType, specLabel, engineOf, commonKeys, serverKeys, samplingKeys, samplingChanged, samplingSummary, rangeText, familyLabel, engineLabel, newProfileOptions, fieldKeys, defaultVisionResidency, visionResidencyFix, defaultSpec, defaultDraftTokens, splitOptions, typedOption, typedNumber, keepStored, mergeRows, fieldLocked, firstOf, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, fenceFor, langFor, attachText, formatText, imageType, checkImage, scaleSize, encodeType, buildContent, imageIds, visionResidency, visionMismatch, kib, parseMarkdown, parseInline, sortProfiles, fmtCount, compactTokens, fmtCost, approxCost, parsePrice, pricingFrom, usageCost, LIVE_STALE_MS, liveDecode, decodeTile, MEM_LOW_FRAC, memTile, runGpu, fmtEnergy, energyLine, powerTile, hostTiles, MIN_PREFILL_TOKENS, prefillStats, prefillTile, REQUEST_PARTS, timeLine, trendLine, rateLine, proxyOff, invalidSettings, startWithWindowsHint, startupField, engineVersion, moeLabel, monitorGroups, rescanMessage, pythonMethod, pythonRequirementsTitle }
+  return { MAX_TEXT_BYTES, contextKey, sidecarChoices, drafterSpecType, specLabel, engineOf, commonKeys, sectionEntries, fieldGroups, kindNote, samplingChanged, samplingSummary, rangeText, familyLabel, engineLabel, newProfileOptions, fieldKeys, defaultVisionResidency, visionResidencyFix, defaultSpec, defaultDraftTokens, splitOptions, typedOption, typedNumber, keepStored, mergeRows, fieldLocked, firstOf, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, fenceFor, langFor, attachText, formatText, imageType, checkImage, scaleSize, encodeType, buildContent, imageIds, visionResidency, visionMismatch, kib, parseMarkdown, parseInline, sortProfiles, fmtCount, compactTokens, fmtCost, approxCost, parsePrice, pricingFrom, usageCost, LIVE_STALE_MS, liveDecode, decodeTile, MEM_LOW_FRAC, memTile, runGpu, fmtEnergy, energyLine, powerTile, hostTiles, MIN_PREFILL_TOKENS, prefillStats, prefillTile, REQUEST_PARTS, timeLine, trendLine, rateLine, proxyOff, invalidSettings, startWithWindowsHint, startupField, engineVersion, moeLabel, monitorGroups, rescanMessage, pythonMethod, pythonRequirementsTitle }
 })()
 
 if (typeof module !== "undefined") module.exports = ChatLib

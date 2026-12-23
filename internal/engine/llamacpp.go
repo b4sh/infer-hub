@@ -28,7 +28,9 @@ func (llamaEngine) Validate(p *config.Profile) error {
 }
 
 func (llamaEngine) Warnings(p *config.Profile, modelsDir string) []string {
-	return llamacpp.Warnings(p.Options, modelsDir, p.ModelPath(modelsDir))
+	path := p.ModelPath(modelsDir)
+	kind, opts := kindWarnings(Llama, p.Options, path)
+	return append(kind, llamacpp.Warnings(opts, modelsDir, path)...)
 }
 
 func (llamaEngine) Sampling(modelPath string) map[string]float64 { return llamacpp.Sampling(modelPath) }

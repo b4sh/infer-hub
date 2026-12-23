@@ -946,9 +946,11 @@ func (a *App) DeleteProfile(id string) *Error {
 
 // OptionsCatalog is the memory / context catalog (§3.1) for a model file's family.
 type OptionsCatalog struct {
-	Model   string          `json:"model"`
-	Engine  string          `json:"engine"`
-	Family  string          `json:"family"`
+	Model  string `json:"model"`
+	Engine string `json:"engine"`
+	Family string `json:"family"`
+	// MoE: the model's kind (Stage 39), absent when unknown; Entries hold only what it can use.
+	MoE     *bool           `json:"moe,omitempty"`
 	Entries []memopts.Entry `json:"entries"`
 	// Sampling: the model file's own sampling values by option name (§3.7), for the editor.
 	Sampling map[string]float64 `json:"sampling,omitempty"`
@@ -961,19 +963,16 @@ type OptionsCatalog struct {
 // The family comes from the model file in the models directory (§3.1, Stage 19).
 func (a *App) Catalog(model string) OptionsCatalog {
 	eng := engine.ForModel(model)
-	fam := memopts.FamilyNone
-	if model != "" {
-		p := config.Profile{Model: model}
-		fam = eng.Family(p.ModelPath(a.Settings().ModelsDir))
+	if model == "" {
+		return OptionsCatalog{Engine: eng.Name(), Entries: eng.Catalog(memopts.FamilyNone)}
 	}
-	c := OptionsCatalog{Model: model, Engine: eng.Name(), Family: fam, Entries: eng.Catalog(fam)}
-	if eng == engine.Llama && model != "" {
+	p := config.Profile{Model: model}
+	path := p.ModelPath(a.Settings().ModelsDir)
+	c := OptionsCatalog{Model: model, Engine: eng.Name(), Family: eng.Family(path), MoE: eng.MoE(path),
+		Entries: engine.ModelCatalog(eng, path), Sampling: eng.Sampling(path)}
+	if eng == engine.Llama {
 		sc := llamacpp.Sidecars(a.Settings().ModelsDir, model)
 		c.Sidecars = &sc
-	}
-	if model != "" {
-		p := config.Profile{Model: model}
-		c.Sampling = eng.Sampling(p.ModelPath(a.Settings().ModelsDir))
 	}
 	return c
 }

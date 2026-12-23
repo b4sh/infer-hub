@@ -29,6 +29,7 @@ const (
 	TypeFloat = "float"
 	TypeBool  = "bool"
 	TypePath  = "path" // a file path, relative to the models dir (Stage 20)
+	TypeText  = "text" // free text (Stage 40)
 )
 
 // Entry is one catalog option.
@@ -59,6 +60,16 @@ type Entry struct {
 	// (§3.4, Stage 21.5); empty for ninfer.
 	Scope string `json:"scope,omitempty"`
 
+	// Needs: only a MoE or only a dense model can use the option (Stage 40).
+	Needs string `json:"needs,omitempty"`
+	// Section and Group: where the editor shows the field; no section = a Custom options row.
+	Section string `json:"section,omitempty"`
+	Group   string `json:"group,omitempty"`
+	// HelpMoE, HelpDense: the help text for a model of a known kind (ForKind); empty = Help.
+	HelpMoE   string `json:"-"`
+	HelpDense string `json:"-"`
+
+	elsewhere    bool                // checked by the launch package, not here
 	familyValues map[string][]string // enum values of a family, replacing Values (§8, Stage 10.1)
 }
 
@@ -76,7 +87,7 @@ func f(v float64) *float64 { return &v }
 // family gets the generic lists (unchecked).
 var catalog = []Entry{
 	{Key: "kv-headroom-mib", Type: TypeInt, Min: f(0), Family: FamilyAll, Default: "1024",
-		Help: "VRAM (MiB) the automatic KV sizing leaves free; lower = more KV, less safety (no effect when KV = max-context)"},
+		Help: "VRAM (MiB) left free when ninfer sizes the KV cache; higher = less VRAM used, less KV (no effect with kv-capacity set)"},
 	{Key: "kv-dtype", Type: TypeEnum, Family: FamilyAll, Lossy: true, LosslessValues: []string{"bf16", "mxfp8"},
 		Values: []string{"bf16", "int8", "fp8", "rk8v4", "rk4v4", "rk4v4-e8", "rk2v4-e8", "nvfp4", "k8v4", "bf16p"},
 		familyValues: map[string][]string{
@@ -96,7 +107,7 @@ var catalog = []Entry{
 		Help: "store the token embedding as Q4; needs a Q8_G32 embedding in the artifact"},
 	{Key: "embedding-residency", Type: TypeEnum, Family: FamilyAll, Values: []string{"auto", "device"},
 		familyValues: map[string][]string{FamilyQwen35Core: {"auto", "device", "host"}}, Default: "auto",
-		Help: "token embedding on the GPU (device) or read in place from pinned host memory (host, Qwen3.5-core only)"},
+		Help: "token embedding on the GPU (device) or read in place from pinned RAM (host: ~0.3 GiB less VRAM on a 27B)"},
 	{Key: "cuda-graph", Type: TypeBool, Family: FamilyAll, Default: "on",
 		Help: "false = decode without CUDA Graphs (--no-cuda-graph): frees the graph allowance, slower decode"},
 	{Key: "cuda-graph-allowance-mib", Type: TypeInt, Min: f(0), Family: FamilyAll, Default: "0 (computed)",
@@ -115,12 +126,12 @@ var catalog = []Entry{
 		Lossy: true, LosslessValues: []string{"per-pass"}, Default: "per-pass",
 		Help: "KV of the looped core: last-full halves the context-growing KV, last-all also the windowed rings"},
 	// Stage 18: the other VRAM-saving options of the profile editor (§3.1).
-	{Key: "expert-residency", Type: TypeEnum, Family: FamilyAll, Values: []string{"device", "host", "disk"}, Default: "device",
+	{Key: "expert-residency", Needs: NeedsMoE, Type: TypeEnum, Family: FamilyAll, Values: []string{"device", "host", "disk"}, Default: "device",
 		Help: "Where MoE experts live: GPU, pinned host RAM (the GPU caches the most used) or read from the model file"},
-	{Key: "expert-host-mib", Type: TypeInt, Min: f(0), Family: FamilyAll, Default: "as many as fit",
+	{Key: "expert-host-mib", Needs: NeedsMoE, Type: TypeInt, Min: f(0), Family: FamilyAll, Default: "as many as fit",
 		Requires: &Requirement{Key: "expert-residency", Values: []string{"host"}},
 		Help:     "Host experts: pin at most this many MiB in RAM; the rest are read from the model file"},
-	{Key: "expert-route-bias", Type: TypeFloat, Min: f(0), Max: f(1), Family: FamilyAll, Lossy: true, LosslessValues: []string{"0"}, Default: "0",
+	{Key: "expert-route-bias", Needs: NeedsMoE, Type: TypeFloat, Min: f(0), Max: f(1), Family: FamilyAll, Lossy: true, LosslessValues: []string{"0"}, Default: "0",
 		Requires: &Requirement{Key: "expert-residency", Values: []string{"host", "disk"}},
 		Help:     "Prefer experts the GPU already holds; faster decode, answers vary between runs"},
 	{Key: "host-cache-mib", Type: TypeInt, Min: f(0), Auto: true, Family: FamilyAll, Default: "8192",
@@ -144,8 +155,19 @@ var catalog = []Entry{
 	{Key: "kv-resident", Type: TypeInt, Min: f(0), Auto: true, Words: []string{"all"}, Family: FamilyFlashNext,
 		Default: "auto (32768 with host / disk experts)",
 		Help:    "Sparse-attention KV positions kept on the GPU; the rest stays in pinned RAM (all = every position)"},
-	{Key: "expert-cache-mib", Type: TypeInt, Min: f(0), Auto: true, Family: FamilyAll, Default: "auto",
+	{Key: "expert-cache-mib", Needs: NeedsMoE, Type: TypeInt, Min: f(0), Auto: true, Family: FamilyAll, Default: "auto",
 		Help: "GPU cache (MiB) for MoE experts that live in host RAM or the model file"},
+	// Stage 40: options that were fixed fields of the page or Custom options; the launch package
+	// checks their values.
+	{Key: "max-concurrency", Type: TypeInt, Min: f(1), Max: f(64), Auto: true, Family: FamilyAll, Default: "1", elsewhere: true,
+		Help: "requests answered at the same time; each takes VRAM for its state and shares the KV cache"},
+	{Key: "spec", Type: TypeEnum, Values: []string{"none", "mtp", "dflash", "dflash2", "dspark", "dspine"}, Family: FamilyAll,
+		Default: "ninfer's", elsewhere: true, Help: "speculative decoding; On above picks the model's usual drafter"},
+	{Key: "vision-residency", Type: TypeEnum, Values: []string{"cpu", "overlay", "resident"}, Family: FamilyAll,
+		familyValues: map[string][]string{FamilyFlashNext: {"resident"}}, Default: "cpu", elsewhere: true,
+		Help: "where the vision tower runs: on the CPU, on the GPU only while it reads an image (overlay), or always on the GPU (resident)"},
+	{Key: "model-id", Type: TypeText, Family: FamilyAll, Default: "the model's", elsewhere: true,
+		Help: "name clients use in API calls"},
 	// draft-tokens without spec is rejected (except with --lookup-ngram, which is out of scope).
 	{Key: "draft-tokens", Type: TypeInt, Min: f(1), Max: f(15), Family: FamilyAll,
 		Requires: &Requirement{Key: "spec", Values: []string{"mtp", "dflash", "dflash2", "dspark", "dspine"}},
@@ -165,6 +187,19 @@ var catalog = []Entry{
 		Help: "Penalty growing with each use of a token; 0 = off"},
 	{Key: "seed", Type: TypeInt, Family: FamilyAll, Default: "random",
 		Help: "Same seed and request = same reply"},
+}
+
+// layout is the editor's fields (§3.1, §5.1). The other entries (lm-head-*, rope-*, loop-kv, …) are
+// Custom options.
+var layout = []Place{
+	{SectionServer, GroupWeights, []string{"expert-residency", "expert-host-mib", "expert-cache-mib", "embedding-residency",
+		"ngram-table", "ngram-residency", "ngram-ram-mib"}},
+	{SectionServer, GroupKV, []string{"kv-dtype", "kv-resident", "kv-headroom-mib", "max-concurrency"}},
+	{SectionServer, GroupDrafter, []string{"spec", "draft-tokens"}},
+	{SectionServer, GroupImages, []string{"vision-residency"}},
+	{SectionServer, GroupReserves, []string{"host-cache-mib", "cuda-graph"}},
+	{SectionBehavior, "", []string{"model-id", "default-reasoning-effort", "reasoning-loop", "expert-route-bias"}},
+	{SectionSampling, "", []string{"temperature", "top-p", "top-k", "min-p", "presence-penalty", "frequency-penalty", "seed"}},
 }
 
 // VisionResidencies are the vision-residency values a family accepts (nil = not restricted
@@ -230,6 +265,13 @@ func For(family string) []Entry {
 		}
 		e.Values = e.values(family)
 		out = append(out, e)
+	}
+	out = Arrange(out, layout)
+	for i := range out {
+		// without "host" the option has nothing to choose on Windows: auto is device (§8, Stage 40.1)
+		if out[i].Key == "embedding-residency" && !contains(out[i].Values, "host") {
+			out[i].Section, out[i].Group = "", ""
+		}
 	}
 	return out
 }
@@ -309,6 +351,9 @@ func Validate(opts map[string]any, family string) []string {
 			probs = append(probs, fmt.Sprintf("%s is only for %s models", k, familyNames(e)))
 			continue
 		}
+		if e.elsewhere {
+			continue
+		}
 		if msg := checkValue(e, opts[k], family); msg != "" {
 			probs = append(probs, k+" "+msg)
 		}
@@ -363,6 +408,10 @@ func checkValue(e *Entry, v any, family string) string {
 		vals := e.values(family)
 		if !contains(vals, s) {
 			return "must be one of " + strings.Join(vals, ", ")
+		}
+	case TypeText:
+		if s, ok := v.(string); !ok || strings.TrimSpace(s) == "" {
+			return "must be a text"
 		}
 	case TypePath:
 		if s, ok := v.(string); !ok || strings.TrimSpace(s) == "" {

@@ -71,12 +71,6 @@ function setAdvanced(on) {
   store("advanced", on ? "1" : "0")
 }
 
-// Fields the editor shows as fixed inputs (option names without --): the VRAM-saving option
-// set (SPEC §5.1, Stage 18 / 20). SERVER_KEYS are typed fields from the §3.1 catalog,
-// in this order; every other option is a Custom options row.
-const { SERVER_KEYS } = ChatLib
-const VISION_RESIDENCIES = ["cpu", "overlay", "resident"]
-const SPEC_VALUES = ["none", "mtp", "dflash", "dflash2", "dspark", "dspine"]
 const BUSY = ["starting", "ready", "stopping"]
 
 const S = {
@@ -88,7 +82,7 @@ const S = {
   selectedId: null,
   draft: null, // profile being edited
   free: [], // [{k, v}] rows of non-common, non-catalog options
-  catalog: { model: null, engine: "ninfer", family: "", entries: [], sampling: {} }, // options of the draft's model and its engine (§3.4)
+  catalog: { model: null, engine: "ninfer", family: "", moe: null, entries: [], sampling: {} }, // options of the draft's model and its engine (§3.4)
   dirty: false,
   logLines: [],
   metrics: { requests: [], vram: [], mem: [] }, // history of the current run (/api/metrics + SSE)
@@ -864,7 +858,7 @@ function renderModelSelect(current) {
 // The catalog and the model's sampling values for a model file.
 async function fetchCatalog(model) {
   const c = await api("GET", `/api/options/catalog?model=${encodeURIComponent(model || "")}`)
-  return { model, engine: c.engine || ChatLib.engineOf(model), family: c.family, entries: c.entries || [], sidecars: c.sidecars || null, sampling: c.sampling || {} }
+  return { model, engine: c.engine || ChatLib.engineOf(model), family: c.family, moe: c.moe ?? null, entries: c.entries || [], sidecars: c.sidecars || null, sampling: c.sampling || {} }
 }
 
 // Loads the catalog of a model file; the last one is kept until a profile opens or the models are
@@ -978,22 +972,12 @@ async function renderEditor() {
   $("f-name").value = d.name
   $("f-id").value = d.id
   renderModelSelect(d.model)
-  $("f-model-id").value = o["model-id"] ?? ""
   $("f-max-context").value = o[ChatLib.contextKey(engineOfItem(d))] ?? ""
-  const spec = $("f-spec")
-  spec.replaceChildren(el("option", { value: "", textContent: "server default" }), ...SPEC_VALUES.map((v) => el("option", { value: v, textContent: v })))
-  if (o.spec != null && !SPEC_VALUES.includes(String(o.spec))) spec.append(el("option", { value: String(o.spec), textContent: String(o.spec) }))
-  spec.value = o.spec ?? ""
   $("f-vision").checked = o.vision === true
-  const res = $("f-vision-residency")
-  res.replaceChildren(el("option", { value: "", textContent: "server default (cpu)" }), ...VISION_RESIDENCIES.map((v) => el("option", { value: v, textContent: v })))
-  if (o["vision-residency"] != null && !VISION_RESIDENCIES.includes(String(o["vision-residency"])))
-    res.append(el("option", { value: String(o["vision-residency"]), textContent: `${o["vision-residency"]} (not in the list)` }))
-  res.value = o["vision-residency"] ?? ""
   renderEngineFields()
-  renderMem(o)
+  renderFields(o)
   renderSampling(o)
-  S.free = ChatLib.splitOptions(o, ChatLib.fieldKeys(S.catalog.entries.map((e) => e.key), draftEngine())).free
+  S.free = ChatLib.splitOptions(o, ChatLib.fieldKeys(S.catalog.entries, draftEngine())).free
   // ninfer's image switch shows true / false only: another value is a row
   if (!isBasalt() && !isLlama() && o.vision != null && typeof o.vision !== "boolean") S.free.unshift({ k: "vision", v: String(o.vision) })
   renderFree()
@@ -1026,11 +1010,11 @@ async function renderEditor() {
   schedulePreview()
 }
 
-// Catalog entries shown in Server options, in SERVER_KEYS order (those the model's family has).
-const serverEntries = () => ChatLib.serverKeys(draftEngine()).map((k) => S.catalog.entries.find((e) => e.key === k)).filter(Boolean)
-
-// Catalog entries of the Sampling section (§3.7), in ChatLib's order.
-const samplingEntries = () => ChatLib.samplingKeys(draftEngine()).map((k) => S.catalog.entries.find((e) => e.key === k)).filter(Boolean)
+// Catalog entries of the Server options and Model behavior sections, of both, and of Sampling (§3.7).
+const serverEntries = () => ChatLib.sectionEntries(S.catalog.entries, "server")
+const behaviorEntries = () => ChatLib.sectionEntries(S.catalog.entries, "behavior")
+const fieldEntries = () => [...serverEntries(), ...behaviorEntries()]
+const samplingEntries = () => ChatLib.sectionEntries(S.catalog.entries, "sampling")
 
 // The drafter "On" and the Image input switch pick per model family (ChatLib, SPEC §5.5, §3.1).
 const defaultSpec = () => ChatLib.defaultSpec(S.catalog.family)
@@ -1045,22 +1029,24 @@ function visionHint() {
 // Tables (files) that match the draft's model (§3.3).
 const matchingTables = () => S.tables.filter((t) => S.draft && (t.models || []).includes(S.draft.model)).map((t) => t.file)
 
-// The form field of an option a catalog requirement names (spec is a basic field).
-const optionField = (key) => $(key === "spec" && !isBasalt() ? "f-spec" : `mem-${key}`)
+// The form field of a Server options / Model behavior entry, and its text ("" when the model has no
+// such field).
+const optionField = (key) => $(`mem-${key}`)
+const optionText = (key) => (optionField(key) || { value: "" }).value
 
-// After a change of the option key: clears the Server options fields that need another value of
+// After a change of the option key: clears the fields that need another value of
 // it (expert-host-mib without host experts, draft-tokens without a drafter).
 function clearUnmet(key) {
-  for (const x of serverEntries()) {
+  for (const x of fieldEntries()) {
     const f = x.requires && x.requires.key === key && !requirementMet(x) && $(`mem-${x.key}`)
     if (f) f.value = ""
   }
 }
 
 function setVision(on) {
-  if (on) $("f-vision-residency").value = defaultVisionResidency()
-  else {
-    $("f-vision-residency").value = ""
+  const res = optionField("vision-residency")
+  if (res) res.value = on ? defaultVisionResidency() : ""
+  if (!on) {
     const i = S.free.findIndex((r) => r.k.trim() === "vision-max-merged") // turning images off removes all vision options
     if (i >= 0) {
       S.free.splice(i, 1)
@@ -1074,13 +1060,13 @@ function setVision(on) {
 function renderBasicControls() {
   const ctx = Number($("f-max-context").value)
   for (const c of $("ctx-chips").children) c.classList.toggle("on", Number(c.dataset.ctx) === ctx)
-  const spec = $("f-spec").value
+  const spec = optionText("spec")
   const on = spec !== "" && spec !== "none"
   for (const b of $("spec-seg").children) b.classList.toggle("on", spec !== "" && (b.dataset.on === "1") === on)
   $("spec-hint").textContent = on
     ? `Faster replies, uses some VRAM (${spec}).`
     : spec === "" ? "Server default. On = faster replies, uses some VRAM." : "Faster replies, uses some VRAM."
-  const res = $("f-vision-residency").value
+  const res = optionText("vision-residency")
   $("vision-hint").textContent = visionHint() + ($("f-vision").checked && res && res !== defaultVisionResidency() ? ` (${res})` : "")
   // measured with other vision options than the form has now (§5.5, Stage 13.5): a hint only
   const mismatch = ChatLib.visionMismatch({ vision: $("f-vision").checked, "vision-residency": res }, S.draft && S.draft.measured)
@@ -1088,7 +1074,7 @@ function renderBasicControls() {
     $(id).textContent = mismatch
     $(id).classList.toggle("hidden", !mismatch)
   }
-  for (const e of serverEntries()) {
+  for (const e of fieldEntries()) {
     const f = e.requires && $(`mem-${e.key}`)
     if (f) f.disabled = ChatLib.fieldLocked(requirementMet(e), f.value, document.activeElement === f) // e.g. host experts only (§3.1)
   }
@@ -1097,7 +1083,8 @@ function renderBasicControls() {
 }
 
 function setSpec(on) {
-  const sel = $("f-spec")
+  const sel = optionField("spec")
+  if (!sel) return // the catalog could not be read
   if (on) {
     if (sel.value === "" || sel.value === "none") sel.value = defaultSpec()
     const dt = $("mem-draft-tokens")
@@ -1124,12 +1111,14 @@ function requirementMet(e) {
   return !!f && (e.requires.values.includes(f.value) || (!!e.requires.allowUnset && f.value === ""))
 }
 
-// Server options: one typed field per SERVER_KEYS catalog entry; empty = ninfer default.
-function renderMem(o) {
+// Server options (by group) and Model behavior: one typed field per catalog entry of the section;
+// empty = the engine's default.
+function renderFields(o) {
   const fam = ChatLib.familyLabel(draftEngine(), S.catalog.family)
   const engName = isBasalt() ? "Basalt" : isLlama() ? "llama.cpp" : ""
-  $("mem-family").textContent = fam ? `(${engName ? `${engName}, ` : ""}model family: ${fam})` : engName ? `(${engName})` : "(options for all models)"
-  const rows = serverEntries().map((e) => {
+  const kind = S.catalog.moe == null ? "MoE or dense: not known" : ChatLib.moeLabel(S.catalog.moe)
+  $("mem-family").textContent = `(${[engName, fam && `model family: ${fam}`, kind].filter(Boolean).join(", ")})`
+  const row = (e) => {
     const id = `mem-${e.key}`
     const cur = o[e.key]
     const def = e.default ? `default (${e.default})` : "default"
@@ -1158,21 +1147,26 @@ function renderMem(o) {
       })
     } else {
       const range = ChatLib.rangeText(e)
-      field = el("input", { id, type: "text", spellcheck: false, inputMode: e.type === "int" ? "numeric" : "decimal", placeholder: range ? `${def}, ${range}` : def })
+      field = el("input", { id, type: "text", spellcheck: false, inputMode: e.type === "int" ? "numeric" : e.type === "text" ? "text" : "decimal", placeholder: range ? `${def}, ${range}` : def })
       field.addEventListener("input", changed)
     }
     field.value = cur == null ? "" : String(cur)
     const lossy = lossyText(e)
     const scope = e.scope ? el("span", { class: "badge", textContent: e.scope, title: e.scope === "entry" ? "model entry option" : "engine option" }) : null
-    const name = el("span", { class: "name", title: e.key }, e.key, " ", lossy ? el("span", { class: "badge warn", textContent: lossy }) : null, scope)
+    const note = ChatLib.kindNote(e, S.catalog.moe)
+    const only = note ? el("span", { class: "badge", textContent: note, title: "The model file does not tell whether the model is MoE or dense" }) : null
+    const name = el("span", { class: "name", title: e.key }, e.key, " ", lossy ? el("span", { class: "badge warn", textContent: lossy }) : null, scope, only)
     const extra = (e.excludes && e.excludes.length ? ` (not with ${e.excludes.join(", ")})` : "") + (e.requires ? ` (only with ${e.requires.key} = ${e.requires.values.join(" or ")})` : "")
     const desc = el("span", { class: "desc", textContent: e.help + extra, title: e.help })
     field.classList.add("input")
+    field.setAttribute("aria-label", e.key)
     if (e.requires) field.addEventListener("blur", renderBasicControls) // left empty: lock it now
     const rm = el("button", { class: "btn ghost icon", title: `Clear (use ${engName || "server"} default)`, onclick: () => { field.value = ""; changed() } }, icon("x"))
     return el("div", { class: "opt mem" + (cur == null ? " unset" : "") }, name, field, desc, rm)
-  })
-  $("mem-options").replaceChildren(...rows)
+  }
+  const groups = (entries) => ChatLib.fieldGroups(entries).flatMap((g) => [g.group ? el("div", { class: "subhead", textContent: g.group }) : null, ...g.entries.map(row)]).filter(Boolean)
+  $("mem-options").replaceChildren(...groups(serverEntries()))
+  $("behavior-options").replaceChildren(...groups(behaviorEntries()))
 }
 
 // Sampling defaults (§3.7): fields filled with the model's values; only a different value is stored
@@ -1249,16 +1243,13 @@ function readForm() {
   }
   set(ChatLib.contextKey(draftEngine()), $("f-max-context").value, ChatLib.typedNumber)
   if (!isBasalt() && !isLlama()) {
-    // ninfer's basic fields; Basalt's spec / vision are Server options fields (§3.4)
-    set("model-id", $("f-model-id").value, (t) => t)
-    set("spec", $("f-spec").value, (t) => t)
+    // ninfer's image switch; Basalt's vision is a Server options field (§3.4)
     if ($("f-vision").checked) o.vision = true
     else if (S.stored.vision === false) o.vision = false
-    set("vision-residency", $("f-vision-residency").value, (t) => t)
   }
-  for (const e of serverEntries()) {
+  for (const e of fieldEntries()) {
     const f = $(`mem-${e.key}`)
-    if (f) set(e.key, f.value, e.type === "enum" || e.type === "path" ? (t) => t : e.type === "int" || e.type === "float" ? ChatLib.typedNumber : typed)
+    if (f) set(e.key, f.value, e.type === "enum" || e.type === "path" || e.type === "text" ? (t) => t : e.type === "int" || e.type === "float" ? ChatLib.typedNumber : typed)
   }
   for (const e of samplingEntries()) {
     const f = $(`samp-${e.key}`)
@@ -2616,7 +2607,7 @@ async function init() {
   setInterval(() => {
     if ((serverBusy() || S.liveShown) && !$("tab-monitor").classList.contains("hidden")) renderStats()
   }, 1000)
-  for (const id of ["f-name", "f-model-id", "f-max-context", "f-sd-step", "f-sd-min", "f-strict-only", "f-notes"])
+  for (const id of ["f-name", "f-max-context", "f-sd-step", "f-sd-min", "f-strict-only", "f-notes"])
     $(id).addEventListener("input", changed)
   for (const id of ["f-price-in", "f-price-cached", "f-price-out"])
     $(id).addEventListener("input", () => {
@@ -2624,19 +2615,15 @@ async function init() {
       renderUsage()
     })
   $("btn-usage-reset").onclick = resetUsage
-  for (const id of ["f-model", "f-vision-residency", "f-sd-enabled", "f-strict"]) $(id).addEventListener("change", changed)
-  $("f-spec").addEventListener("change", () => {
-    clearUnmet("spec") // draft-tokens needs a drafter
-    changed()
-  })
+  for (const id of ["f-model", "f-sd-enabled", "f-strict"]) $(id).addEventListener("change", changed)
   $("f-vision").addEventListener("change", (e) => setVision(e.target.checked))
   // another model may have another family: re-render the memory section from the form
   // (with image input on, a switch to Inkling 2 or Flash-Next moves the vision tower to a
   // residency that family takes)
   $("f-model").addEventListener("change", async () => {
     await redrawDraft()
-    const res = $("f-vision-residency")
-    const fix = $("f-vision").checked && ChatLib.visionResidencyFix(S.catalog.family, res.value)
+    const res = optionField("vision-residency")
+    const fix = res && $("f-vision").checked && ChatLib.visionResidencyFix(S.catalog.family, res.value)
     if (fix) {
       res.value = fix
       changed()

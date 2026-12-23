@@ -572,7 +572,7 @@ func TestPageHasMemorySection(t *testing.T) {
 		}
 	}
 	js := string(e.do(t, "GET", "/app.js", "").body)
-	for _, s := range []string{"/api/options/catalog", "function renderMem"} {
+	for _, s := range []string{"/api/options/catalog", "function renderFields"} {
 		if !strings.Contains(js, s) {
 			t.Fatalf("app.js has no %q", s)
 		}
@@ -599,8 +599,8 @@ func TestNewModelsReportedOnce(t *testing.T) {
 func TestEditorVRAMSavingFields(t *testing.T) {
 	e := newEnv(t, false)
 	page := string(e.do(t, "GET", "/", "").body)
-	for _, s := range []string{`id="f-model"`, `id="f-model-id"`, `id="f-max-context"`, `id="f-spec"`, `id="spec-seg"`,
-		`id="f-vision"`, `id="f-vision-residency"`, `id="mem-options"`, `id="free-options"`, "Server options"} {
+	for _, s := range []string{`id="f-model"`, `id="f-max-context"`, `id="spec-seg"`,
+		`id="f-vision"`, `id="mem-options"`, `id="behavior-options"`, `id="free-options"`, "Server options"} {
 		if !strings.Contains(page, s) {
 			t.Fatalf("index.html has no %q", s)
 		}
@@ -618,18 +618,17 @@ func TestEditorVRAMSavingFields(t *testing.T) {
 			t.Fatalf("index.html still has %q", s)
 		}
 	}
-	// the field lists live in chatlib.js (Node-tested, Stage 20.4)
+	// the fields come from the catalog (Stage 40); chatlib.js has the basic ones only
 	js := string(e.do(t, "GET", "/app.js", "").body)
 	lib := string(e.do(t, "GET", "/chatlib.js", "").body)
 	for _, s := range []string{
-		`const COMMON = ["model-id", "max-context", "spec", "vision", "vision-residency"]`,
-		`"kv-dtype", "expert-residency", "expert-host-mib", "expert-route-bias", "expert-cache-mib", "host-cache-mib",`,
+		`["max-context", "vision"]`, `(e) => e.section`,
 	} {
 		if !strings.Contains(lib, s) {
 			t.Fatalf("chatlib.js has no %q", s)
 		}
 	}
-	if !strings.Contains(js, "ChatLib.splitOptions(o, ChatLib.fieldKeys(S.catalog.entries.map((e) => e.key), draftEngine()))") {
+	if !strings.Contains(js, "ChatLib.splitOptions(o, ChatLib.fieldKeys(S.catalog.entries, draftEngine()))") {
 		t.Fatal("app.js does not split the options by the catalog's field keys")
 	}
 	for _, s := range []string{"f-max-concurrency", "f-prefill-chunk", "f-default-max-tokens", "f-vision-max-merged"} {
@@ -639,13 +638,19 @@ func TestEditorVRAMSavingFields(t *testing.T) {
 	}
 	var c struct {
 		Entries []struct {
-			Key string `json:"key"`
+			Key     string `json:"key"`
+			Section string `json:"section"`
+			Group   string `json:"group"`
+			Needs   string `json:"needs"`
 		} `json:"entries"`
 	}
 	e.do(t, "GET", "/api/options/catalog?model=Inkling-2-Mini-GSQ-RCO-IQ3_S-ninfer-v3.ninfer", "").json(t, &c)
 	have := map[string]bool{}
 	for _, x := range c.Entries {
 		have[x.Key] = true
+		if x.Key == "expert-cache-mib" && (x.Section != "server" || x.Group != "Weights" || x.Needs != "moe") {
+			t.Fatalf("%+v", x)
+		}
 	}
 	for _, k := range []string{"kv-dtype", "expert-residency", "expert-host-mib", "expert-route-bias", "host-cache-mib", "default-reasoning-effort", "reasoning-loop"} {
 		if !have[k] {
@@ -971,7 +976,7 @@ func TestChatBodyLimit(t *testing.T) {
 func TestPageHasVisionSwitch(t *testing.T) {
 	e := newEnv(t, true)
 	page := string(e.do(t, "GET", "/", "").body)
-	for _, s := range []string{`id="f-vision"`, "Image input", `id="vision-hint"`, `id="f-vision-residency"`} {
+	for _, s := range []string{`id="f-vision"`, "Image input", `id="vision-hint"`} {
 		if !strings.Contains(page, s) {
 			t.Fatalf("index.html has no %q", s)
 		}
@@ -981,7 +986,7 @@ func TestPageHasVisionSwitch(t *testing.T) {
 	}
 	js := string(e.do(t, "GET", "/app.js", "").body)
 	for _, s := range []string{"function setVision", "ChatLib.defaultVisionResidency(S.catalog.family)", "o.vision = true",
-		`"vision-residency"`, `"vision-max-merged"`, "Uses a little GPU memory (~0.2 GiB)."} {
+		`optionField("vision-residency")`, `"vision-max-merged"`, "Uses a little GPU memory (~0.2 GiB)."} {
 		if !strings.Contains(js, s) {
 			t.Fatalf("app.js has no %q", s)
 		}

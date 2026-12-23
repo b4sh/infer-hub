@@ -116,7 +116,7 @@ func TestLlamaUIPage(t *testing.T) {
 		}
 	}
 	lib := string(e.do(t, "GET", "/chatlib.js", "").body)
-	for _, s := range []string{`const LLAMA_COMMON = ["ctx-size"]`, `"muse-glimmer": "Muse Glimmer"`, `if (/\.gguf$/i.test(m)) return "llamacpp"`} {
+	for _, s := range []string{`engine === "llamacpp" ? ["ctx-size"]`, `"muse-glimmer": "Muse Glimmer"`, `if (/\.gguf$/i.test(m)) return "llamacpp"`} {
 		if !strings.Contains(lib, s) {
 			t.Fatalf("chatlib.js has no %q", s)
 		}

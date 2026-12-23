@@ -566,19 +566,78 @@ test("splitOptions: fixed keys to fields, the rest to sorted Custom rows", () =>
   assert.deepEqual(L.splitOptions(undefined, fieldKeys), { fields: {}, free: [] })
 })
 
-test("splitOptions with the Stage 20 keys: flashnext fields, other families keep them as rows", () => {
-  const o = { "ngram-table": "Qwen4-ngram-table.ninfer", "ngram-residency": "disk", "ngram-ram-mib": 4096, "kv-resident": "all", "expert-cache-mib": "auto", "draft-tokens": 3, "cuda-graph": true, spec: "mtp", vision: true, "vision-residency": "resident", "max-concurrency": 2 }
-  const flash = ["kv-dtype", "expert-residency", "ngram-table", "ngram-residency", "ngram-ram-mib", "kv-resident", "expert-cache-mib", "draft-tokens", "cuda-graph", "gdn-state-fp16"]
-  const keys = L.fieldKeys(flash)
-  assert.deepEqual(keys, [...L.COMMON, "ngram-table", "ngram-residency", "ngram-ram-mib", "kv-resident", "kv-dtype", "expert-residency", "expert-cache-mib", "draft-tokens", "cuda-graph"])
-  const { fields, free } = L.splitOptions(o, keys)
-  assert.deepEqual(Object.keys(fields).sort(), ["cuda-graph", "draft-tokens", "expert-cache-mib", "kv-resident", "ngram-ram-mib", "ngram-residency", "ngram-table", "spec", "vision", "vision-residency"])
-  assert.deepEqual(free, [{ k: "max-concurrency", v: "2" }])
-  // a model of another family has no ngram / kv-resident entries: those options stay as rows
-  const other = L.splitOptions(o, L.fieldKeys(["kv-dtype", "expert-cache-mib", "draft-tokens", "cuda-graph"]))
-  assert.deepEqual(other.free.map((r) => r.k), ["kv-resident", "max-concurrency", "ngram-ram-mib", "ngram-residency", "ngram-table"])
-  assert.equal(other.fields["draft-tokens"], 3)
-  assert.deepEqual(L.fieldKeys(undefined), L.COMMON)
+// Stage 40: the catalog decides which options are fields, where and in what order (SPEC §5.1).
+// entries("Weights: a b!moe | KV cache: c", "x!moe", "temp") -> server, behavior and sampling entries.
+const entries = (server, behavior = "", sampling = "") => {
+  const one = (section, group) => (w) => {
+    const [key, needs] = w.split("!")
+    return { key, section, ...(group ? { group } : {}), ...(needs ? { needs } : {}) }
+  }
+  const words = (t) => t.split(" ").filter(Boolean)
+  return [
+    ...server.split(" | ").filter(Boolean).flatMap((g) => { const [name, keys] = g.split(": "); return words(keys).map(one("server", name)) }),
+    ...words(behavior).map(one("behavior")), ...words(sampling).map(one("sampling")),
+  ]
+}
+// what the API sends for a model of a kind: the entries the other kind needs are left out
+const forKind = (es, moe) => es.filter((e) => moe == null || !e.needs || (e.needs === "moe") === moe)
+const CATALOGS = {
+  ninfer: entries("Weights: expert-residency!moe expert-host-mib!moe expert-cache-mib!moe embedding-residency | KV cache: kv-dtype kv-headroom-mib max-concurrency | Drafter: spec draft-tokens | Images: vision-residency | Reserves and caches: host-cache-mib cuda-graph",
+    "model-id default-reasoning-effort reasoning-loop expert-route-bias!moe", "temperature top-p"),
+  basalt: [{ key: "max-context" }, ...entries("Weights: resident-budget-gib!moe | KV cache: kv max-running | Drafter: spec | Images: vision | Reserves and caches: vram-reserve-mib", "reasoning-effort", "temperature")],
+  llamacpp: [{ key: "ctx-size" }, ...entries("Weights: n-gpu-layers n-cpu-moe!moe moe-cache-mib!moe n-cpu-ffn!dense | KV cache: cache-type-k kv-offload | Images: mmproj", "jinja", "temp")],
+}
+const layout = (es) => L.fieldGroups(L.sectionEntries(es, "server")).map((g) => `${g.group}: ${g.entries.map((e) => e.key).join(" ")}`).join(" | ")
+
+test("fields and groups per engine and kind of model", () => {
+  const want = {
+    ninfer: {
+      true: "Weights: expert-residency expert-host-mib expert-cache-mib embedding-residency | KV cache: kv-dtype kv-headroom-mib max-concurrency | Drafter: spec draft-tokens | Images: vision-residency | Reserves and caches: host-cache-mib cuda-graph",
+      false: "Weights: embedding-residency | KV cache: kv-dtype kv-headroom-mib max-concurrency | Drafter: spec draft-tokens | Images: vision-residency | Reserves and caches: host-cache-mib cuda-graph",
+    },
+    basalt: {
+      true: "Weights: resident-budget-gib | KV cache: kv max-running | Drafter: spec | Images: vision | Reserves and caches: vram-reserve-mib",
+      false: "KV cache: kv max-running | Drafter: spec | Images: vision | Reserves and caches: vram-reserve-mib", // no empty group
+    },
+    llamacpp: {
+      true: "Weights: n-gpu-layers n-cpu-moe moe-cache-mib | KV cache: cache-type-k kv-offload | Images: mmproj",
+      false: "Weights: n-gpu-layers n-cpu-ffn | KV cache: cache-type-k kv-offload | Images: mmproj",
+    },
+  }
+  for (const eng of Object.keys(want)) {
+    for (const moe of [true, false]) assert.equal(layout(forKind(CATALOGS[eng], moe)), want[eng][moe], `${eng} ${moe}`)
+    // unknown: every field, those of one kind with a note
+    const all = CATALOGS[eng]
+    assert.equal(L.sectionEntries(all, "server").length, all.filter((e) => e.section === "server").length)
+    for (const e of all) {
+      assert.equal(L.kindNote(e, null), e.needs === "moe" ? "MoE only" : e.needs === "dense" ? "dense only" : "")
+      assert.equal(L.kindNote(e, true), "")
+      assert.equal(L.kindNote(e, false), "")
+    }
+  }
+  assert.deepEqual(L.sectionEntries(CATALOGS.ninfer, "behavior").map((e) => e.key), ["model-id", "default-reasoning-effort", "reasoning-loop", "expert-route-bias"])
+  assert.deepEqual(L.fieldGroups([]), [])
+  assert.deepEqual(L.sectionEntries(undefined, "server"), [])
+})
+
+test("an option of the other kind is a Custom row; MoE -> dense -> MoE keeps every value", () => {
+  const cases = {
+    ninfer: { "max-context": 32768, vision: true, "expert-residency": "host", "expert-host-mib": 4096, "expert-route-bias": 0.25, "kv-dtype": "int8", "model-id": "123", temperature: 0.6, "lm-head-q6": true },
+    basalt: { "max-context": 65536, "resident-budget-gib": 6.5, kv: "int8", spec: 0, "suffix-draft": "8" },
+    llamacpp: { "ctx-size": 32768, "n-cpu-moe": 12, "moe-cache-mib": 2048, "kv-offload": false, jinja: true },
+  }
+  const rows = { ninfer: ["expert-host-mib", "expert-residency", "expert-route-bias", "lm-head-q6"], basalt: ["resident-budget-gib", "suffix-draft"], llamacpp: ["moe-cache-mib", "n-cpu-moe"] }
+  for (const [eng, options] of Object.entries(cases)) {
+    let o = options
+    for (const moe of [true, false, true, null]) {
+      const { fields, free } = L.splitOptions(o, L.fieldKeys(forKind(CATALOGS[eng], moe), eng))
+      if (moe === false) assert.deepEqual(free.map((r) => r.k), rows[eng], eng)
+      const merged = L.mergeRows(fields, free, o) // as the editor reads the form back
+      assert.equal(merged.error, "")
+      assert.deepEqual(merged.options, options, `${eng} ${moe}`)
+      o = merged.options
+    }
+  }
 })
 
 // Stage 21.9: the option split per engine (§3.4).
@@ -591,34 +650,27 @@ test("engineOf: the model file's extension picks the engine", () => {
   assert.equal(L.engineOf(undefined), "ninfer")
 })
 
-test("fieldKeys per engine: Basalt has max-context basic and its catalog as Server options", () => {
-  const basaltCatalog = ["max-context", "kv", "max-running", "ram-reserve-mib", "checkpoint-pool-mib", "resident-budget-gib", "vram-reserve-mib", "spec", "drafter", "vision", "reasoning-effort"]
-  const keys = L.fieldKeys(basaltCatalog, "basalt")
-  assert.deepEqual(keys, ["max-context", "kv", "max-running", "spec", "drafter", "vision", "reasoning-effort", "ram-reserve-mib", "checkpoint-pool-mib", "resident-budget-gib", "vram-reserve-mib"])
-  // a family without drafter (only qwen4exp has it)
-  assert.ok(!L.fieldKeys(basaltCatalog.filter((k) => k !== "drafter"), "basalt").includes("drafter"))
-  // ninfer keys are not Basalt fields, even when named in the catalog
-  assert.deepEqual(L.fieldKeys(["kv-dtype", "kv"], "basalt"), ["max-context", "kv"])
-  assert.deepEqual(L.fieldKeys(["kv-dtype", "kv"], "ninfer"), [...L.COMMON, "kv-dtype"])
-  assert.deepEqual(L.fieldKeys(["kv-dtype"]), [...L.COMMON, "kv-dtype"]) // ninfer is the default
+test("fieldKeys per engine: the basic options and the entries with a section", () => {
+  assert.deepEqual(L.fieldKeys(CATALOGS.basalt, "basalt"), ["max-context", "resident-budget-gib", "kv", "max-running", "spec", "vision", "vram-reserve-mib", "reasoning-effort", "temperature"])
+  assert.deepEqual(L.fieldKeys(entries("KV cache: kv-dtype")), ["max-context", "vision", "kv-dtype"]) // ninfer is the default
+  assert.deepEqual(L.fieldKeys([{ key: "loop-kv" }], "ninfer"), ["max-context", "vision"]) // no section = no field
+  assert.deepEqual(L.fieldKeys(undefined), ["max-context", "vision"])
   assert.deepEqual(L.commonKeys("basalt"), ["max-context"])
-  assert.deepEqual(L.serverKeys("ninfer"), L.SERVER_KEYS)
+  assert.deepEqual(L.commonKeys("llamacpp"), ["ctx-size"])
 })
 
-test("splitOptions per engine: a Basalt profile's options; ninfer options left over become rows", () => {
-  const o = { "max-context": 32768, kv: "int8", "max-running": 1, "ram-reserve-mib": 3072, "checkpoint-pool-mib": 1024, spec: 3, drafter: "mtp", "suffix-draft": true }
-  const cat = ["max-context", "kv", "max-running", "ram-reserve-mib", "checkpoint-pool-mib", "resident-budget-gib", "vram-reserve-mib", "spec", "drafter", "vision", "reasoning-effort"]
-  const { fields, free } = L.splitOptions(o, L.fieldKeys(cat, "basalt"))
-  assert.deepEqual(Object.keys(fields).sort(), ["checkpoint-pool-mib", "drafter", "kv", "max-context", "max-running", "ram-reserve-mib", "spec"])
+test("splitOptions per engine: options of another engine left over become rows", () => {
+  const o = { "max-context": 32768, kv: "int8", "max-running": 1, spec: 3, "suffix-draft": true }
+  const { fields, free } = L.splitOptions(o, L.fieldKeys(CATALOGS.basalt, "basalt"))
+  assert.deepEqual(Object.keys(fields).sort(), ["kv", "max-context", "max-running", "spec"])
   assert.deepEqual(free, [{ k: "suffix-draft", v: "true" }])
   // a ninfer profile switched to a .basalt model: model-id, vision-residency, kv-dtype are rows
   const n = { "model-id": "m", "max-context": 16384, spec: "none", "vision-residency": "cpu", "kv-dtype": "fp8" }
-  const b = L.splitOptions(n, L.fieldKeys(cat, "basalt"))
+  const b = L.splitOptions(n, L.fieldKeys(CATALOGS.basalt, "basalt"))
   assert.deepEqual(Object.keys(b.fields).sort(), ["max-context", "spec"])
   assert.deepEqual(b.free.map((r) => r.k), ["kv-dtype", "model-id", "vision-residency"])
   // and back: Basalt's kv / max-running are rows for ninfer
-  const back = L.splitOptions(o, L.fieldKeys(["kv-dtype"], "ninfer"))
-  assert.deepEqual(back.free.map((r) => r.k), ["checkpoint-pool-mib", "drafter", "kv", "max-running", "ram-reserve-mib", "suffix-draft"])
+  assert.deepEqual(L.splitOptions(o, L.fieldKeys(CATALOGS.ninfer, "ninfer")).free.map((r) => r.k), ["kv", "max-running", "suffix-draft"])
 })
 
 test("family and engine labels, new profile options per engine", () => {
@@ -645,16 +697,15 @@ test("llama.cpp: engine, labels, option split, new profile, context key", () => 
   assert.deepEqual(L.newProfileOptions("llamacpp"), { "ctx-size": 32768 })
   assert.equal(L.contextKey("llamacpp"), "ctx-size")
   assert.equal(L.contextKey("basalt"), "max-context")
-  assert.deepEqual(L.commonKeys("llamacpp"), ["ctx-size"])
-  const cat = ["ctx-size", "n-gpu-layers", "fit", "mmproj", "model-draft", "spec-type", "temp", "flash-attn"]
-  assert.deepEqual(L.fieldKeys(cat, "llamacpp"), ["ctx-size", "n-gpu-layers", "fit", "flash-attn", "mmproj", "model-draft", "spec-type", "temp"])
+  const cat = [{ key: "ctx-size" }, ...entries("Weights: n-gpu-layers fit | Drafter: model-draft spec-type | Images: mmproj", "", "temp")]
+  assert.deepEqual(L.fieldKeys(cat, "llamacpp"), ["ctx-size", "n-gpu-layers", "fit", "model-draft", "spec-type", "mmproj", "temp"])
   const o = { "ctx-size": 32768, fit: "on", mmproj: "mmproj-x.gguf", "spec-type": "draft-dflash", "max-context": 16384, "no-warmup": true }
   const { fields, free } = L.splitOptions(o, L.fieldKeys(cat, "llamacpp"))
   assert.deepEqual(Object.keys(fields).sort(), ["ctx-size", "fit", "mmproj", "spec-type"])
   // ninfer keys and unknown llama-server options are Custom rows
   assert.deepEqual(free.map((r) => r.k), ["max-context", "no-warmup"])
   // and the llama.cpp keys are rows for ninfer
-  assert.deepEqual(L.splitOptions(o, L.fieldKeys(["kv-dtype"], "ninfer")).free.map((r) => r.k), ["ctx-size", "fit", "mmproj", "no-warmup", "spec-type"])
+  assert.deepEqual(L.splitOptions(o, L.fieldKeys(entries("KV cache: kv-dtype"), "ninfer")).free.map((r) => r.k), ["ctx-size", "fit", "mmproj", "no-warmup", "spec-type"])
 })
 
 test("llama.cpp sidecar pickers: the model folder's files, none, a foreign value kept", () => {
@@ -1392,18 +1443,14 @@ test("firstOf: the first message and the count of the others", () => {
 })
 
 // Stage 34: the Sampling section (SPEC §3.7, §5.1).
-test("sampling keys: fields of their own per engine, not Server options", () => {
-  const engines = { ninfer: "temperature", basalt: "temperature", llamacpp: "temp" }
-  for (const [eng, temp] of Object.entries(engines)) {
-    const keys = L.samplingKeys(eng)
-    assert.equal(keys[0], temp)
-    assert.deepEqual(keys.filter((k) => L.serverKeys(eng).includes(k)), [], eng)
+test("sampling options are fields of their own section", () => {
+  for (const [eng, temp] of Object.entries({ ninfer: "temperature", basalt: "temperature", llamacpp: "temp" })) {
+    assert.equal(L.sectionEntries(CATALOGS[eng], "sampling")[0].key, temp)
     // options a profile already has (Custom options before) become fields
-    const { fields, free } = L.splitOptions({ [temp]: 0.6, "top-k": 5, foo: 1 }, L.fieldKeys(keys, eng))
-    assert.deepEqual(fields, { [temp]: 0.6, "top-k": 5 })
+    const { fields, free } = L.splitOptions({ [temp]: 0.6, foo: 1 }, L.fieldKeys(CATALOGS[eng], eng))
+    assert.deepEqual(fields, { [temp]: 0.6 })
     assert.deepEqual(free, [{ k: "foo", v: "1" }])
   }
-  assert.ok(L.samplingKeys("basalt").includes("repetition-penalty") && !L.samplingKeys("ninfer").includes("repetition-penalty"))
 })
 
 test("samplingChanged: only a value other than the model's counts; empty = the model's", () => {

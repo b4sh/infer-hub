@@ -3,6 +3,7 @@ package llamacpp
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -12,7 +13,7 @@ import (
 )
 
 func catalogEntry(key string) (memopts.Entry, bool) {
-	for _, e := range catalog {
+	for _, e := range slices.Concat(catalog, added) {
 		if e.Key == key {
 			return e, true
 		}

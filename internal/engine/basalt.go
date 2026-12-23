@@ -30,7 +30,9 @@ func (basaltEngine) Catalog(family string) []memopts.Entry { return basalt.Catal
 func (basaltEngine) Validate(p *config.Profile) error { return basalt.Validate(p) }
 
 func (basaltEngine) Warnings(p *config.Profile, modelsDir string) []string {
-	return basalt.Warnings(p.Options, basalt.Family(p.ModelPath(modelsDir)))
+	path := p.ModelPath(modelsDir)
+	kind, opts := kindWarnings(Basalt, p.Options, path)
+	return append(kind, basalt.Warnings(opts, basalt.Family(path))...)
 }
 
 func (basaltEngine) Sampling(modelPath string) map[string]float64 { return basalt.Sampling(modelPath) }

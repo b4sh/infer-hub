@@ -153,13 +153,17 @@
           <details id="server-options-card">
             <summary><svg class="i chev"><use href="#i-chev"/></svg>Server options <span class="sub" id="mem-family"></span></summary>
             <div class="body"><div class="form cols3">
-              <div class="field ninfer-only"><label for="f-model-id">Model ID</label><input id="f-model-id" class="input mono" type="text" spellcheck="false" placeholder="server default"><span class="hint">Name clients use in API calls.</span></div>
-              <div class="field ninfer-only"><label for="f-spec">Speculative decoding</label><select id="f-spec"></select><span class="hint">Drafter; On above picks the model's usual one.</span></div>
-              <div class="field ninfer-only"><label for="f-vision-residency">Vision residency</label><select id="f-vision-residency"></select><span class="hint">Where the vision tower runs (cpu / overlay / resident).</span></div>
               <div class="field"><label for="f-id">Profile ID</label><input id="f-id" class="input mono" type="text" disabled></div>
             </div>
               <p class="hint" id="mem-hint">Empty = ninfer default. <span class="badge warn">lossy</span> options change the output. Other ninfer options: Custom options.</p>
               <div id="mem-options" class="mem-list"></div>
+            </div>
+          </details>
+          <details id="behavior-card">
+            <summary><svg class="i chev"><use href="#i-chev"/></svg>Model behavior</summary>
+            <div class="body">
+              <p class="hint">How the model answers when a request does not say; no effect on memory. Empty = the engine's default.</p>
+              <div id="behavior-options" class="mem-list"></div>
             </div>
           </details>
           <details id="sampling-card">

@@ -24,8 +24,8 @@ func TestFreeOptionsAPI(t *testing.T) {
 		warnings    []string
 		preview     string
 	}{
-		{"basalt", "Q.basalt", `{"engine.x-y":1,"kv":"fp99","ple-io":"direct","vision":true}`,
-			[]string{`"x-y"`, "kv must be one of", `"ple-io"`, "vision must be one of"}, `"ple-io": "direct"`},
+		{"basalt", "Q.basalt", `{"engine.x-y":1,"kv":"fp99","ple-inflight":64,"vision":true}`,
+			[]string{`"x-y"`, "kv must be one of", `"ple-inflight"`, "vision must be one of"}, `"ple-inflight": 64`},
 		{"ninfer", "m.ninfer", `{"kv-dtype":"fp4","my-flag":"x","structured-output":false}`,
 			[]string{"kv-dtype must be one of", "structured-output false"}, "my-flag = x\n"},
 	} {

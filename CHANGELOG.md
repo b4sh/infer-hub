@@ -11,13 +11,22 @@
   read from the model file (all engines). The Expert cache hit tile (Basalt) is shown only for MoE models, or
   once the engine reports a value when the file does not tell.
 - Profiles take any option of their engine. Basalt options the runner does not know (such as
-  `ple-io`) are passed on; the prefixes `engine.`, `server.` and `entry.` pick the section of
+  `ple-inflight`) are passed on; the prefixes `engine.`, `server.` and `entry.` pick the section of
   Basalt's launch file. ninfer's `structured-output` can be turned off.
 - Sampling section in the profile editor (all engines): default temperature, top-p, top-k, min-p,
   penalties and seed for requests that do not set them. The fields show the values from the model
   file; the profile stores only what you change.
+- New fields in Server options: `kv-resident`, `ple-io`, `conversation-cache-mib` and
+  `conversation-cache-disk-mib` for Basalt; `kv-headroom-mib`, `max-concurrency` and
+  `embedding-residency` for ninfer; `ubatch-size`, `load-mode`, `kv-offload`, `cache-ram`, `n-cpu-moe`,
+  `moe-cache-mib` and `n-cpu-ffn` for llama.cpp.
 
 ### Changed
+- Server options shows only options that change memory use and that the model can use (MoE or
+  dense), in groups: Weights, KV cache, Drafter, Images, Reserves and caches. The rest (model ID,
+  reasoning defaults, `jinja`, `expert-route-bias`) is in the new Model behavior section. An option
+  set in a profile that its model cannot use stays, as a Custom option with a warning; launch files of
+  existing profiles do not change.
 - A value or option the runner does not expect no longer stops a save or a start of a Basalt or
   ninfer profile: the editor shows a warning, and when the engine refuses it, the start failure
   shows the engine's text. Only options the runner sets itself (`model`, `host`, `port`, …) and

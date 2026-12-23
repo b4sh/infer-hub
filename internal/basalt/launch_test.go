@@ -224,13 +224,13 @@ func TestSections(t *testing.T) {
 		t.Fatalf("%+v", d)
 	}
 	w := strings.Join(Warnings(p.Options, "qwen4exp"), "\n")
-	if strings.Count(w, "\n") != 2 || !strings.Contains(w, `"ple-inflight": written to "engine", where Basalt skips`) ||
-		!strings.Contains(w, `"debug": written to "server"`) || !strings.Contains(w, `"ple-io": written to the model entry`) {
+	if strings.Count(w, "\n") != 1 || !strings.Contains(w, `"ple-inflight": written to "engine", where Basalt skips`) ||
+		!strings.Contains(w, `"debug": written to "server"`) {
 		t.Fatal(w)
 	}
 	// stored names: a prefix that names the catalog's own section is dropped, others stay
-	got := NormalizeKeys(map[string]any{"Engine.Max_Context": 1, "entry.ple-io": 2, "--server.debug": 3, "entry.kv": 4, "bad name": 5})
-	if !reflect.DeepEqual(got, map[string]any{"max-context": 1, "entry.ple-io": 2, "server.debug": 3, "kv": 4, "bad name": 5}) {
+	got := NormalizeKeys(map[string]any{"Engine.Max_Context": 1, "entry.ple-inflight": 2, "--server.debug": 3, "entry.kv": 4, "bad name": 5})
+	if !reflect.DeepEqual(got, map[string]any{"max-context": 1, "entry.ple-inflight": 2, "server.debug": 3, "kv": 4, "bad name": 5}) {
 		t.Fatal(got)
 	}
 	if b := BareNames(map[string]any{"engine.spec": 0, "kv": "int8"}); !reflect.DeepEqual(b, map[string]any{"spec": 0, "kv": "int8"}) {
@@ -333,6 +333,7 @@ func TestCatalogFull(t *testing.T) {
 		"temperature":      ScopeEntry, "top-p": ScopeEntry, "top-k": ScopeEntry, "min-p": ScopeEntry,
 		"presence-penalty": ScopeEntry, "frequency-penalty": ScopeEntry, "repetition-penalty": ScopeEntry,
 		"penalty-last-n": ScopeEntry, "seed": ScopeEntry,
+		"kv-resident": ScopeEntry, "ple-io": ScopeEntry, "conversation-cache-mib": ScopeEntry, "conversation-cache-disk-mib": ScopeEntry,
 	}
 	if len(q) != len(wantScope) {
 		t.Fatalf("qwen4exp catalog has %d entries, want %d", len(q), len(wantScope))
@@ -356,7 +357,7 @@ func TestCatalogFull(t *testing.T) {
 	}
 	for _, fam := range []string{"inkling2", "gemma4", ""} {
 		c := catalogKeys(fam)
-		if _, ok := c["drafter"]; ok || len(c) != len(wantScope)-1 {
+		if _, ok := c["drafter"]; ok || len(c) != len(wantScope)-3 {
 			t.Errorf("%q: %d entries, drafter offered: %v", fam, len(c), ok)
 		}
 	}

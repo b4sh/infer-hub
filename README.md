@@ -138,6 +138,11 @@ split parts (`-00002-of-…`) are not listed as models. Any other `llama-server`
 added as a custom option (`true` = `--name`, `false` = `--no-name`). The tuner is for ninfer
 profiles only.
 
+**Engine options.** In a profile's Advanced view, Server options lists what changes the use of
+VRAM, RAM or SSD, limited to what the model can use: options for mixture-of-experts models are not
+shown for a dense one, and the other way round. Model behavior holds the defaults for reasoning
+and the chat template. Anything else the engine accepts goes in Custom options.
+
 **GPU power and energy.** The Monitor's Power tile shows the GPU's board power from
 `nvidia-smi`, and the Tokens tile the profile's total energy, kept across restarts like its tokens
 (model load and idle time included). Only the GPU is measured, not the CPU or the rest of the computer.

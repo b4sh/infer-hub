@@ -23,7 +23,9 @@ func (ninfer) Catalog(family string) []memopts.Entry { return memopts.For(family
 func (ninfer) Validate(p *config.Profile) error { return launch.Validate(p) }
 
 func (ninfer) Warnings(p *config.Profile, modelsDir string) []string {
-	return launch.Warnings(p.Options, modelsDir, p.ModelPath(modelsDir))
+	path := p.ModelPath(modelsDir)
+	kind, opts := kindWarnings(Ninfer, p.Options, path)
+	return append(kind, launch.Warnings(opts, modelsDir, path)...)
 }
 
 func (ninfer) Sampling(modelPath string) map[string]float64 { return memopts.Sampling(modelPath) }

@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "models": [
+    {
+      "conversation-cache-disk-mib": 8192,
+      "conversation-cache-mib": 4096,
+      "drafter": "mtp",
+      "kv": "int8",
+      "kv-resident": 20480,
+      "max-running": 1,
+      "model": "C:\\nowhere\\models\\Qwen4-35B-A3B.basalt",
+      "ple-io": "ram",
+      "reasoning-effort": "high",
+      "spec": 3,
+      "top-k": 20,
+      "vision": "dynamic"
+    }
+  ],
+  "engine": {
+    "checkpoint-pool-mib": 1024,
+    "max-context": 163840,
+    "ram-reserve-mib": 1024,
+    "resident-budget-gib": 6.5,
+    "suffix-draft": true,
+    "vram-reserve-mib": 512
+  },
+  "server": {
+    "api-key": "k",
+    "port": 8081
+  }
+}

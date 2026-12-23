@@ -60,11 +60,13 @@ var catalog = []memopts.Entry{
 	{Key: "ram-reserve-mib", Type: memopts.TypeInt, Min: fl(0), Scope: ScopeEngine, Family: memopts.FamilyAll,
 		Help: "RAM (MiB) Basalt leaves free for other programs; requests stop when free RAM falls below it"},
 	{Key: "checkpoint-pool-mib", Type: memopts.TypeInt, Min: fl(0), Scope: ScopeEngine, Family: memopts.FamilyAll,
-		Help: "memory (MiB) for prompt-cache checkpoints"},
-	{Key: "resident-budget-gib", Type: memopts.TypeFloat, Min: fl(0.001), Scope: ScopeEngine, Family: memopts.FamilyAll,
+		Default: "4096", Help: "RAM (MiB) for prompt-cache checkpoints, taken at the start"},
+	{Key: "resident-budget-gib", Needs: memopts.NeedsMoE, Type: memopts.TypeFloat, Min: fl(0.001), Scope: ScopeEngine, Family: memopts.FamilyAll,
 		Help: "RAM (GiB) pinned for experts that do not fit on the GPU; the rest are read from the model file"},
 	{Key: "vram-reserve-mib", Type: memopts.TypeInt, Min: fl(256), Scope: ScopeEngine, Family: memopts.FamilyAll,
-		Help: "VRAM (MiB) left free besides the expert cache"},
+		Help:      "VRAM (MiB) left free (on a MoE model besides the expert cache)",
+		HelpMoE:   "VRAM (MiB) left free besides the expert cache",
+		HelpDense: "VRAM (MiB) left free"},
 	{Key: "spec", Type: memopts.TypeInt, Min: fl(0), Scope: ScopeEntry, Family: memopts.FamilyAll,
 		Default: "the model's", Help: "drafted tokens per window; 0 = no drafting"},
 	{Key: "drafter", Type: memopts.TypeEnum, Scope: ScopeEntry, Family: "qwen4exp",
@@ -73,6 +75,16 @@ var catalog = []memopts.Entry{
 		Default: "off", Help: "image input; dynamic loads the vision tower when an image comes"},
 	{Key: "reasoning-effort", Type: memopts.TypeEnum, Lossy: true, Scope: ScopeEntry, Family: memopts.FamilyAll,
 		Default: "the model's", Help: "default reasoning effort; a request's own value wins, none = no thinking"},
+	// Stage 40: measured in 40.1 (§8). The families are those Basalt's docs name.
+	{Key: "kv-resident", Type: memopts.TypeInt, Min: fl(0), Scope: ScopeEntry, Family: "qwen4exp", Families: []string{"qwen35"},
+		Default: "0 (off)", Help: "tokens of the KV cache kept in VRAM, the rest in pinned RAM (Qwen4: at least 20480); 0 = all in VRAM"},
+	{Key: "ple-io", Needs: memopts.NeedsMoE, Type: memopts.TypeEnum, Values: []string{"direct", "ram"}, Scope: ScopeEntry,
+		Family: "qwen4exp", Families: []string{"deepseek41", "hy4flash"},
+		Default: "direct", Help: "n-gram table: read from the SSD as needed (direct) or held in RAM (ram)"},
+	{Key: "conversation-cache-mib", Type: memopts.TypeInt, Min: fl(0), Scope: ScopeEntry, Family: memopts.FamilyAll,
+		Default: "0 (off)", Help: "RAM (MiB) for conversations that leave VRAM, so going back to one is fast"},
+	{Key: "conversation-cache-disk-mib", Type: memopts.TypeInt, Min: fl(0), Scope: ScopeEntry, Family: memopts.FamilyAll,
+		Default: "0 (off)", Help: "SSD space (MiB) for conversations of 8192 tokens or more; they survive a restart"},
 	// Stage 34: sampling defaults (§3.7); the ranges are Basalt's SAMPLING_KEYS (serve/config.py).
 	{Key: "temperature", Type: memopts.TypeFloat, Min: fl(0), Scope: ScopeEntry, Family: memopts.FamilyAll,
 		Default: "0", Help: "randomness; 0 = always the most likely token"},
@@ -94,8 +106,21 @@ var catalog = []memopts.Entry{
 		Default: "random", Help: "same seed and request = same reply"},
 }
 
+// layout is the editor's fields (§3.4, §5.1); max-context is a basic field.
+var layout = []memopts.Place{
+	{Section: memopts.SectionServer, Group: memopts.GroupWeights, Keys: []string{"resident-budget-gib", "ple-io"}},
+	{Section: memopts.SectionServer, Group: memopts.GroupKV, Keys: []string{"kv", "kv-resident", "max-running"}},
+	{Section: memopts.SectionServer, Group: memopts.GroupDrafter, Keys: []string{"spec", "drafter"}},
+	{Section: memopts.SectionServer, Group: memopts.GroupImages, Keys: []string{"vision"}},
+	{Section: memopts.SectionServer, Group: memopts.GroupReserves, Keys: []string{"vram-reserve-mib", "ram-reserve-mib",
+		"checkpoint-pool-mib", "conversation-cache-mib", "conversation-cache-disk-mib"}},
+	{Section: memopts.SectionBehavior, Keys: []string{"reasoning-effort"}},
+	{Section: memopts.SectionSampling, Keys: []string{"temperature", "top-p", "top-k", "min-p", "presence-penalty",
+		"frequency-penalty", "repetition-penalty", "penalty-last-n", "seed"}},
+}
+
 func applies(e *memopts.Entry, family string) bool {
-	return e.Family == memopts.FamilyAll || e.Family == family
+	return e.Family == memopts.FamilyAll || e.Family == family || (family != "" && slices.Contains(e.Families, family))
 }
 
 // Catalog is the option catalog for a family: the entries that apply to it, enum values
@@ -118,7 +143,7 @@ func Catalog(family string) []memopts.Entry {
 		}
 		out = append(out, e)
 	}
-	return out
+	return memopts.Arrange(out, layout)
 }
 
 func kvValues(family string) []string {
@@ -233,7 +258,7 @@ func Warnings(opts map[string]any, family string) []string {
 		e, ok := entry(name, family)
 		if !ok {
 			if other, known := anyEntry(name); known {
-				out = append(out, fmt.Sprintf("%s is only for %s models", k, other.Family))
+				out = append(out, fmt.Sprintf("%s is only for %s models", k, strings.Join(append([]string{other.Family}, other.Families...), " or ")))
 				continue
 			}
 			where := "written to the model entry"

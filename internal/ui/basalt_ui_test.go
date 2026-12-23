@@ -113,21 +113,20 @@ func TestBasaltUIPage(t *testing.T) {
 		`id="s-basalt"`, `id="s-basalt-python"`, `id="s-basalt-check"`, "basalt.exe, for *.basalt models",
 		`id="editor-engine"`, `id="ctx-hint"`, `id="mem-hint"`, `id="misc-title"`,
 		`id="tuner-basalt"`, `id="tuner-body"`, "works with ninfer profiles only",
-		`<div class="field ninfer-only"><label for="f-model-id">`, `<div class="field ninfer-only"><label for="f-spec">`,
-		`<div class="field ninfer-only"><label for="f-vision-residency">`, `<div class="field stepdown"><label for="f-sd-step">`,
+		`id="behavior-card"`, `id="behavior-options"`, "Model behavior", `<div class="field stepdown"><label for="f-sd-step">`,
 		"No *.ninfer, *.basalt or *.gguf files",
 	} {
 		if !strings.Contains(page, s) {
 			t.Fatalf("index.html has no %q", s)
 		}
 	}
-	if n := strings.Count(page, `class="field ninfer-only"`); n != 5 {
-		t.Fatalf("%d ninfer-only fields, want 5", n)
+	if n := strings.Count(page, `class="field ninfer-only"`); n != 2 {
+		t.Fatalf("%d ninfer-only fields, want 2", n)
 	}
 	js := string(e.do(t, "GET", "/app.js", "").body)
 	for _, s := range []string{
-		"ChatLib.fieldKeys(S.catalog.entries.map((e) => e.key), draftEngine())",
-		"ChatLib.serverKeys(draftEngine())", "Any other Basalt option: Custom options.",
+		"ChatLib.fieldKeys(S.catalog.entries, draftEngine())", `ChatLib.sectionEntries(S.catalog.entries, "server")`,
+		`ChatLib.sectionEntries(S.catalog.entries, "behavior")`, "ChatLib.kindNote(e, S.catalog.moe)", "Any other Basalt option: Custom options.",
 		"basaltExe: $(\"s-basalt\").value.trim()", "basaltPython: $(\"s-basalt-python\").value.trim()",
 		"engineBadge(eng)", "engineBadge(engineOfItem(m))", "ChatLib.familyLabel(",
 		`"Set basalt.exe in Settings"`, "!exeMissing(p)",
@@ -144,8 +143,7 @@ func TestBasaltUIPage(t *testing.T) {
 	}
 	lib := string(e.do(t, "GET", "/chatlib.js", "").body)
 	for _, s := range []string{
-		`const BASALT_COMMON = ["max-context"]`,
-		`"kv", "max-running", "spec", "drafter", "vision", "reasoning-effort",`,
+		`engine === "basalt" ? ["max-context"]`,
 		`qwen4exp: "Qwen4"`,
 	} {
 		if !strings.Contains(lib, s) {

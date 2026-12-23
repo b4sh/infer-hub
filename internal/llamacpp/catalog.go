@@ -1,6 +1,8 @@
 package llamacpp
 
 import (
+	"slices"
+
 	"infer-hub/internal/memopts"
 )
 
@@ -66,13 +68,49 @@ var catalog = []memopts.Entry{
 		Default: "random", Help: "default sampling seed"},
 }
 
+// LoadModes are the values of --load-mode.
+var LoadModes = []string{"auto", "none", "mmap", "mlock", "mmap+mlock", "dio"}
+
+// added are the memory options of Stage 40 (measured in 40.1, §8), apart from catalog: order writes
+// catalog's keys first, so an option moved there would change the argument files of profiles that
+// have it as a Custom option (40.5).
+var added = []memopts.Entry{
+	{Key: "n-cpu-moe", Needs: memopts.NeedsMoE, Type: memopts.TypeInt, Min: fl(0), Family: memopts.FamilyAll,
+		Default: "0", Help: "keep the experts of the first N layers in RAM"},
+	{Key: "moe-cache-mib", Needs: memopts.NeedsMoE, Type: memopts.TypeInt, Min: fl(0), Family: memopts.FamilyAll,
+		Default: "0 (off)", Help: "VRAM (MiB) caching the experts kept in RAM"},
+	{Key: "n-cpu-ffn", Needs: memopts.NeedsDense, Type: memopts.TypeInt, Min: fl(0), Family: memopts.FamilyAll,
+		Default: "0", Help: "keep the feed-forward weights of the first N layers in RAM: less VRAM, slower"},
+	{Key: "load-mode", Type: memopts.TypeEnum, Values: LoadModes, Family: memopts.FamilyAll,
+		Default: "auto", Help: "how the file is read: auto / mmap keep its pages in RAM as well, none, mlock and dio only what is not in VRAM"},
+	{Key: "kv-offload", Type: memopts.TypeBool, Family: memopts.FamilyAll,
+		Default: "true", Help: "KV cache in VRAM; false = in RAM (less VRAM, much slower)"},
+	{Key: "ubatch-size", Type: memopts.TypeInt, Min: fl(1), Family: memopts.FamilyAll,
+		Default: "512", Help: "prompt tokens computed at once; smaller = less VRAM for the compute buffer, slower prefill"},
+	{Key: "cache-ram", Type: memopts.TypeInt, Min: fl(-1), Family: memopts.FamilyAll,
+		Default: "8192", Help: "RAM (MiB) at most for prompts of earlier conversations; 0 = off, -1 = no limit"},
+}
+
+// layout is the editor's fields (§3.8, §5.1); ctx-size is a basic field.
+var layout = []memopts.Place{
+	{Section: memopts.SectionServer, Group: memopts.GroupWeights, Keys: []string{"n-gpu-layers", "fit", "fit-target", "n-cpu-moe",
+		"moe-cache-mib", "n-cpu-ffn", "load-mode"}},
+	{Section: memopts.SectionServer, Group: memopts.GroupKV, Keys: []string{"cache-type-k", "cache-type-v", "flash-attn", "kv-offload", "parallel"}},
+	{Section: memopts.SectionServer, Group: memopts.GroupDrafter, Keys: []string{"model-draft", "spec-type", "n-gpu-layers-draft"}},
+	{Section: memopts.SectionServer, Group: memopts.GroupImages, Keys: []string{"mmproj", "mmproj-offload"}},
+	{Section: memopts.SectionServer, Group: memopts.GroupReserves, Keys: []string{"ubatch-size", "cache-ram"}},
+	{Section: memopts.SectionBehavior, Keys: []string{"jinja", "reasoning-budget"}},
+	{Section: memopts.SectionSampling, Keys: []string{"temp", "top-p", "top-k", "min-p", "presence-penalty", "frequency-penalty",
+		"repeat-penalty", "repeat-last-n", "seed"}},
+}
+
 // Catalog is the option catalog; the same for every family.
 func Catalog(string) []memopts.Entry {
-	out := make([]memopts.Entry, len(catalog))
-	for i, e := range catalog {
+	out := append(slices.Clone(catalog), added...)
+	for i, e := range out {
 		e.Values = append([]string(nil), e.Values...)
 		e.Words = append([]string(nil), e.Words...)
 		out[i] = e
 	}
-	return out
+	return memopts.Arrange(out, layout)
 }

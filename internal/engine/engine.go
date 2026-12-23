@@ -30,7 +30,8 @@ type Engine interface {
 	MoE(modelPath string) *bool
 	// Sampling is the model file's own sampling values by option name (§3.7); nil when it has none.
 	Sampling(modelPath string) map[string]float64
-	// Catalog is the option catalog for a family (§3.1).
+	// Catalog is the option catalog for a family (§3.1), for both kinds of model; ModelCatalog is
+	// the one of a model.
 	Catalog(family string) []memopts.Entry
 
 	// Validate checks a profile's own fields and its options for this engine: only what refuses

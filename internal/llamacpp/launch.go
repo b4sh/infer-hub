@@ -78,7 +78,7 @@ func AbsPath(modelsDir, p string) string {
 	return filepath.Join(modelsDir, p)
 }
 
-// order: the catalog's keys first in catalog order, then the rest by name.
+// order: the keys of catalog first in its order, then the rest (those of added too) by name.
 func order(opts map[string]any) []string {
 	var keys []string
 	seen := map[string]bool{}
