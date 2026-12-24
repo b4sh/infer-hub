@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.8.0 — 2026-12-24
 
 ### Added
 - GPU power on the Monitor: a Power tile in the Host group shows the board power of the run's
