@@ -92,6 +92,19 @@ func TestRealOOM(t *testing.T) {
 	}
 }
 
+// Stage 42.5: Muse Glimmer's real lines (ninfer 2026-12-25.5).
+func TestMuseGlimmerStartLines(t *testing.T) {
+	ev := Parse("2026-12-25 14:54:11.735  ERROR Muse Glimmer: the KV cache, checkpoints, prompt buffers and drafter state of 1 sequence(s) of 131072 tokens need 1071 MiB beside 761 MiB for the workspace and CUDA graphs, and 1163 MiB are free after the weights; lower --max-concurrency or --max-context")
+	want := OOM{ContextTokens: ip(131072), NeedMiB: ip(1071), BesideMiB: ip(761), FreeMiB: ip(1163), ShortMiB: ip(669)}
+	if ev == nil || ev.Kind != KindOOM || !reflect.DeepEqual(*ev.OOM, want) {
+		t.Fatalf("%+v", ev)
+	}
+	ev = Parse("2026-12-25 14:53:26.355  ERROR Muse Glimmer is dense: it takes no expert options")
+	if ev == nil || ev.Kind != KindError || ev.Message != "Muse Glimmer is dense: it takes no expert options" {
+		t.Fatalf("%+v", ev)
+	}
+}
+
 func TestRealToolMarkupRun(t *testing.T) {
 	evs := events(t, "serve-toolmarkup.log")
 	done := ofKind(evs, KindRequestDone)

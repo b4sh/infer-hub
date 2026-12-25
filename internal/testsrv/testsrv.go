@@ -244,6 +244,13 @@ func Main(argv []string, out io.Writer) int {
 	case "fatal":
 		f.log("ERROR", "cannot open model file: no such file")
 		return 2
+	case "refused": // the model does not take an option (real text, Muse Glimmer, Stage 42.5)
+		f.log("ERROR", "startup failed | starting engine | 99.3 ms")
+		f.log("ERROR", "Muse Glimmer is dense: it takes no expert options")
+		return 1
+	case "startup-failed": // no reason given
+		f.log("ERROR", "startup failed | starting engine | 99.3 ms")
+		return 1
 	case "no-drafter": // the artifact has no drafter for --spec (real text, Qwen3.8 with dspark)
 		f.log("ERROR", "startup failed | planning runtime | 468 ms")
 		f.log("ERROR", "missing Use proposal/head@dspark/final_hidden")

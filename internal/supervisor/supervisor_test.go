@@ -208,6 +208,15 @@ func TestFatalAndExit(t *testing.T) {
 	if kind(t, err) != KindFatal || !strings.Contains(err.Error(), "cannot open model file") {
 		t.Fatal(err)
 	}
+	// the reason, not "startup failed | …", unless that is all there is (Stage 42.5)
+	for mode, want := range map[string]string{"refused": "Muse Glimmer is dense: it takes no expert options",
+		"startup-failed": "startup failed | starting engine | 99.3 ms"} {
+		e = setup(t, 16384, "FAKE_MODE="+mode)
+		_, err = e.sup.Start(e.req)
+		if kind(t, err) != KindFatal || err.(*Error).Message != want || e.sup.Status().LastError.Message != want {
+			t.Fatalf("%s: %v", mode, err)
+		}
+	}
 	// an argument error (no ERROR line) is the startup error, not "exited with code 2"
 	e = setup(t, 16384, "FAKE_MODE=arg-error")
 	_, err = e.sup.Start(e.req)

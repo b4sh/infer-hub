@@ -723,9 +723,24 @@ func (p *proc) failure(stopped, timedOut bool, timeout time.Duration) *Error {
 	case p.oom != nil:
 		return &Error{Kind: KindOOM, Message: p.oom.Message, OOM: p.oom.OOM}
 	case len(p.errs) > 0:
-		return &Error{Kind: KindFatal, Message: strings.Join(p.errs, "\n")}
+		return &Error{Kind: KindFatal, Message: strings.Join(failureLines(p.errs), "\n")}
 	}
 	return &Error{Kind: KindExit, Message: fmt.Sprintf("%s exited with code %d before it was ready", exeLabel(p.eng), p.code)}
+}
+
+// failureLines drops ninfer's "startup failed | <phase> | <time>" lines when another error line
+// tells why (Stage 42.5): the first line is what the log and the page show.
+func failureLines(errs []string) []string {
+	var out []string
+	for _, e := range errs {
+		if !strings.HasPrefix(e, "startup failed | ") {
+			out = append(out, e)
+		}
+	}
+	if len(out) == 0 {
+		return errs
+	}
+	return out
 }
 
 // exeLabel names the server in messages ("ninfer-serve", "basalt").
