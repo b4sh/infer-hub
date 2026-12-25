@@ -13,9 +13,9 @@ import (
 	"time"
 )
 
-// .ninfer header (format version 3, §7 Stage 19): magic "NINFER\0", 1-byte format version,
-// u64 LE length of the manifest area, 16-byte id, then the manifest JSON (padded with blanks
-// up to the data that follows).
+// .ninfer header: magic "NINFER\0", 1-byte format version, u64 LE length of the manifest area,
+// 16-byte id, then the area. Version 3 (§7 Stage 19): the manifest JSON, padded with blanks up to
+// the data that follows. Version 4 (Stage 42): binary sections, see manifest4.go.
 const (
 	headerSize      = 32
 	maxManifestSize = 16 << 20
@@ -120,8 +120,11 @@ func (m *Manifest) IsModel() bool { return m.has("text") }
 func (m *Manifest) IsNgramTable() bool { return m.has("ngram") && !m.has("text") }
 
 // NeedsTable: a model with an n-gram component whose table is stored separately, so ninfer
-// needs --ngram-table (§8, Stage 20.1).
-func (m *Manifest) NeedsTable() bool { return m.IsModel() && m.has("ngram") && !m.TableBound }
+// needs --ngram-table (§8, Stage 20.1). Always false for format version 4: how it tells a bound
+// table is not known (Stage 42.2).
+func (m *Manifest) NeedsTable() bool {
+	return m.Version != 4 && m.IsModel() && m.has("ngram") && !m.TableBound
+}
 
 // TableMatches reports whether table (an n-gram table file) has the n-gram shape of model m.
 func (m *Manifest) TableMatches(table *Manifest) bool {
@@ -154,6 +157,18 @@ func ReadManifest(path string) (*Manifest, error) {
 	if _, err := io.ReadFull(f, buf); err != nil {
 		return nil, fmt.Errorf("%s: truncated manifest: %w", path, err)
 	}
+	text := buf
+	var v4 *area4
+	switch h[7] {
+	case 3:
+	case 4:
+		if v4, err = readArea4(buf); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		text = v4.manifest
+	default:
+		return nil, fmt.Errorf("%s: .ninfer format version %d is not supported", path, h[7])
+	}
 	var raw struct {
 		Components map[string]struct {
 			Config json.RawMessage `json:"config"`
@@ -161,7 +176,7 @@ func ReadManifest(path string) (*Manifest, error) {
 		Bindings map[string]json.RawMessage `json:"bindings"`
 		Objects  json.RawMessage            `json:"objects"`
 	}
-	if err := json.NewDecoder(bytes.NewReader(buf)).Decode(&raw); err != nil { // ignores the padding
+	if err := json.NewDecoder(bytes.NewReader(text)).Decode(&raw); err != nil { // ignores the padding
 		return nil, fmt.Errorf("%s: manifest: %w", path, err)
 	}
 	_, bound := raw.Bindings["ngram/table"]
@@ -180,7 +195,12 @@ func ReadManifest(path string) (*Manifest, error) {
 		m.Components[k] = mc
 	}
 	if st, err := f.Stat(); err == nil {
-		m.Sampling = readSampling(f, raw.Objects, headerSize+int64(n), st.Size())
+		if end := headerSize + int64(n); v4 != nil {
+			off, size := v4.object(generationConfig)
+			m.Sampling = readGenerationConfig(f, off, size, align4(end), st.Size())
+		} else {
+			m.Sampling = readSampling(f, raw.Objects, end, st.Size())
+		}
 	}
 	return m, nil
 }

@@ -55,26 +55,32 @@ func readSampling(f io.ReaderAt, objects json.RawMessage, dataStart, fileSize in
 		if o.ID != generationConfig {
 			continue
 		}
-		if o.Bytes <= 0 || o.Bytes > maxGenerationConf || o.Offset < 0 || o.Offset > fileSize-dataStart-o.Bytes {
-			return nil
-		}
-		buf := make([]byte, o.Bytes)
-		if _, err := f.ReadAt(buf, dataStart+o.Offset); err != nil {
-			return nil
-		}
-		var cfg map[string]json.RawMessage
-		if json.Unmarshal(buf, &cfg) != nil {
-			return nil
-		}
-		out := map[string]float64{}
-		for from, key := range generationKeys {
-			if v, ok := JSONNumber(cfg[from]); ok {
-				out[key] = v
-			}
-		}
-		return out
+		return readGenerationConfig(f, o.Offset, o.Bytes, dataStart, fileSize)
 	}
 	return nil
+}
+
+// readGenerationConfig reads the sampling values of the generation_config.json of size bytes at
+// dataStart + offset (nil when the place or the JSON is not valid).
+func readGenerationConfig(f io.ReaderAt, offset, size, dataStart, fileSize int64) map[string]float64 {
+	if size <= 0 || size > maxGenerationConf || offset < 0 || offset > fileSize-dataStart-size {
+		return nil
+	}
+	buf := make([]byte, size)
+	if _, err := f.ReadAt(buf, dataStart+offset); err != nil {
+		return nil
+	}
+	var cfg map[string]json.RawMessage
+	if json.Unmarshal(buf, &cfg) != nil {
+		return nil
+	}
+	out := map[string]float64{}
+	for from, key := range generationKeys {
+		if v, ok := JSONNumber(cfg[from]); ok {
+			out[key] = v
+		}
+	}
+	return out
 }
 
 // Sampling is the model's sampling values of a .ninfer file (nil when it has none or cannot be
