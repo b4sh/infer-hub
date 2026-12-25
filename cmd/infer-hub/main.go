@@ -220,7 +220,11 @@ func (c *console) onEvent(e app.Event) {
 		}
 	case proxy.Event:
 		if d.Type == proxy.EventStrictRetry {
-			c.printf("proxy: strict tool arguments rejected, resent without strict")
+			if d.Tool != "" {
+				c.printf("proxy: the server does not take tool %s as strict (%s), sent without strict", d.Tool, firstLine(d.Message))
+			} else {
+				c.printf("proxy: strict tool arguments rejected, resent without strict")
+			}
 		}
 	default:
 		if e.Source == app.SrcProxy && e.Type == app.EvProxyListen {

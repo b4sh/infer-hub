@@ -747,6 +747,13 @@ test("llama.cpp spec label and engine version", () => {
   assert.equal(L.engineVersion({ server, setup: {} }, "llamacpp"), "llama.cpp")
 })
 
+test("strictRetryText: one tool or the whole request (Stage 43)", () => {
+  assert.equal(L.strictRetryText({ tool: "mcp__x__open", message: "no pattern" }),
+    "The server does not take the tool mcp__x__open as strict; it is sent without strict until the next server start. The other tools stay strict.\nno pattern")
+  assert.equal(L.strictRetryText({ message: "strict: bad" }), "The server rejected strict tool arguments; the request was resent without strict.\nstrict: bad")
+  assert.equal(L.strictRetryText({}), "The server rejected strict tool arguments; the request was resent without strict.\n")
+})
+
 test("drafter and Image input picks per family", () => {
   assert.equal(L.defaultSpec("flashnext"), "mtp")
   assert.equal(L.defaultSpec("qwen35core"), "mtp")

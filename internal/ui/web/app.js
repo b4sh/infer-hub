@@ -1584,7 +1584,7 @@ function onProxyEvent(e) {
     return renderStatsSoon()
   }
   if (e.type === "tool-failure") banner("warn", `${d.replay ? "Replay: " : ""}Proxy saw a failed tool call in a response:\n${d.snippet}`)
-  else if (e.type === "strict-retry") banner("info", `The server rejected strict tool arguments; the request was resent without strict.\n${d.message || ""}`)
+  else if (e.type === "strict-retry") banner("info", ChatLib.strictRetryText(d))
   else if (e.type === "listen-error") banner("error", `Proxy cannot listen on port ${d.port}: ${d.message}`, { key: "proxy", sticky: true })
   else if (e.type === "listening") clearBanner("proxy")
   refreshStatusSoon()

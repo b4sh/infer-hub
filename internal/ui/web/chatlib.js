@@ -747,6 +747,12 @@ const ChatLib = (() => {
   // SPEC §8 Stage 20.5), else ninfer's own 3.
   const defaultDraftTokens = (family) => (family === "flashnext" ? 1 : 3)
 
+  // Banner of a strict-retry event: tool = the only tool that lost strict (once per server run),
+  // "" = the whole request went out without strict.
+  const strictRetryText = (d) => (d.tool
+    ? `The server does not take the tool ${d.tool} as strict; it is sent without strict until the next server start. The other tools stay strict.`
+    : "The server rejected strict tool arguments; the request was resent without strict.") + `\n${d.message || ""}`
+
   // Engine of a model file: the extension decides (§3.4, §3.8); anything else is ninfer.
   function engineOf(model) {
     const m = String(model || "")
@@ -1360,7 +1366,7 @@ const ChatLib = (() => {
     return `${(r.models || []).length} model file(s), nothing new.`
   }
 
-  return { MAX_TEXT_BYTES, contextKey, sidecarChoices, drafterSpecType, specLabel, engineOf, commonKeys, sectionEntries, fieldGroups, kindNote, samplingChanged, samplingSummary, rangeText, familyLabel, engineLabel, newProfileOptions, fieldKeys, defaultVisionResidency, visionResidencyFix, defaultSpec, defaultDraftTokens, tunerForm, tunerProbeText, tunerSpecOff, splitOptions, typedOption, typedNumber, keepStored, mergeRows, fieldLocked, firstOf, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, fenceFor, langFor, attachText, formatText, imageType, checkImage, scaleSize, encodeType, buildContent, imageIds, visionResidency, visionMismatch, kib, parseMarkdown, parseInline, sortProfiles, fmtCount, compactTokens, fmtCost, approxCost, parsePrice, pricingFrom, usageCost, LIVE_STALE_MS, liveDecode, decodeTile, MEM_LOW_FRAC, memTile, runGpu, fmtEnergy, energyLine, powerTile, hostTiles, MIN_PREFILL_TOKENS, prefillStats, prefillTile, REQUEST_PARTS, timeLine, trendLine, rateLine, proxyOff, invalidSettings, startWithWindowsHint, startupField, engineVersion, moeLabel, monitorGroups, rescanMessage, pythonMethod, pythonRequirementsTitle }
+  return { strictRetryText, MAX_TEXT_BYTES, contextKey, sidecarChoices, drafterSpecType, specLabel, engineOf, commonKeys, sectionEntries, fieldGroups, kindNote, samplingChanged, samplingSummary, rangeText, familyLabel, engineLabel, newProfileOptions, fieldKeys, defaultVisionResidency, visionResidencyFix, defaultSpec, defaultDraftTokens, tunerForm, tunerProbeText, tunerSpecOff, splitOptions, typedOption, typedNumber, keepStored, mergeRows, fieldLocked, firstOf, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, fenceFor, langFor, attachText, formatText, imageType, checkImage, scaleSize, encodeType, buildContent, imageIds, visionResidency, visionMismatch, kib, parseMarkdown, parseInline, sortProfiles, fmtCount, compactTokens, fmtCost, approxCost, parsePrice, pricingFrom, usageCost, LIVE_STALE_MS, liveDecode, decodeTile, MEM_LOW_FRAC, memTile, runGpu, fmtEnergy, energyLine, powerTile, hostTiles, MIN_PREFILL_TOKENS, prefillStats, prefillTile, REQUEST_PARTS, timeLine, trendLine, rateLine, proxyOff, invalidSettings, startWithWindowsHint, startupField, engineVersion, moeLabel, monitorGroups, rescanMessage, pythonMethod, pythonRequirementsTitle }
 })()
 
 if (typeof module !== "undefined") module.exports = ChatLib

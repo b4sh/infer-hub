@@ -3,7 +3,8 @@
 //   - POST …/chat/completions: function tools without a `strict` field are marked `strict: true`
 //     (grammar-constrained arguments; needs structured-output). An explicit `false` (OpenCode
 //     sends it on every tool) is respected: grammar sampling roughly halves the generation speed.
-//     A request with NoStrictHeader is not marked. On an HTTP 400 mentioning "strict" the original body is sent once more, unchanged.
+//     A request with NoStrictHeader is not marked. On an HTTP 400 about strict the request is sent
+//     again (strictretry.go).
 //   - Everything else is passed through unchanged; responses are flushed per chunk (SSE).
 //   - Chat responses are scanned for raw tool markup. The body sent upstream and the response
 //     (up to MaxCapture bytes) are kept while the request runs; on markup a tool-failure event
@@ -81,6 +82,7 @@ type Event struct {
 	StrictMarked int       `json:"strictMarked,omitempty"`
 	ToolCalls    int       `json:"toolCalls,omitempty"` // tool-calls: parsed calls in the response
 	Message      string    `json:"message,omitempty"`   // strict-retry: upstream error text; upstream-error: cause
+	Tool         string    `json:"tool,omitempty"`      // strict-retry: the only tool that lost strict ("" = all)
 	Failure      *Capture  `json:"failure,omitempty"`   // tool-failure
 	// decode-live: content chunks so far, tok/s (estimate while running; the server's figure in
 	// the final event when the stream sent timings, 0 when there is no value), end of stream.
@@ -141,7 +143,8 @@ type Proxy struct {
 	mu         sync.RWMutex
 	upstream   *url.URL
 	strict     Strict
-	marker     string // tool markup the scanners look for ("" = Marker)
+	rejected   *rejectedTools // tools the running server refused as strict (Stage 43)
+	marker     string         // tool markup the scanners look for ("" = Marker)
 	onEvent    func(Event)
 	maxCapture int
 	transport  *http.Transport
@@ -162,7 +165,7 @@ type Proxy struct {
 
 // New creates a proxy. Upstream must be an http URL.
 func New(o Options) (*Proxy, error) {
-	p := &Proxy{strict: o.Strict, onEvent: o.OnEvent, maxCapture: o.MaxCapture,
+	p := &Proxy{strict: o.Strict, rejected: newRejectedTools(), onEvent: o.OnEvent, maxCapture: o.MaxCapture,
 		liveInterval: o.LiveInterval, now: o.Now, newTicker: realTicker, liveRatio: 1}
 	if p.maxCapture <= 0 {
 		p.maxCapture = defaultMaxCapture
@@ -259,17 +262,19 @@ func realTicker(d time.Duration) (<-chan time.Time, func()) {
 	return t.C, t.Stop
 }
 
-// SetStrict changes strict marking for later requests.
+// SetStrict changes strict marking for later requests and forgets the tools refused so far (called
+// at each server start: another engine or version may take them).
 func (p *Proxy) SetStrict(s Strict) {
 	p.mu.Lock()
 	p.strict = Strict{Enabled: s.Enabled, Only: append([]string(nil), s.Only...)}
+	p.rejected = newRejectedTools()
 	p.mu.Unlock()
 }
 
-func (p *Proxy) strictCfg() Strict {
+func (p *Proxy) strictCfg() (Strict, *rejectedTools) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	return p.strict
+	return p.strict, p.rejected
 }
 
 // Stats returns the counters.
@@ -296,8 +301,12 @@ type chatState struct {
 	url          string
 	raw          []byte // body as received
 	sent         []byte // body of the current attempt
-	strictMarked int
-	retry        bool
+	cfg          Strict
+	rejected     *rejectedTools // those of the server run the request started in
+	marking      marking        // tools of the current attempt
+	strictMarked int            // tools the proxy marked in the current attempt
+	retry        bool           // sent again after a 400 about strict
+	tries        int            // attempts sent again without one tool's strict
 	strictError  string
 	replay       bool
 }
@@ -326,17 +335,15 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	st := &chatState{id: id, startedAt: time.Now(), url: r.URL.RequestURI(), raw: raw, sent: raw,
 		replay: r.Header.Get(ReplayHeader) != ""}
-	cfg := p.strictCfg()
+	cfg, rejected := p.strictCfg()
 	if r.Header.Get(NoStrictHeader) != "" {
 		cfg = Strict{}
 	}
 	r.Header.Del(NoStrictHeader)
-	if body, n, stream, tools, ok := MarkStrict(raw, cfg); ok {
-		p.emit(Event{Type: EventChatRequest, ID: id, Stream: stream, Tools: tools, StrictMarked: n})
-		if n > 0 {
-			st.sent, st.strictMarked = body, n
-			p.strictMarked.Add(int64(n))
-		}
+	st.cfg, st.rejected = cfg, rejected
+	if m, ok := markStrict(raw, cfg, rejected.has); ok {
+		p.emit(Event{Type: EventChatRequest, ID: id, Stream: m.stream, Tools: m.tools, StrictMarked: len(m.marked)})
+		p.use(st, m)
 	}
 	r = r.WithContext(context.WithValue(r.Context(), ctxKey{}, st))
 	setBody(r, st.sent)
@@ -355,18 +362,38 @@ func setBody(r *http.Request, b []byte) {
 // in s.Only). Only the tools are re-encoded; other top-level values are kept as sent. ok is
 // false when the body is not a JSON object; body is nil when nothing was marked.
 func MarkStrict(raw []byte, s Strict) (body []byte, marked int, stream bool, tools int, ok bool) {
+	m, ok := markStrict(raw, s, nil)
+	return m.body, len(m.marked), m.stream, m.tools, ok
+}
+
+// marking is the result of markStrict.
+type marking struct {
+	body   []byte // nil when nothing was marked
+	stream bool
+	tools  int
+	marked []markedTool
+	own    []string // tools the client itself sent with strict: true
+}
+
+type markedTool struct {
+	name string
+	key  toolKey
+}
+
+// markStrict is MarkStrict without the tools for which skip (may be nil) is true.
+func markStrict(raw []byte, s Strict, skip func(toolKey) bool) (m marking, ok bool) {
 	var top map[string]json.RawMessage
 	if json.Unmarshal(raw, &top) != nil || top == nil {
-		return nil, 0, false, 0, false
+		return m, false
 	}
-	json.Unmarshal(top["stream"], &stream)
+	json.Unmarshal(top["stream"], &m.stream)
 	var list []json.RawMessage
 	if json.Unmarshal(top["tools"], &list) != nil {
-		return nil, 0, stream, 0, true
+		return m, true
 	}
-	tools = len(list)
+	m.tools = len(list)
 	if !s.Enabled {
-		return nil, 0, stream, tools, true
+		return m, true
 	}
 	for i, t := range list {
 		var tool map[string]json.RawMessage
@@ -381,26 +408,31 @@ func MarkStrict(raw []byte, s Strict) (body []byte, marked int, stream bool, too
 		if json.Unmarshal(tool["function"], &fn) != nil || fn == nil {
 			continue
 		}
-		if _, has := fn["strict"]; has {
+		var name string
+		json.Unmarshal(fn["name"], &name)
+		if v, has := fn["strict"]; has {
+			if string(v) == "true" {
+				m.own = append(m.own, name)
+			}
 			continue
 		}
-		if len(s.Only) > 0 {
-			var name string
-			json.Unmarshal(fn["name"], &name)
-			if !contains(s.Only, name) {
-				continue
-			}
+		if len(s.Only) > 0 && !contains(s.Only, name) {
+			continue
+		}
+		key := keyOf(tool["function"])
+		if skip != nil && skip(key) {
+			continue
 		}
 		fn["strict"] = json.RawMessage("true")
 		tool["function"] = mustEncode(fn)
 		list[i] = mustEncode(tool)
-		marked++
+		m.marked = append(m.marked, markedTool{name, key})
 	}
-	if marked == 0 {
-		return nil, 0, stream, tools, true
+	if len(m.marked) > 0 {
+		top["tools"] = mustEncode(list)
+		m.body = mustEncode(top)
 	}
-	top["tools"] = mustEncode(list)
-	return mustEncode(top), marked, stream, tools, true
+	return m, true
 }
 
 func contains(list []string, s string) bool {
@@ -421,34 +453,6 @@ func mustEncode(v any) json.RawMessage {
 		panic(err)
 	}
 	return bytes.TrimRight(b.Bytes(), "\n")
-}
-
-// roundTripper retries once without strict on a strict-related 400.
-type roundTripper struct{ p *Proxy }
-
-func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	p := rt.p
-	resp, err := p.transport.RoundTrip(req)
-	st, _ := req.Context().Value(ctxKey{}).(*chatState)
-	if err != nil || st == nil || st.strictMarked == 0 || st.retry || resp.StatusCode != http.StatusBadRequest {
-		return resp, err
-	}
-	head, rerr := io.ReadAll(io.LimitReader(resp.Body, maxStrictErrBody))
-	if rerr != nil {
-		resp.Body.Close()
-		return nil, rerr
-	}
-	if !strings.Contains(strings.ToLower(string(head)), "strict") {
-		resp.Body = readCloser{io.MultiReader(bytes.NewReader(head), resp.Body), resp.Body}
-		return resp, nil
-	}
-	resp.Body.Close()
-	st.retry, st.strictError, st.sent = true, truncRunes(string(head), 2000), st.raw
-	p.strictRetries.Add(1)
-	p.emit(Event{Type: EventStrictRetry, ID: st.id, Message: truncRunes(string(head), 500)})
-	req2 := req.Clone(req.Context())
-	setBody(req2, st.raw)
-	return p.transport.RoundTrip(req2)
 }
 
 type readCloser struct {

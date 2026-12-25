@@ -10,6 +10,9 @@
 - `.ninfer` files of format version 4 are read: model family, MoE / dense and sampling defaults.
   Before, the editor hid `embedding-residency` for them and offered `expert-residency`, which a dense
   model refuses. `embedding-residency` with `host` is now offered for unknown models too.
+- Strict tools: when the server refuses the schema of one tool, only that tool is sent without
+  strict, not the whole request; the proxy remembers it until the next server start, so later
+  requests are not refused again. The banner names the tool and appears once.
 - A failed ninfer start shows the reason instead of `startup failed | starting engine | …`.
 
 ## 1.8.0 — 2026-12-24
