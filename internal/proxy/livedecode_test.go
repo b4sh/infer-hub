@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"math"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -47,7 +48,7 @@ func TestLiveDecodeRecordedStreams(t *testing.T) {
 			b     []byte
 			split int
 		}{{"whole", raw, 0}, {"bytes", raw, 1}, {"7", raw, 7}, {"13", raw, 13}, {"crlf", crlf, 0}, {"crlf-bytes", crlf, 1}} {
-			c := NewLiveDecode(newFakeClock().now, 0)
+			c := NewLiveDecode(newFakeClock().now, false)
 			feed(c, v.b, v.split)
 			if c.Chunks() != tc.chunks || c.PredictedN != tc.predicted || c.ServerTokS != tc.serverTokS {
 				t.Errorf("%s/%s: chunks %d predicted %d server %v, want %d %d %v", tc.file, v.name,
@@ -60,10 +61,10 @@ func TestLiveDecodeRecordedStreams(t *testing.T) {
 	}
 }
 
-func TestLiveDecodeRateAndRatio(t *testing.T) {
-	for _, ratio := range []float64{1, 2.4} {
+func TestLiveDecodeRate(t *testing.T) {
+	for _, estimate := range []bool{true, false} {
 		clk := newFakeClock()
-		c := NewLiveDecode(clk.now, ratio)
+		c := NewLiveDecode(clk.now, estimate)
 		if _, ok := c.TokS(); ok {
 			t.Fatal("value before any chunk")
 		}
@@ -72,13 +73,12 @@ func TestLiveDecodeRateAndRatio(t *testing.T) {
 		clk.add(50 * time.Millisecond)
 		feed(c, []byte(contentLine("b")), 0)
 		if _, ok := c.TokS(); ok {
-			t.Errorf("ratio %v: value with 2 chunks over 50 ms", ratio)
+			t.Errorf("estimate %v: value with 2 chunks over 50 ms", estimate)
 		}
 		clk.add(50 * time.Millisecond)
 		feed(c, []byte(contentLine("c")), 0)
-		want := 2 / 0.1 * ratio
-		if got, ok := c.TokS(); !ok || math.Abs(got-want) > 1e-9 {
-			t.Errorf("ratio %v: TokS %v %v, want %v", ratio, got, ok, want)
+		if got, ok := c.TokS(); ok != estimate || (ok && math.Abs(got-20) > 1e-9) {
+			t.Errorf("estimate %v: TokS %v %v, want 20 only with estimate", estimate, got, ok)
 		}
 		if c.First() != t0 || c.Last() != clk.t || c.Chunks() != 3 {
 			t.Errorf("first %v last %v chunks %d", c.First(), c.Last(), c.Chunks())
@@ -91,48 +91,51 @@ func TestLiveDecodeRateAndRatio(t *testing.T) {
 	}
 }
 
-// Without a known ratio only chunks marked Single give an estimate; mixed chunks are weighted.
-func TestLiveDecodeSingleAndUnknownRatio(t *testing.T) {
-	run := func(ratio float64, single ...bool) *LiveDecode {
-		clk := newFakeClock()
-		c := NewLiveDecode(clk.now, ratio)
-		for i, s := range single {
-			if i > 0 {
-				clk.add(100 * time.Millisecond)
-			}
-			c.Single = s
-			feed(c, []byte(contentLine("x")), 0)
+// Timings on every chunk: the running value waits out the first second, then follows the server's.
+func TestLiveDecodeRunningTimings(t *testing.T) {
+	clk := newFakeClock()
+	c := NewLiveDecode(clk.now, false)
+	send := func(n int, tokS string) {
+		feed(c, []byte(`data: {"choices":[{"delta":{"content":"x"}}],"timings":{"predicted_n":`+strconv.Itoa(n)+`,"predicted_per_second":`+tokS+`}}`+"\n\n"), 0)
+	}
+	send(16, "248.2")
+	if v, ok := c.Running(); ok {
+		t.Errorf("first chunk: running value %v", v)
+	}
+	if v, ok := c.TokS(); !ok || v != 248.2 {
+		t.Errorf("TokS %v %v, want the server's 248.2", v, ok)
+	}
+	clk.add(time.Second)
+	send(60, "57.5")
+	if v, ok := c.Running(); !ok || v != 57.5 {
+		t.Errorf("after 1 s: %v %v, want 57.5", v, ok)
+	}
+}
+
+func TestAddTimings(t *testing.T) {
+	for in, want := range map[string]string{
+		` {"stream":true,"n":1.0,"a":"<é>"}`:        ` {"timings_per_token":true,"stream":true,"n":1.0,"a":"<é>"}`,
+		`{"stream":false}`:                          "",
+		`{"messages":[]}`:                           "",
+		`{"stream":true,"timings_per_token":false}`: "",
+		`{"stream":"x"}`:                            "",
+		`[1]`:                                       "",
+		`null`:                                      "",
+		`not json`:                                  "",
+	} {
+		if want == "" {
+			want = in
 		}
-		return c
-	}
-	if v, ok := run(0, false, false, false).TokS(); ok {
-		t.Errorf("unknown ratio: estimate %v", v)
-	}
-	if v, ok := run(0, true, true, false).TokS(); ok {
-		t.Errorf("unknown ratio, mixed chunks: estimate %v", v)
-	}
-	if v, ok := run(0, true, true, true).TokS(); !ok || math.Abs(v-10) > 1e-9 {
-		t.Errorf("single chunks: %v %v, want 10", v, ok)
-	}
-	c := run(3, true, true, false, false) // 8 tokens in 4 chunks, 10 chunks/s
-	if v, ok := c.TokS(); !ok || math.Abs(v-20) > 1e-9 {
-		t.Errorf("mixed chunks: %v %v, want 20", v, ok)
-	}
-	feed(c, []byte(`data: {"choices":[],"timings":{"predicted_n":8,"predicted_per_second":21}}`+"\n\n"), 0)
-	if n, tok := c.Scaled(); n != 2 || tok != 6 {
-		t.Errorf("scaled %d chunks, %d tokens, want 2 and 6", n, tok)
-	}
-	c = run(0, false, false)
-	feed(c, []byte(`data: {"choices":[],"timings":{"predicted_n":4,"predicted_per_second":21}}`+"\n\n"), 0)
-	if v, ok := c.TokS(); !ok || v != 21 {
-		t.Errorf("unknown ratio with timings: %v %v, want the server's 21", v, ok)
+		if got := string(addTimings([]byte(in))); got != want {
+			t.Errorf("%s: got %s, want %s", in, got, want)
+		}
 	}
 }
 
 // A chunk's time is when its line is complete, not when it started.
 func TestLiveDecodeLineSplitAcrossWrites(t *testing.T) {
 	clk := newFakeClock()
-	c := NewLiveDecode(clk.now, 1)
+	c := NewLiveDecode(clk.now, true)
 	line := []byte(contentLine("x"))
 	c.Write(line[:10])
 	clk.add(time.Second)
@@ -160,7 +163,7 @@ func TestLiveDecodeIgnoredLines(t *testing.T) {
 		`content: "x"`,
 		``,
 	}, "\n")
-	c := NewLiveDecode(nil, 1)
+	c := NewLiveDecode(nil, true)
 	feed(c, []byte(s), 3)
 	if c.Chunks() != 0 || c.PredictedN != 0 {
 		t.Errorf("chunks %d predicted %d, want none", c.Chunks(), c.PredictedN)
@@ -172,7 +175,7 @@ func TestLiveDecodeIgnoredLines(t *testing.T) {
 
 // Only one count per SSE chunk, also with several choices; "data:" without a blank works.
 func TestLiveDecodeOneCountPerChunk(t *testing.T) {
-	c := NewLiveDecode(nil, 1)
+	c := NewLiveDecode(nil, true)
 	feed(c, []byte(`data:{"choices":[{"delta":{"content":"a"},"index":0},{"delta":{"content":"b"},"index":1}]}`+"\n"), 0)
 	if c.Chunks() != 1 {
 		t.Errorf("chunks %d, want 1", c.Chunks())
@@ -180,7 +183,7 @@ func TestLiveDecodeOneCountPerChunk(t *testing.T) {
 }
 
 func TestLiveDecodeOverlongLineSkipped(t *testing.T) {
-	c := NewLiveDecode(nil, 1)
+	c := NewLiveDecode(nil, true)
 	big := `data: {"choices":[{"delta":{"content":"` + strings.Repeat("x", maxLiveLine) + `"}}]}` + "\n"
 	feed(c, []byte(big), 1<<16)
 	feed(c, []byte(contentLine("ok")), 0)

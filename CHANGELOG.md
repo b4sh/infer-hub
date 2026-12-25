@@ -13,6 +13,10 @@
 - Strict tools: when the server refuses the schema of one tool, only that tool is sent without
   strict, not the whole request; the proxy remembers it until the next server start, so later
   requests are not refused again. The banner names the tool and appears once.
+- Decode speed, live, on ninfer with a drafter: the tile could show several times the real speed. It
+  guessed the tokens per chunk from the previous answer, and a tool call sends many tokens in a few
+  chunks. The proxy now asks ninfer for its own figure on every chunk (`timings_per_token`), so the
+  first answer after a start has a live value too.
 - A failed ninfer start shows the reason instead of `startup failed | starting engine | …`.
 
 ## 1.8.0 — 2026-12-24

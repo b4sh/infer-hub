@@ -193,7 +193,7 @@ func newLiveProxy(t *testing.T, upURL string) (*Proxy, string, *events, *safeClo
 
 func TestDecodeLivePacedStream(t *testing.T) {
 	up, nextStream := scripted(t)
-	p, base, ev, clk, tk := newLiveProxy(t, up.URL)
+	_, base, ev, clk, tk := newLiveProxy(t, up.URL)
 	c := startStream(t, context.Background(), base)
 	lines, ticks := nextStream(), tk.next(t)
 
@@ -230,176 +230,78 @@ func TestDecodeLivePacedStream(t *testing.T) {
 	if n := len(liveOf(ev, got[0].ID)); n != 3 {
 		t.Errorf("%d events for the request, want 3", n)
 	}
-	if r := p.LiveRatio(); r != 1 {
-		t.Errorf("ratio %v after a 30-token stream, want 1 (too short to learn from)", r)
-	}
 }
 
-// A long stream's tokens per chunk scale the next stream; a short one is ignored; a new start forgets it.
-func TestDecodeLiveRatio(t *testing.T) {
+// ninfer with a drafter: the live value is the server's, whatever the chunks of this and the
+// previous answer carry (a tool call sends hundreds of tokens in a few chunks). Without timings
+// there is no live value.
+func TestDecodeLiveTimings(t *testing.T) {
 	up, nextStream := scripted(t)
 	p, base, ev, clk, tk := newLiveProxy(t, up.URL)
-	p.SetLiveMode(LiveLearn)
+	p.SetLiveMode(LiveTimings)
+	const chunk = `data: {"choices":[{"delta":{"content":"x"},"index":0}],"timings":{"predicted_n":%d,"predicted_per_second":%v}}`
 
-	// run streams n content chunks 100 ms apart, then timings when predicted > 0
-	run := func(n, predicted int) Event {
-		t.Helper()
-		c := startStream(t, context.Background(), base)
-		lines, _ := nextStream(), tk.next(t)
-		for i := 0; i < n; i++ {
-			c.send(t, lines, content("x"))
-			clk.add(100 * time.Millisecond)
-		}
-		if predicted > 0 {
-			c.send(t, lines, fmt.Sprintf(timingsLine, predicted, 50.0))
-		}
-		c.end(t, lines)
-		return lastDone(t, ev)
-	}
-
-	// no timings and no ratio yet: no value
-	if d := run(5, 0); d.TokS != 0 || d.Chunks != 5 {
-		t.Fatalf("final %+v, want no tok/s", d)
-	}
-	if d := run(10, 64); d.TokS != 50 {
-		t.Fatalf("final %+v, want the server's 50 tok/s", d)
-	}
-	if r := p.LiveRatio(); math.Abs(r-6.4) > 1e-9 {
-		t.Fatalf("ratio %v, want 6.4 (64 tokens / 10 chunks)", r)
-	}
-	run(5, 63) // short: not learnt
-	if r := p.LiveRatio(); math.Abs(r-6.4) > 1e-9 {
-		t.Fatalf("ratio %v after a short stream, want 6.4", r)
-	}
-	// the next estimate is scaled: 4 chunks / 0.4 s × 6.4
-	if d := run(5, 0); math.Abs(d.TokS-64) > 1e-9 {
-		t.Fatalf("scaled final %+v, want 64 tok/s", d)
-	}
-	run(5, 120) // 24 per chunk, clamped
-	if r := p.LiveRatio(); r != liveRatioMax {
-		t.Fatalf("ratio %v, want %v (clamped)", r, liveRatioMax)
-	}
-	run(100, 64) // fewer tokens than chunks: at least 1
-	if r := p.LiveRatio(); r != 1 {
-		t.Fatalf("ratio %v, want 1", r)
-	}
-	run(5, 100)
-	p.SetLiveMode(LiveLearn)
-	if r := p.LiveRatio(); r != 0 {
-		t.Fatalf("ratio %v after a new start, want none", r)
-	}
-	// exact: one token per chunk, nothing learnt (a tool call sends many tokens in few chunks)
-	p.SetLiveMode(LiveExact)
-	run(5, 100)
-	if d := run(5, 0); math.Abs(d.TokS-10) > 1e-9 || p.LiveRatio() != 1 {
-		t.Fatalf("exact: final %+v, ratio %v, want 10 tok/s and 1", d, p.LiveRatio())
-	}
-}
-
-// No live events before the ratio is known; the final one has the server's figure.
-func TestDecodeLiveUnknownRatioSilent(t *testing.T) {
-	up, nextStream := scripted(t)
-	p, base, ev, clk, tk := newLiveProxy(t, up.URL)
-	p.SetLiveMode(LiveLearn)
-	c := startStream(t, context.Background(), base)
+	c := startStream(t, context.Background(), base) // tool call: 900 tokens in 5 chunks, timings at the end
 	lines, ticks := nextStream(), tk.next(t)
 	for i := 0; i < 5; i++ {
 		c.send(t, lines, content("x"))
-		clk.add(100 * time.Millisecond)
+		clk.add(time.Second)
 	}
 	tk.tick(t, ticks)
 	if got := ev.of(EventDecodeLive); len(got) != 0 {
-		t.Fatalf("live events without a ratio: %+v", got)
+		t.Fatalf("live events without timings: %+v", got)
 	}
-	c.send(t, lines, fmt.Sprintf(timingsLine, 100, 42.5))
+	c.send(t, lines, fmt.Sprintf(timingsLine, 900, 180.0))
 	c.end(t, lines)
-	if d := waitDone(t, ev, 1); d[0].TokS != 42.5 {
-		t.Fatalf("final %+v, want the server's 42.5", d[0])
+	if d := waitDone(t, ev, 1); d[0].TokS != 180 {
+		t.Fatalf("final %+v, want the server's 180", d[0])
 	}
+
+	c = startStream(t, context.Background(), base)
+	lines, ticks = nextStream(), tk.next(t)
+	for i := 1; i <= 20; i++ {
+		c.send(t, lines, fmt.Sprintf(chunk, i*6, 56.5))
+		clk.add(100 * time.Millisecond)
+	}
+	tk.tick(t, ticks)
+	got := ev.of(EventDecodeLive)
+	if e := got[len(got)-1]; e.Done || e.TokS != 56.5 || e.Chunks != 20 {
+		t.Errorf("live %+v, want the server's 56.5", e)
+	}
+	c.end(t, lines)
+	waitDone(t, ev, 2)
 }
 
-// Stage 24.9: while two streams decode, DSpark chunks are one token each; other drafters keep
-// their ratio. The stream left alone is scaled again and teaches the ratio of its solo part.
-func TestDecodeLiveParallelRatio(t *testing.T) {
+// timings_per_token goes only into streamed requests and only in LiveTimings; strict marking works on top.
+func TestTimingsRequested(t *testing.T) {
+	var mu sync.Mutex
+	var bodies []string
+	up := newUpstream(t, func(w http.ResponseWriter, r *http.Request, body []byte, n int) {
+		mu.Lock()
+		bodies = append(bodies, string(body))
+		mu.Unlock()
+		okJSON(w, "hi")
+	})
+	p, base, _ := newProxy(t, up.URL, func(o *Options) { o.Strict = Strict{Enabled: true} })
+	const tools = `{"stream":true,"tools":[{"type":"function","function":{"name":"f"}}]}`
 	for _, tc := range []struct {
-		mode          LiveMode
-		wantPar       float64 // 10 chunks/s in parallel, ratio 4
-		wantRatioNext float64
+		mode            LiveMode
+		body            string
+		timings, strict bool
 	}{
-		{LiveLearnSolo, 10, 8 /* (85 − 5 parallel) / 10 */},
-		{LiveLearn, 40, 85.0 / 15},
+		{LiveExact, `{"stream":true}`, false, false},
+		{LiveTimings, `{"stream":true}`, true, false},
+		{LiveTimings, `{"stream":false}`, false, false},
+		{LiveTimings, tools, true, true},
 	} {
-		up, nextStream := scripted(t)
-		p, base, ev, clk, tk := newLiveProxy(t, up.URL)
 		p.SetLiveMode(tc.mode)
-		// learn ratio 4 from a stream alone
-		c := startStream(t, context.Background(), base)
-		lines, _ := nextStream(), tk.next(t)
-		for i := 0; i < 20; i++ {
-			c.send(t, lines, content("x"))
+		readAll(t, post(t, base+"/v1/chat/completions", tc.body))
+		mu.Lock()
+		got := bodies[len(bodies)-1]
+		mu.Unlock()
+		if strings.Contains(got, `"timings_per_token":true`) != tc.timings || strings.Contains(got, `"strict":true`) != tc.strict {
+			t.Errorf("mode %v, %s: sent %s", tc.mode, tc.body, got)
 		}
-		c.send(t, lines, fmt.Sprintf(timingsLine, 80, 50.0))
-		c.end(t, lines)
-		waitDone(t, ev, 1)
-		if r := p.LiveRatio(); r != 4 {
-			t.Fatalf("mode %v: ratio %v, want 4", tc.mode, r)
-		}
-
-		// b's first chunk comes first, so a is parallel from its first chunk on
-		b := startStream(t, context.Background(), base)
-		lb, _ := nextStream(), tk.next(t)
-		b.send(t, lb, content("x"))
-		a := startStream(t, context.Background(), base)
-		la, ta := nextStream(), tk.next(t)
-		for i := 0; i < 5; i++ {
-			if i > 0 {
-				clk.add(100 * time.Millisecond)
-			}
-			a.send(t, la, content("x"))
-		}
-		tk.tick(t, ta)
-		live := ev.of(EventDecodeLive)
-		if e := live[len(live)-1]; e.Done || math.Abs(e.TokS-tc.wantPar) > 1e-9 {
-			t.Errorf("mode %v: parallel %+v, want %v tok/s", tc.mode, e, tc.wantPar)
-		}
-		b.end(t, lb)
-		waitDone(t, ev, 2)
-		for i := 0; i < 10; i++ {
-			a.send(t, la, content("x"))
-		}
-		a.send(t, la, fmt.Sprintf(timingsLine, 85, 50.0))
-		a.end(t, la)
-		waitDone(t, ev, 3)
-		if r := p.LiveRatio(); math.Abs(r-tc.wantRatioNext) > 1e-9 {
-			t.Errorf("mode %v: ratio %v after the mixed stream, want %v", tc.mode, r, tc.wantRatioNext)
-		}
-		p.mu.RLock()
-		n := p.liveDecoding
-		p.mu.RUnlock()
-		if n != 0 {
-			t.Errorf("mode %v: %d streams still counted as decoding", tc.mode, n)
-		}
-	}
-}
-
-// lastDone waits for the final event of the newest streamed request.
-func lastDone(t *testing.T, ev *events) Event {
-	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		var maxID uint64
-		for _, e := range ev.of(EventChatRequest) {
-			maxID = max(maxID, e.ID)
-		}
-		for _, e := range ev.of(EventDecodeLive) {
-			if e.Done && e.ID == maxID {
-				return e
-			}
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no final event for request %d", maxID)
-		}
-		time.Sleep(5 * time.Millisecond)
 	}
 }
 

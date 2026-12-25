@@ -52,23 +52,23 @@ func TestDecodeLiveForwarded(t *testing.T) {
 	}
 }
 
-// Stage 24.10: which profiles have one token per chunk.
+// Which profiles have one token per chunk; the others need the server's timings.
 func TestLiveMode(t *testing.T) {
 	for _, tc := range []struct {
-		basalt bool
+		ninfer bool
 		spec   any
 		want   proxy.LiveMode
 	}{
-		{true, nil, proxy.LiveExact},
-		{true, json.Number("4"), proxy.LiveExact},
-		{false, "none", proxy.LiveExact},
-		{false, nil, proxy.LiveLearn}, // server default
-		{false, "mtp", proxy.LiveLearn},
-		{false, "dflash2", proxy.LiveLearn},
-		{false, "dspark", proxy.LiveLearnSolo},
+		{false, nil, proxy.LiveExact},
+		{false, json.Number("4"), proxy.LiveExact},
+		{true, "none", proxy.LiveExact},
+		{true, nil, proxy.LiveTimings}, // server default
+		{true, "mtp", proxy.LiveTimings},
+		{true, "dflash2", proxy.LiveTimings},
+		{true, "dspark", proxy.LiveTimings},
 	} {
-		if got := liveMode(tc.basalt, tc.spec); got != tc.want {
-			t.Errorf("basalt %v spec %v: mode %v, want %v", tc.basalt, tc.spec, got, tc.want)
+		if got := liveMode(tc.ninfer, tc.spec); got != tc.want {
+			t.Errorf("ninfer %v spec %v: mode %v, want %v", tc.ninfer, tc.spec, got, tc.want)
 		}
 	}
 }

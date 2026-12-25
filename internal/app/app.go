@@ -1131,7 +1131,7 @@ func (a *App) launchLocked(ps *pendingStart) *Error {
 	a.mu.Unlock()
 	a.proxy.SetStrict(proxy.Strict{Enabled: p.StrictTools.Enabled, Only: p.StrictTools.Only})
 	a.proxy.SetMarker(eng.ToolMarker(eng.Family(p.ModelPath(st.ModelsDir))))
-	a.proxy.SetLiveMode(liveMode(eng != engine.Ninfer, eng.BareOptions(p.Options)["spec"]))
+	a.proxy.SetLiveMode(liveMode(eng == engine.Ninfer, eng.BareOptions(p.Options)["spec"]))
 	if st.LastProfileID != id {
 		if next, err := a.store.UpdateSettings(func(s *config.Settings) { s.LastProfileID = id }); err == nil {
 			a.mu.Lock()
@@ -1375,14 +1375,11 @@ func (b *bus) close() {
 	}
 }
 
-// liveMode returns how the proxy turns the stream chunks of a profile into tokens (Stage 24.10).
-// An unset spec is the server's default, so it may be a drafter.
-func liveMode(basalt bool, spec any) proxy.LiveMode {
-	switch {
-	case basalt || spec == "none":
-		return proxy.LiveExact
-	case spec == "dspark": // drafts only while one request decodes
-		return proxy.LiveLearnSolo
+// liveMode returns where the proxy takes the live decode speed of a profile from. An unset spec is
+// ninfer's default, so it may be a drafter.
+func liveMode(ninfer bool, spec any) proxy.LiveMode {
+	if ninfer && spec != "none" {
+		return proxy.LiveTimings
 	}
-	return proxy.LiveLearn
+	return proxy.LiveExact
 }

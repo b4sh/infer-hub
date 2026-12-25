@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"time"
 )
 
@@ -10,31 +11,28 @@ import (
 //
 // LiveDecode is fed the raw SSE bytes of one response in any split. A chunk counts when any
 // choices[].delta has non-empty content, reasoning_content or tool_calls. Without a drafter (and
-// on Basalt) one chunk is one token; ninfer with a drafter sends one chunk per verify step (~2
-// tokens), so the caller passes a tokens-per-chunk ratio. Chunks received while Single is set
-// are one token each whatever the ratio (DSpark with several decoding requests). The last chunk of ninfer and Basalt
-// carries `timings` (predicted_n, predicted_per_second): from then on the exact server figure
-// is reported. Not safe for concurrent use.
+// on Basalt) one chunk is one token, so chunks over time are the speed. ninfer with a drafter puts
+// any number of tokens in a chunk (a whole tool call in a few), so there the proxy asks for
+// `timings` (predicted_n, predicted_per_second) on every chunk (addTimings) and nothing is
+// estimated. The last chunk of ninfer and Basalt always carries them: the exact server figure
+// wins once there is one. Not safe for concurrent use.
 
 const (
-	liveMinChunks = 2
-	liveMinSpan   = 100 * time.Millisecond
-	maxLiveLine   = 4 << 20 // a longer SSE line is skipped
+	liveMinChunks   = 2
+	liveMinSpan     = 100 * time.Millisecond
+	liveTimingsSpan = time.Second
+	maxLiveLine     = 4 << 20 // a longer SSE line is skipped
 )
 
 // LiveDecode counts content chunks of one SSE response.
 type LiveDecode struct {
-	now   func() time.Time
-	ratio float64 // 0 = not known
-
-	// Single marks the chunks of the following writes as one token each.
-	Single bool
+	now      func() time.Time
+	estimate bool // one chunk is one token
 
 	line     []byte
 	skipping bool // dropping the rest of an over-long line
 
 	chunks      int
-	single      int // of chunks: counted while Single was set
 	first, last time.Time
 
 	// From the stream's `timings` object (0 when it had none yet).
@@ -42,13 +40,13 @@ type LiveDecode struct {
 	ServerTokS float64
 }
 
-// NewLiveDecode returns a counter using now as its clock (nil = time.Now) and ratio tokens per
-// chunk (≤ 0 = not known: no estimate from chunks that need it).
-func NewLiveDecode(now func() time.Time, ratio float64) *LiveDecode {
+// NewLiveDecode returns a counter using now as its clock (nil = time.Now); estimate = one chunk is
+// one token, so there is a value without `timings`.
+func NewLiveDecode(now func() time.Time, estimate bool) *LiveDecode {
 	if now == nil {
 		now = time.Now
 	}
-	return &LiveDecode{now: now, ratio: max(ratio, 0)}
+	return &LiveDecode{now: now, estimate: estimate}
 }
 
 // Write feeds response bytes; it never fails.
@@ -120,9 +118,6 @@ func (c *LiveDecode) handle(line []byte) {
 			}
 			c.last = now
 			c.chunks++
-			if c.Single {
-				c.single++
-			}
 			return
 		}
 	}
@@ -137,31 +132,44 @@ func hasToolCalls(raw json.RawMessage) bool {
 // Chunks returns the content chunks counted so far.
 func (c *LiveDecode) Chunks() int { return c.chunks }
 
-// Scaled returns the chunks that carry ratio tokens and, once the stream sent `timings`, the
-// output tokens in them.
-func (c *LiveDecode) Scaled() (chunks, tokens int) {
-	return c.chunks - c.single, max(c.PredictedN-c.single, 0)
-}
-
 // First and Last return the times of the first and last content chunk (zero before any).
 func (c *LiveDecode) First() time.Time { return c.first }
 func (c *LiveDecode) Last() time.Time  { return c.last }
 
-// TokS returns the decode speed: the server's figure once the stream sent `timings`, else
-// (chunks − 1) / (last − first) × mean tokens per chunk; ok is false before 2 chunks spanning
-// 100 ms and when the ratio is needed but not known.
+// TokS returns the decode speed: the server's figure once the stream sent `timings`, else, when one
+// chunk is one token, (chunks − 1) / (last − first); ok is false when there is neither, and before
+// 2 chunks spanning 100 ms.
 func (c *LiveDecode) TokS() (tokS float64, ok bool) {
 	if c.ServerTokS > 0 {
 		return c.ServerTokS, true
 	}
 	span := c.last.Sub(c.first)
-	if c.chunks < liveMinChunks || span < liveMinSpan {
+	if !c.estimate || c.chunks < liveMinChunks || span < liveMinSpan {
 		return 0, false
 	}
-	scaled := c.chunks - c.single
-	if scaled > 0 && c.ratio == 0 {
+	return float64(c.chunks-1) / span.Seconds(), true
+}
+
+// Running is TokS for a stream that still runs: the server's figure too waits for liveTimingsSpan
+// of chunks, because it counts the whole first drafted round over almost no time.
+func (c *LiveDecode) Running() (tokS float64, ok bool) {
+	if c.ServerTokS > 0 && c.last.Sub(c.first) < liveTimingsSpan {
 		return 0, false
 	}
-	perChunk := (float64(scaled)*c.ratio + float64(c.single)) / float64(c.chunks)
-	return float64(c.chunks-1) / span.Seconds() * perChunk, true
+	return c.TokS()
+}
+
+// addTimings asks the server for `timings` on every chunk of a streamed chat request; the rest of
+// the body stays as sent. A client's own timings_per_token is respected.
+func addTimings(raw []byte) []byte {
+	var top map[string]json.RawMessage
+	var stream bool
+	if json.Unmarshal(raw, &top) != nil || json.Unmarshal(top["stream"], &stream) != nil || !stream {
+		return raw
+	}
+	if _, has := top["timings_per_token"]; has {
+		return raw
+	}
+	i := bytes.IndexByte(raw, '{') + 1
+	return slices.Concat(raw[:i], []byte(`"timings_per_token":true,`), raw[i:])
 }

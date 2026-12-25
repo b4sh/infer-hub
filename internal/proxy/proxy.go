@@ -10,7 +10,8 @@
 //     (up to MaxCapture bytes) are kept while the request runs; on markup a tool-failure event
 //     carries them, otherwise they are dropped.
 //   - Streamed chat responses feed a live decode counter (livedecode.go); its value goes out as
-//     decode-live events while the response runs and once at its end.
+//     decode-live events while the response runs and once at its end. With LiveTimings a
+//     streamed request also gets `timings_per_token: true`.
 package proxy
 
 import (
@@ -57,19 +58,12 @@ const (
 // DefaultLiveInterval is the minimum time between two decode-live events of one request.
 const DefaultLiveInterval = 500 * time.Millisecond
 
-// Tokens per chunk learnt from a finished stream (ninfer DSpark sends ~2 per chunk, Stage 24.1).
-const (
-	liveRatioMinTokens = 64 // shorter answers (tool calls) send many tokens in a few chunks
-	liveRatioMax       = 8
-)
-
-// LiveMode says how many tokens a content chunk of the running server carries.
+// LiveMode says where the live decode speed of the running server comes from.
 type LiveMode int
 
 const (
-	LiveExact     LiveMode = iota // one token: Basalt, ninfer without a drafter
-	LiveLearn                     // a ratio learnt from finished streams; no estimate before that
-	LiveLearnSolo                 // LiveLearn, but one token while several streams decode (DSpark)
+	LiveExact   LiveMode = iota // a content chunk is one token: Basalt, ninfer without a drafter
+	LiveTimings                 // the server's `timings`, asked for on every chunk: ninfer with a drafter
 )
 
 // Event is emitted synchronously to Options.OnEvent; the handler must not block for long.
@@ -154,11 +148,9 @@ type Proxy struct {
 	liveInterval time.Duration
 	now          func() time.Time
 	// newTicker returns a tick channel and its stop func (tests drive the ticks).
-	newTicker    func(time.Duration) (<-chan time.Time, func())
-	liveTicked   func()   // test hook: called after each tick was handled
-	liveMode     LiveMode // under mu, as the next two
-	liveRatio    float64  // tokens per chunk; 0 = not known yet
-	liveDecoding int      // streams between their first content chunk and their end
+	newTicker  func(time.Duration) (<-chan time.Time, func())
+	liveTicked func()   // test hook: called after each tick was handled
+	liveMode   LiveMode // under mu
 
 	requests, chatRequests, strictMarked, strictRetries, toolFailures, toolCalls, upstreamErrors atomic.Int64
 }
@@ -166,7 +158,7 @@ type Proxy struct {
 // New creates a proxy. Upstream must be an http URL.
 func New(o Options) (*Proxy, error) {
 	p := &Proxy{strict: o.Strict, rejected: newRejectedTools(), onEvent: o.OnEvent, maxCapture: o.MaxCapture,
-		liveInterval: o.LiveInterval, now: o.Now, newTicker: realTicker, liveRatio: 1}
+		liveInterval: o.LiveInterval, now: o.Now, newTicker: realTicker}
 	if p.maxCapture <= 0 {
 		p.maxCapture = defaultMaxCapture
 	}
@@ -232,14 +224,11 @@ func (p *Proxy) markerCfg() string {
 	return p.marker
 }
 
-// SetLiveMode sets the mode of new live counters and forgets the tokens per chunk learnt so far
-// (called at each server start: the engine or its drafter may differ).
+// SetLiveMode sets the mode of later requests (called at each server start: the engine or its
+// drafter may differ).
 func (p *Proxy) SetLiveMode(m LiveMode) {
 	p.mu.Lock()
-	p.liveMode, p.liveRatio = m, 0
-	if m == LiveExact {
-		p.liveRatio = 1
-	}
+	p.liveMode = m
 	p.mu.Unlock()
 }
 
@@ -248,13 +237,6 @@ func (p *Proxy) LiveMode() LiveMode {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	return p.liveMode
-}
-
-// LiveRatio returns the tokens per chunk new live counters use (0 = not known yet).
-func (p *Proxy) LiveRatio() float64 {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	return p.liveRatio
 }
 
 func realTicker(d time.Duration) (<-chan time.Time, func()) {
@@ -299,7 +281,7 @@ type chatState struct {
 	id           uint64
 	startedAt    time.Time
 	url          string
-	raw          []byte // body as received
+	raw          []byte // body as received, with timings_per_token when the proxy asks for it
 	sent         []byte // body of the current attempt
 	cfg          Strict
 	rejected     *rejectedTools // those of the server run the request started in
@@ -332,6 +314,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if len(raw) > maxBody {
 		writeJSONError(w, http.StatusRequestEntityTooLarge, "request body too large", "invalid_request_error")
 		return
+	}
+	if p.LiveMode() == LiveTimings {
+		raw = addTimings(raw)
 	}
 	st := &chatState{id: id, startedAt: time.Now(), url: r.URL.RequestURI(), raw: raw, sent: raw,
 		replay: r.Header.Get(ReplayHeader) != ""}
@@ -480,18 +465,15 @@ func (p *Proxy) modifyResponse(resp *http.Response) error {
 type liveState struct {
 	p    *Proxy
 	id   uint64
-	mode LiveMode
 	mu   sync.Mutex
 	c    *LiveDecode
-	// decoding: counted in p.liveDecoding
-	decoding bool
-	stop     chan struct{}
-	wg       sync.WaitGroup
-	once     sync.Once
+	stop chan struct{}
+	wg   sync.WaitGroup
+	once sync.Once
 }
 
 func (p *Proxy) startLive(id uint64) *liveState {
-	l := &liveState{p: p, id: id, mode: p.LiveMode(), c: NewLiveDecode(p.now, p.LiveRatio()), stop: make(chan struct{})}
+	l := &liveState{p: p, id: id, c: NewLiveDecode(p.now, p.LiveMode() == LiveExact), stop: make(chan struct{})}
 	tick, stopTick := p.newTicker(p.liveInterval)
 	l.wg.Add(1)
 	go func() {
@@ -504,7 +486,7 @@ func (p *Proxy) startLive(id uint64) *liveState {
 			case <-tick:
 				l.mu.Lock()
 				n := l.c.Chunks()
-				v, ok := l.c.TokS()
+				v, ok := l.c.Running()
 				l.mu.Unlock()
 				if ok {
 					p.emit(Event{Type: EventDecodeLive, ID: id, Chunks: n, TokS: v})
@@ -520,46 +502,20 @@ func (p *Proxy) startLive(id uint64) *liveState {
 
 func (l *liveState) write(b []byte) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.mode == LiveLearnSolo {
-		l.p.mu.RLock()
-		others := l.p.liveDecoding
-		l.p.mu.RUnlock()
-		if l.decoding {
-			others--
-		}
-		l.c.Single = others > 0
-	}
 	l.c.Write(b)
-	if !l.decoding && l.c.Chunks() > 0 {
-		l.decoding = true
-		l.p.mu.Lock()
-		l.p.liveDecoding++
-		l.p.mu.Unlock()
-	}
+	l.mu.Unlock()
 }
 
-// end stops the ticker, learns the tokens per chunk from a long stream with timings and emits
-// the final event; only the first call does anything (EOF, read error, Close).
+// end stops the ticker and emits the final event; only the first call does anything (EOF, read
+// error, Close).
 func (l *liveState) end() {
 	l.once.Do(func() {
 		close(l.stop)
 		l.wg.Wait()
 		l.mu.Lock()
-		c := l.c
-		n := c.Chunks()
-		v, _ := c.TokS()
-		scaled, tokens := c.Scaled()
-		decoding := l.decoding
+		n := l.c.Chunks()
+		v, _ := l.c.TokS()
 		l.mu.Unlock()
-		l.p.mu.Lock()
-		if decoding {
-			l.p.liveDecoding--
-		}
-		if l.mode != LiveExact && l.mode == l.p.liveMode && tokens >= liveRatioMinTokens && scaled > 0 {
-			l.p.liveRatio = min(max(float64(tokens)/float64(scaled), 1), liveRatioMax)
-		}
-		l.p.mu.Unlock()
 		l.p.emit(Event{Type: EventDecodeLive, ID: l.id, Chunks: n, TokS: v, Done: true})
 	})
 }
