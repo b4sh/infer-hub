@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- ninfer: Muse Glimmer models are recognized, with the options ninfer takes for them:
+  `embedding-residency` with `host` (~2.5 GiB less VRAM on the 30B), the DFlash2 drafter, image input.
+
+### Fixed
+- `.ninfer` files of format version 4 are read: model family, MoE / dense and sampling defaults.
+  Before, the editor hid `embedding-residency` for them and offered `expert-residency`, which a dense
+  model refuses. `embedding-residency` with `host` is now offered for unknown models too.
+- A failed ninfer start shows the reason instead of `startup failed | starting engine | …`.
+
 ## 1.8.0 — 2026-12-24
 
 ### Added
