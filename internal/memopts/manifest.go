@@ -214,6 +214,8 @@ func familyOfModelType(t string) string {
 		return FamilyQwen35Core
 	case "qwen4_exp_text":
 		return FamilyFlashNext
+	case "muse_glimmer":
+		return FamilyMuseGlimmer
 	}
 	return FamilyNone
 }

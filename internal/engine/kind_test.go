@@ -61,7 +61,8 @@ func TestFieldsPerKind(t *testing.T) {
 			ninferBehav + " expert-route-bias"},
 		{"ninfer qwen35core dense", Ninfer, "qwen35core", kind(false), "Weights: embedding-residency | " + ninferKV + " | " + ninferRest, ninferBehav},
 		{"ninfer inkling2 MoE", Ninfer, "inkling2", kind(true), "Weights: " + ninferMoE + " | " + ninferKV + " | " + ninferRest, ninferBehav + " expert-route-bias"},
-		{"ninfer no family dense: no Weights group", Ninfer, "", kind(false), ninferKV + " | " + ninferRest, ninferBehav},
+		{"ninfer museglimmer dense", Ninfer, "museglimmer", kind(false), "Weights: embedding-residency | " + ninferKV + " | " + ninferRest, ninferBehav},
+		{"ninfer no family dense", Ninfer, "", kind(false), "Weights: embedding-residency | " + ninferKV + " | " + ninferRest, ninferBehav},
 		{"ninfer unknown", Ninfer, "qwen35core", nil, "Weights: " + ninferMoE + " embedding-residency | " + ninferKV + " | " + ninferRest, ninferBehav + " expert-route-bias"},
 		{"basalt qwen4exp MoE", Basalt, "qwen4exp", kind(true),
 			"Weights: resident-budget-gib ple-io | KV cache: kv kv-resident max-running | Drafter: spec drafter | " + basaltRest, "reasoning-effort"},
@@ -110,6 +111,7 @@ func TestNewEntries(t *testing.T) {
 		{Basalt, "gemma4", "conversation-cache-disk-mib", []any{0, 32768}, []any{-1, "x"}},
 		{Ninfer, "qwen35core", "kv-headroom-mib", []any{0, 2048}, []any{-1}},
 		{Ninfer, "qwen35core", "embedding-residency", []any{"auto", "device", "host"}, []any{"disk"}},
+		{Ninfer, "", "embedding-residency", []any{"auto", "device", "host"}, []any{"disk"}},
 		{Ninfer, "qwen35core", "max-concurrency", []any{1, 64, "auto"}, []any{0, 65, "x"}},
 		{Llama, "", "ubatch-size", []any{1, 2048}, []any{0, "auto"}},
 		{Llama, "", "load-mode", []any{"auto", "none", "mmap", "mlock", "mmap+mlock", "dio"}, []any{"ram"}},
@@ -145,6 +147,9 @@ func TestNewEntries(t *testing.T) {
 // Stage 40.3: an option for the other kind of model warns once and is still written as given.
 func TestKindWarnings(t *testing.T) {
 	models := kindModels(t)
+	if err := os.WriteFile(filepath.Join(models, "muse.ninfer"), memtest.File4(memtest.MuseModel, ""), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
 		model  string
 		opts   map[string]any
@@ -154,6 +159,9 @@ func TestKindWarnings(t *testing.T) {
 		{"nd.ninfer", map[string]any{"expert-host-mib": 1024, "expert-route-bias": 7}, []string{
 			"expert-host-mib is only for MoE models; this model is dense", "expert-route-bias is only for MoE models; this model is dense"},
 			[]string{"expert-host-mib = 1024", "expert-route-bias = 7"}},
+		// Stage 42.3: a format v4 file
+		{"muse.ninfer", map[string]any{"expert-residency": "host"}, []string{"expert-residency is only for MoE models; this model is dense"}, []string{"expert-residency = host"}},
+		{"muse.ninfer", map[string]any{"embedding-residency": "host", "spec": "dflash2"}, nil, []string{"embedding-residency = host"}},
 		{"nm.ninfer", map[string]any{"expert-residency": "host", "expert-host-mib": 1024}, nil, []string{"expert-host-mib = 1024"}},
 		{"nu.ninfer", map[string]any{"expert-residency": "disk"}, nil, []string{"expert-residency = disk"}},
 		{"bd.basalt", map[string]any{"resident-budget-gib": 4, "engine.temperature": 1}, []string{"resident-budget-gib is only for MoE models; this model is dense"},

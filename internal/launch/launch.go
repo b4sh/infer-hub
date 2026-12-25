@@ -8,7 +8,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -214,12 +213,6 @@ func checkValue(k string, v any) string {
 // visionWarnings: Inkling 2's vision tower runs only on the GPU, so with vision on it needs
 // vision-residency overlay or resident (ninfer's default, cpu, is rejected; SPEC §8 Stage 13.2).
 func visionWarnings(opts map[string]any, family string) []string {
-	if allowed := memopts.VisionResidencies(family); allowed != nil {
-		if r, ok := opts["vision-residency"].(string); ok && !slices.Contains(allowed, r) {
-			return []string{fmt.Sprintf("vision-residency %s is not supported on this model (use %s)", r, strings.Join(allowed, " or "))}
-		}
-		return nil
-	}
 	if family != memopts.FamilyInkling2 {
 		return nil
 	}

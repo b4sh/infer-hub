@@ -726,7 +726,7 @@ const ChatLib = (() => {
 
   // Vision residencies a model family accepts when it does not take all of them (ninfer rejects
   // the others, §3.1): the first is what the Image input switch picks.
-  const FAMILY_VISION = { inkling2: ["overlay", "resident"], flashnext: ["resident"] }
+  const FAMILY_VISION = { inkling2: ["overlay", "resident"], flashnext: ["resident"], museglimmer: ["overlay", "resident"] }
 
   // Residency the Image input switch writes for a family (SPEC §5.5): cpu unless the family
   // runs its vision tower on the GPU only.
@@ -740,8 +740,8 @@ const ChatLib = (() => {
   }
 
   // Drafter the spec "On" switch writes for a family: MTP on Qwen3.5-core and Flash-Next (no
-  // DSpark drafter there), DSpark elsewhere (same as the tuner).
-  const defaultSpec = (family) => (family === "qwen35core" || family === "flashnext" ? "mtp" : "dspark")
+  // DSpark drafter there), DFlash2 on Muse Glimmer, DSpark elsewhere (same as the tuner).
+  const defaultSpec = (family) => ({ qwen35core: "mtp", flashnext: "mtp", museglimmer: "dflash2" })[family] || "dspark"
 
   // draft-tokens the spec "On" switch adds to mtp: 1 on Flash-Next (fastest in the speed check,
   // SPEC §8 Stage 20.5), else ninfer's own 3.
@@ -828,7 +828,7 @@ const ChatLib = (() => {
 
   // Family labels: ninfer's families (§3.1); Basalt's family is the pack's architecture id,
   // shown with a name where the runner knows it (§3.4).
-  const FAMILY_LABELS = { inkling2: "Inkling 2", qwen35core: "Qwen3.5-core", flashnext: "Qwen4 / Flash-Next" }
+  const FAMILY_LABELS = { inkling2: "Inkling 2", qwen35core: "Qwen3.5-core", flashnext: "Qwen4 / Flash-Next", museglimmer: "Muse Glimmer" }
   const BASALT_FAMILY_NAMES = { qwen4exp: "Qwen4", inkling2: "Inkling 2", gemma4: "Gemma 4" }
   // llama.cpp: the GGUF's general.architecture (§3.8)
   const LLAMA_FAMILY_NAMES = { "muse-glimmer": "Muse Glimmer" }

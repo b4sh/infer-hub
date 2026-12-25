@@ -678,6 +678,7 @@ test("family and engine labels, new profile options per engine", () => {
   assert.equal(L.familyLabel("basalt", "newarch"), "newarch")
   assert.equal(L.familyLabel("basalt", ""), "")
   assert.equal(L.familyLabel("ninfer", "flashnext"), "Qwen4 / Flash-Next")
+  assert.equal(L.familyLabel("ninfer", "museglimmer"), "Muse Glimmer")
   assert.equal(L.familyLabel("ninfer", "none"), "")
   assert.equal(L.engineLabel("basalt"), "basalt")
   assert.equal(L.engineLabel("ninfer"), "ninfer")
@@ -749,6 +750,7 @@ test("llama.cpp spec label and engine version", () => {
 test("drafter and Image input picks per family", () => {
   assert.equal(L.defaultSpec("flashnext"), "mtp")
   assert.equal(L.defaultSpec("qwen35core"), "mtp")
+  assert.equal(L.defaultSpec("museglimmer"), "dflash2")
   assert.equal(L.defaultSpec("inkling2"), "dspark")
   assert.equal(L.defaultSpec(""), "dspark")
   assert.equal(L.defaultDraftTokens("flashnext"), 1)
@@ -763,6 +765,8 @@ test("drafter and Image input picks per family", () => {
   assert.equal(L.visionResidencyFix("flashnext", "resident"), "")
   assert.equal(L.visionResidencyFix("inkling2", "cpu"), "overlay")
   assert.equal(L.visionResidencyFix("inkling2", "resident"), "")
+  assert.equal(L.visionResidencyFix("museglimmer", "cpu"), "overlay")
+  assert.equal(L.visionResidencyFix("museglimmer", "resident"), "")
   assert.equal(L.visionResidencyFix("qwen35core", "cpu"), "")
 })
 

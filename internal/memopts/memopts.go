@@ -22,6 +22,8 @@ const (
 	FamilyInkling2   = "inkling2"
 	FamilyQwen35Core = "qwen35core"
 	FamilyFlashNext  = "flashnext" // Qwen4 and Qwen3.8-Flash-Next (Stage 20)
+	// Muse Glimmer (Stage 42; options and values: §8, Stage 42.1)
+	FamilyMuseGlimmer = "museglimmer"
 )
 
 // Types of entries.
@@ -73,6 +75,10 @@ type Entry struct {
 
 	elsewhere    bool                // checked by the launch package, not here
 	familyValues map[string][]string // enum values of a family, replacing Values (§8, Stage 10.1)
+	// a family's own LosslessValues and Default, and the families that do not take Auto (Stage 42)
+	familyLossless map[string][]string
+	familyDefault  map[string]string
+	noAuto         []string
 }
 
 // Requirement: another option must have one of these values.
@@ -93,12 +99,14 @@ var catalog = []Entry{
 	{Key: "kv-dtype", Type: TypeEnum, Family: FamilyAll, Lossy: true, LosslessValues: []string{"bf16", "mxfp8"},
 		Values: []string{"bf16", "int8", "fp8", "rk8v4", "rk4v4", "rk4v4-e8", "rk2v4-e8", "nvfp4", "k8v4", "bf16p"},
 		familyValues: map[string][]string{
-			FamilyInkling2:   inklingKV,
-			FamilyQwen35Core: {"bf16", "int8", "fp8", "rk8v4", "rk4v4", "rk4v4-e8", "rk2v4-e8", "nvfp4", "k8v4", "bf16p"},
-			FamilyFlashNext:  {"bf16", "fp16", "int8", "fp8", "rk8v4", "rk4v4", "rk4v4-e8", "rk2v4-e8", "nvfp4", "k8v4", "bf16p"},
+			FamilyInkling2:    inklingKV,
+			FamilyQwen35Core:  {"bf16", "int8", "fp8", "rk8v4", "rk4v4", "rk4v4-e8", "rk2v4-e8", "nvfp4", "k8v4", "bf16p"},
+			FamilyFlashNext:   {"bf16", "fp16", "int8", "fp8", "rk8v4", "rk4v4", "rk4v4-e8", "rk2v4-e8", "nvfp4", "k8v4", "bf16p"},
+			FamilyMuseGlimmer: {"bf16", "fp16", "int8", "fp8", "mxfp8", "rk8v4", "rk4v4", "rk4v4-e8", "rk2v4-e8", "nvfp4", "k8v4"},
 		},
-		Default: "bf16 (Inkling 2: mxfp8)",
-		Help:    "KV cache storage type; smaller types fit more context but change the output"},
+		familyLossless: map[string][]string{FamilyMuseGlimmer: {"bf16", "fp16"}},
+		Default:        "bf16 (Inkling 2: mxfp8)", familyDefault: map[string]string{FamilyMuseGlimmer: "bf16, stored as fp16"},
+		Help: "KV cache storage type; smaller types fit more context but change the output"},
 	{Key: "lm-head-q6", Type: TypeBool, Family: FamilyInkling2, Lossy: true, Excludes: []string{"lm-head-q4"},
 		Help: "store the output head as Q6 (+0.01% perplexity); needs a Q8_G32 head in the artifact"},
 	{Key: "lm-head-q4", Type: TypeBool, Family: FamilyInkling2, Lossy: true, Excludes: []string{"lm-head-q6"},
@@ -107,9 +115,9 @@ var catalog = []Entry{
 		Help: "store the token embedding as Q6; needs a Q8_G32 embedding in the artifact"},
 	{Key: "embedding-q4", Type: TypeBool, Family: FamilyInkling2, Lossy: true, Excludes: []string{"embedding-q6"},
 		Help: "store the token embedding as Q4; needs a Q8_G32 embedding in the artifact"},
-	{Key: "embedding-residency", Type: TypeEnum, Family: FamilyAll, Values: []string{"auto", "device"},
-		familyValues: map[string][]string{FamilyQwen35Core: {"auto", "device", "host"}}, Default: "auto",
-		Help: "token embedding on the GPU (device) or read in place from pinned RAM (host: ~0.3 GiB less VRAM on a 27B)"},
+	{Key: "embedding-residency", Type: TypeEnum, Family: FamilyAll, Values: []string{"auto", "device", "host"},
+		familyValues: map[string][]string{FamilyInkling2: {"auto", "device"}, FamilyFlashNext: {"auto", "device"}}, Default: "auto",
+		Help: "token embedding on the GPU (device) or read in place from pinned RAM (host: ~0.3 GiB less VRAM on Qwen3.8 27B, ~2.5 GiB on Muse Glimmer 30B)"},
 	{Key: "cuda-graph", Type: TypeBool, Family: FamilyAll, Default: "on",
 		Help: "false = decode without CUDA Graphs (--no-cuda-graph): frees the graph allowance, slower decode"},
 	{Key: "cuda-graph-allowance-mib", Type: TypeInt, Min: f(0), Family: FamilyAll, Default: "0 (computed)",
@@ -161,12 +169,14 @@ var catalog = []Entry{
 		Help: "GPU cache (MiB) for MoE experts that live in host RAM or the model file"},
 	// Stage 40: options that were fixed fields of the page or Custom options; the launch package
 	// checks their values.
-	{Key: "max-concurrency", Type: TypeInt, Min: f(1), Max: f(64), Auto: true, Family: FamilyAll, Default: "1", elsewhere: true,
+	{Key: "max-concurrency", Type: TypeInt, Min: f(1), Max: f(64), Auto: true, noAuto: []string{FamilyMuseGlimmer}, Family: FamilyAll, Default: "1", elsewhere: true,
 		Help: "requests answered at the same time; each takes VRAM for its state and shares the KV cache"},
 	{Key: "spec", Type: TypeEnum, Values: []string{"none", "mtp", "dflash", "dflash2", "dspark", "dspine"}, Family: FamilyAll,
-		Default: "ninfer's", elsewhere: true, Help: "speculative decoding; On above picks the model's usual drafter"},
+		familyValues: map[string][]string{FamilyMuseGlimmer: {"none", "dflash2"}},
+		Default:      "ninfer's", elsewhere: true, Help: "speculative decoding; On above picks the model's usual drafter"},
 	{Key: "vision-residency", Type: TypeEnum, Values: []string{"cpu", "overlay", "resident"}, Family: FamilyAll,
-		familyValues: map[string][]string{FamilyFlashNext: {"resident"}}, Default: "cpu", elsewhere: true,
+		familyValues: map[string][]string{FamilyFlashNext: {"resident"}, FamilyMuseGlimmer: {"overlay", "resident"}},
+		Default:      "cpu", familyDefault: map[string]string{FamilyMuseGlimmer: "auto: resident when it fits"}, elsewhere: true,
 		Help: "where the vision tower runs: on the CPU, on the GPU only while it reads an image (overlay), or always on the GPU (resident)"},
 	{Key: "model-id", Type: TypeText, Family: FamilyAll, Default: "the model's", elsewhere: true,
 		Help: "name clients use in API calls"},
@@ -204,15 +214,6 @@ var layout = []Place{
 	{SectionSampling, "", []string{"temperature", "top-p", "top-k", "min-p", "presence-penalty", "frequency-penalty", "seed"}},
 }
 
-// VisionResidencies are the vision-residency values a family accepts (nil = not restricted
-// here). Qwen4 runs its Vision tower resident on the device only (§8, Stage 20.1).
-func VisionResidencies(family string) []string {
-	if family == FamilyFlashNext {
-		return []string{"resident"}
-	}
-	return nil
-}
-
 // inklingKV are the KV types the real server accepts for Inkling 2.
 var inklingKV = []string{"mxfp8", "bf16", "fp16", "int8", "rk8v4", "rk4v4"}
 
@@ -240,6 +241,8 @@ func familyFromName(model string) string {
 		return FamilyInkling2
 	case strings.Contains(n, "qwen4") || strings.Contains(n, "flash-next"):
 		return FamilyFlashNext
+	case strings.Contains(n, "muse-glimmer"):
+		return FamilyMuseGlimmer
 	case strings.Contains(n, "qwen3.5") || strings.Contains(n, "qwen3.6") || strings.Contains(n, "qwen3.8"):
 		return FamilyQwen35Core
 	}
@@ -284,6 +287,13 @@ func For(family string) []Entry {
 			continue
 		}
 		e.Values = e.values(family)
+		if l, ok := e.familyLossless[family]; ok {
+			e.LosslessValues = append([]string{}, l...)
+		}
+		if d, ok := e.familyDefault[family]; ok {
+			e.Default = d
+		}
+		e.Auto = e.Auto && !contains(e.noAuto, family)
 		out = append(out, e)
 	}
 	out = Arrange(out, layout)
@@ -342,6 +352,8 @@ func familyName(f string) string {
 		return "Qwen3.5-core (Qwen3.5/3.6/3.8)"
 	case FamilyFlashNext:
 		return "Qwen4 / Flash-Next"
+	case FamilyMuseGlimmer:
+		return "Muse Glimmer"
 	}
 	return f
 }
@@ -373,6 +385,9 @@ func Validate(opts map[string]any, family string) []string {
 			continue
 		}
 		if e.elsewhere {
+			if msg := familyRefuses(e, opts[k], family); msg != "" {
+				probs = append(probs, k+" "+msg)
+			}
 			continue
 		}
 		if msg := checkValue(e, opts[k], family); msg != "" {
@@ -404,6 +419,22 @@ func Validate(opts map[string]any, family string) []string {
 		}
 	}
 	return probs
+}
+
+// familyRefuses is why a family does not take the value of an elsewhere entry ("" = it does, or the
+// value is wrong for every family, which the launch package reports).
+func familyRefuses(e *Entry, v any, family string) string {
+	s, ok := v.(string)
+	if !ok {
+		return ""
+	}
+	if s == "auto" && contains(e.noAuto, family) {
+		return "auto is not supported on this model (use a number)"
+	}
+	if own, ok := e.familyValues[family]; ok && contains(e.Values, s) && !contains(own, s) {
+		return fmt.Sprintf("%s is not supported on this model (use %s)", s, strings.Join(own, " or "))
+	}
+	return ""
 }
 
 func contains(l []string, s string) bool {

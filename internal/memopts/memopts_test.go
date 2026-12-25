@@ -320,11 +320,11 @@ func TestFlashNextFamily(t *testing.T) {
 	if got := valuesOf(FamilyFlashNext, "embedding-residency"); !reflect.DeepEqual(got, []string{"auto", "device"}) {
 		t.Errorf("flashnext embedding-residency %v", got)
 	}
-	if got := VisionResidencies(FamilyFlashNext); !reflect.DeepEqual(got, []string{"resident"}) {
+	if got := valuesOf(FamilyFlashNext, "vision-residency"); !reflect.DeepEqual(got, []string{"resident"}) {
 		t.Errorf("flashnext vision %v", got)
 	}
 	for _, fam := range []string{FamilyNone, FamilyInkling2, FamilyQwen35Core} {
-		if VisionResidencies(fam) != nil {
+		if len(valuesOf(fam, "vision-residency")) != 3 {
 			t.Errorf("%q vision restricted here", fam)
 		}
 	}

@@ -9,7 +9,8 @@ import (
 )
 
 // DefaultSpec is ninfer's drafter for TargetFast when the profile has none (Qwen3.5-core and
-// Flash-Next models have no DSpark drafter and use MTP instead, see DefaultSpecFor).
+// Flash-Next models have no DSpark drafter and use MTP instead, Muse Glimmer DFlash2, see
+// DefaultSpecFor).
 const DefaultSpec = "dspark"
 
 // DefaultMTPDraftTokens is ninfer's own draft count for MTP; --spec mtp needs --draft-tokens.
@@ -26,8 +27,11 @@ func DraftTokensFor(modelPath string) int {
 
 // DefaultSpecFor is ninfer's drafter for TargetFast by model file.
 func DefaultSpecFor(modelPath string) string {
-	if f := memopts.Family(modelPath); f == memopts.FamilyQwen35Core || f == memopts.FamilyFlashNext {
+	switch memopts.Family(modelPath) {
+	case memopts.FamilyQwen35Core, memopts.FamilyFlashNext:
 		return "mtp"
+	case memopts.FamilyMuseGlimmer:
+		return "dflash2"
 	}
 	return DefaultSpec
 }

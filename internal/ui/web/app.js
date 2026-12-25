@@ -1023,6 +1023,7 @@ const defaultVisionResidency = () => ChatLib.defaultVisionResidency(S.catalog.fa
 function visionHint() {
   if (S.catalog.family === "inkling2") return "Lets the model read images. Uses a little GPU memory (~0.2 GiB)."
   if (S.catalog.family === "flashnext") return "Lets the model read images. The vision tower stays on the GPU, so it uses some GPU memory."
+  if (S.catalog.family === "museglimmer") return "Lets the model read images. The vision tower stays in RAM and uses some GPU memory (~0.5 GiB)."
   return "Lets the model read images. Runs on the CPU, so it uses no GPU memory; slower per image."
 }
 

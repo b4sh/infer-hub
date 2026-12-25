@@ -76,6 +76,9 @@ func TestDefaultSpecForFlashNext(t *testing.T) {
 	if s, n := DefaultSpecFor(q), DraftTokensFor(q); s != "mtp" || n != 1 {
 		t.Fatalf("%q %d", s, n)
 	}
+	if s := DefaultSpecFor(filepath.Join(dir, "Muse-Glimmer-1.5.ninfer")); s != "dflash2" { // Stage 42.3
+		t.Fatalf("Muse Glimmer: %q", s)
+	}
 	other := filepath.Join(dir, "qwen3.8-27b.ninfer")
 	if n := DraftTokensFor(other); n != DefaultMTPDraftTokens {
 		t.Fatalf("draft tokens %d", n)
