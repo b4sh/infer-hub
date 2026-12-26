@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.8.1 — 2026-12-26
 
 ### Added
 - ninfer: Muse Glimmer models are recognized, with the options ninfer takes for them:
